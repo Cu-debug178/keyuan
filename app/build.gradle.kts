@@ -27,8 +27,8 @@ android {
         manifestPlaceholders["amapKey"] = amapKey
         buildConfigField("boolean", "HAS_AMAP_KEY", amapKey.isNotBlank().toString())
         buildConfigField("String", "CHARGE_BASE", "\"https://charge.qianze.top/api/v1/\"")
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 40
+        versionName = "0.3.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 高德 3D 地图 SDK 仅提供 ARM 原生库；显式限定 ARM ABI 既减小包体，
         // 也避免 x86_64 宿主因其他库的 x86_64 so 误选 ABI 导致高德 so 缺失。

@@ -1,18 +1,38 @@
 package top.qianze.campus
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import kotlinx.coroutines.CancellableContinuation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import top.qianze.campus.core.datastore.ThemeMode
 import top.qianze.campus.core.datastore.UserPreferences
 import top.qianze.campus.core.design.theme.CampusChargeTheme
 import top.qianze.campus.ui.CampusChargeApp
+import java.lang.ref.WeakReference
+import kotlin.coroutines.resume
 
 class MainActivity : ComponentActivity() {
+
+    /** 正在等待系统 POST_NOTIFICATIONS 权限弹窗结果的协程（#07）。 */
+    private var permissionContinuation: CancellableContinuation<Boolean>? = null
+
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val continuation = permissionContinuation
+            permissionContinuation = null
+            if (continuation != null && continuation.isActive) continuation.resume(granted)
+        }
+
     override fun onStart() {
         super.onStart()
         (application as Campus).foreground = true
@@ -20,6 +40,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         (application as Campus).foreground = false
+        // 切后台时把埋点队列补发一次（参考端 `charge-track.ts` 的 visibilitychange → flush）
+        val app = application as Campus
+        app.appScope.launch { runCatching { app.chargeTrack.flushOnBackground() } }
         super.onStop()
     }
 
@@ -27,6 +50,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as Campus
+        app.currentActivity = WeakReference(this)
+        // #12：读取通知点击带来的推送路由（冷启动）
+        consumePushRoute(intent)
         setContent {
             val prefs by app.prefs.preferences.collectAsState(initial = UserPreferences())
             val darkTheme = when (prefs.themeMode) {
@@ -38,5 +64,59 @@ class MainActivity : ComponentActivity() {
                 CampusChargeApp()
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // #12：应用已在栈中时点击通知，也要把路由交给 Compose 导航（参考端 MainActivity.java:142）
+        consumePushRoute(intent)
+    }
+
+    override fun onDestroy() {
+        val app = application as Campus
+        if (app.currentActivity?.get() === this) app.currentActivity = null
+        val pending = permissionContinuation
+        permissionContinuation = null
+        if (pending != null && pending.isActive) pending.resume(false)
+        super.onDestroy()
+    }
+
+    /**
+     * #07：请求 Android 13+ 的 `POST_NOTIFICATIONS` 运行时权限。
+     *
+     * - API 33 以下或权限已授予（含用户已在设置中打开）直接返回 true，不弹窗；
+     * - 需要请求时走系统运行时权限弹窗（不再让用户手动去设置里翻）；
+     * - Activity 不可用或启动失败返回 false，由调用方回退到系统设置引导。
+     */
+    suspend fun requestNotificationPermission(): Boolean {
+        val app = application as Campus
+        val cap = app.capabilities.notifications()
+        val permission = cap.permission
+        if (permission == null || cap.available) return true
+        return withContext(Dispatchers.Main.immediate) {
+            suspendCancellableCoroutine { cont ->
+                val previous = permissionContinuation
+                permissionContinuation = cont
+                if (previous != null && previous.isActive) previous.resume(false)
+                cont.invokeOnCancellation {
+                    if (permissionContinuation === cont) permissionContinuation = null
+                }
+                try {
+                    notificationPermissionLauncher.launch(permission)
+                } catch (_: Throwable) {
+                    if (permissionContinuation === cont) permissionContinuation = null
+                    if (cont.isActive) cont.resume(false)
+                }
+            }
+        }
+    }
+
+    /** 把通知栏点击的 `haust_push_route` 取出并写入单例状态；取走后清除 extra 防重复触发。 */
+    private fun consumePushRoute(intent: Intent?) {
+        val raw = intent?.getStringExtra(PushRuntime.EXTRA_ROUTE) ?: return
+        intent.removeExtra(PushRuntime.EXTRA_ROUTE)
+        val route = top.qianze.campus.feature.study.PushSchedule.normalizeRoute(raw) ?: return
+        (application as Campus).pendingPushRoute.value = route
     }
 }

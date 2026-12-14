@@ -4,6 +4,7 @@ import android.app.Application
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import top.qianze.campus.core.capability.AndroidPlatformProbe
@@ -25,6 +26,38 @@ import kotlinx.serialization.json.JsonObject
 class Campus : Application() {
     @Volatile
     var foreground = false
+
+    /**
+     * 通知点击待消费的路由（#12）：`MainActivity.onCreate/onNewIntent` 写入，
+     * `CampusChargeApp` 消费后导航并清空。取值见 `PushSchedule.ROUTE_*`。
+     */
+    val pendingPushRoute = MutableStateFlow<String?>(null)
+
+    /** 当前前台 Activity（弱引用），供 #07 运行时通知权限弹窗使用。 */
+    @Volatile
+    var currentActivity: java.lang.ref.WeakReference<MainActivity>? = null
+
+    /**
+     * #07：向用户请求系统通知权限（Android 13+ 走运行时弹窗）。
+     * 返回 true 表示已授权；false 表示用户拒绝或无法弹窗（调用方回退到系统设置引导）。
+     */
+    suspend fun requestNotificationPermission(): Boolean =
+        currentActivity?.get()?.requestNotificationPermission() ?: false
+
+    override fun onCreate() {
+        super.onCreate()
+        // #18：Application 启动即初始化渠道与 app_launch 埋点（此前 onAppCreated 0 调用者）
+        runCatching { onAppCreated() }
+        appScope.launch {
+            // 启动后补发一次队列（`ChargeTrack.flush()` 之前没有任何生产调用者）
+            runCatching { chargeTrack.flush() }
+            // 15 秒周期补发（对齐参考端 `charge-track.ts` 的 FLUSH_INTERVAL_MS = 15_000）
+            while (true) {
+                kotlinx.coroutines.delay(15_000L)
+                runCatching { chargeTrack.flush() }
+            }
+        }
+    }
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
