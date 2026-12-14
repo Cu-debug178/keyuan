@@ -54,6 +54,8 @@ object HomeMapAdapter {
         desc = "",
         badge = badgeOf(categoryOf(building.category)),
         center = building.center,
+        approximate = false,
+        chargerKey = "",
     )
 
     /** 地图建筑 → 搜索结果行。 */

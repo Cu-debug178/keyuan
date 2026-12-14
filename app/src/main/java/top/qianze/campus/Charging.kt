@@ -91,6 +91,10 @@ data class Feed(
     val busy: Boolean = true,
     val error: String? = null,
     val timestamp: Long = 0,
+    /** 本机离线快照（`ChargeStore.State.localCache`）—— 首页 tile 显示「本地缓存」 */
+    val localCache: Boolean = false,
+    /** 服务端返回缓存延迟（`ChargeStore.State.stale`）—— 首页 tile 显示「服务端缓存」 */
+    val stale: Boolean = false,
 ) {
     val sites = groupByStation(devices)
 
@@ -211,7 +215,9 @@ data class Feed(
             dorm = null,
             chargerFree = devices.takeIf { timestamp > 0 }?.sumOf { it.freePorts },
             chargerTotal = devices.takeIf { timestamp > 0 }?.sumOf { it.totalPorts },
-            chargerStale = error != null && timestamp > 0,
+            // 5f20d80（Home.tsx:1725-1729）：本地缓存与服务端缓存是两条文案，优先本地
+            chargerStale = stale && !localCache && devices.isNotEmpty(),
+            chargerLocalCache = localCache && devices.isNotEmpty(),
             chargerLoading = busy,
             cardBalance = null,
             cardSyncText = null,
@@ -234,6 +240,8 @@ class Charging(private val app: Campus) {
             busy = state.loading,
             error = state.error,
             timestamp = state.updatedAt,
+            localCache = state.localCache,
+            stale = state.stale,
         )
     }.stateIn(app.appScope, SharingStarted.Eagerly, Feed())
 

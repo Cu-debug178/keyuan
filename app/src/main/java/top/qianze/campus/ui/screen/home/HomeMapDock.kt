@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.qianze.campus.core.common.ChargeCore
 import top.qianze.campus.core.design.component.CCCard
 import top.qianze.campus.core.design.component.CCPill
 import top.qianze.campus.core.design.component.CCPillTone
@@ -78,12 +79,20 @@ fun HomeMapDock(
      * null = 还没有数据（不渲染徽标，也不编造 0）。
      */
     chargerBadge: String? = null,
+    /** 与地图共享的实时 WGS-84 位置 `(经度, 纬度)`（`Home.tsx:290` 的 `userLocation`） */
+    userLocation: Pair<Double, Double>? = null,
+    /** 是否正在定位 —— 选中卡「定位测距」pill 显示「定位中…」 */
+    locating: Boolean = false,
+    /** 点击「定位测距」pill；null 时按钮仍渲染但不可用（与参考端不同：参考端由 App 恒传） */
+    onLocateUser: (() -> Unit)? = null,
     onCloseSelected: () -> Unit,
     onExpandPoi: (HomePoiFilter) -> Unit,
     onCollapsePoi: () -> Unit,
     onSelectPoi: (HomePoi) -> Unit,
     /** 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`）。null 时不渲染该按钮。 */
     onOpenChargerList: (() -> Unit)? = null,
+    /** 选中充电桩后「查看插口明细」带 `chargerKey` 直达站点详情（`Home.tsx:1116-1122`） */
+    onOpenChargerDetail: ((String) -> Unit)? = null,
     onNavigateAmap: (HomeMapPlace) -> Unit,
     onNavigateBaidu: (HomeMapPlace) -> Unit,
     onOpenSchedule: () -> Unit,
@@ -104,12 +113,16 @@ fun HomeMapDock(
                 place = selectedPlace,
                 focusHint = focusHint,
                 todayClasses = todayClassesAtSelected,
+                userLocation = userLocation,
+                locating = locating,
+                onLocateUser = onLocateUser,
                 onClose = onCloseSelected,
                 onNavigateAmap = onNavigateAmap,
                 onNavigateBaidu = onNavigateBaidu,
                 onOpenSchedule = onOpenSchedule,
                 onOpenClassrooms = onOpenClassrooms,
                 onOpenChargers = onOpenChargers,
+                onOpenChargerDetail = onOpenChargerDetail,
             )
         } else {
             // 三枚胶囊，顺序固定：快递 → 澡堂 → 充电桩（`Home.tsx:948-960`）
@@ -119,6 +132,7 @@ fun HomeMapDock(
                 icon = CCIcons.Pin,
                 tone = PoiTone.Apricot,
                 poiItems = poisByFilter[HomePoiFilter.EXPRESS].orEmpty(),
+                userLocation = userLocation,
                 badge = null,
                 expanded = poiExpanded == HomePoiFilter.EXPRESS,
                 collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.EXPRESS,
@@ -132,6 +146,7 @@ fun HomeMapDock(
                 icon = CCIcons.Sun,
                 tone = PoiTone.Cyan,
                 poiItems = poisByFilter[HomePoiFilter.BATH].orEmpty(),
+                userLocation = userLocation,
                 badge = null,
                 expanded = poiExpanded == HomePoiFilter.BATH,
                 collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.BATH,
@@ -145,6 +160,7 @@ fun HomeMapDock(
                 icon = CCIcons.Bolt,
                 tone = PoiTone.Teal,
                 poiItems = poisByFilter[HomePoiFilter.CHARGER].orEmpty(),
+                userLocation = userLocation,
                 // ⚠️ 徽标 = **全局空闲口求和**（`Home.tsx:957` 的 `chargers.free`）。
                 // 上一版取的是 `firstOrNull()?.badge`（单个站点的「空闲/总数」），
                 // 那是展开后每个 chip 的徽标口径，两者不是一回事：
@@ -208,23 +224,35 @@ private fun SelectedPlaceCard(
     place: HomeMapPlace,
     focusHint: String,
     todayClasses: List<HomeClassChip>,
+    userLocation: Pair<Double, Double>?,
+    locating: Boolean,
+    onLocateUser: (() -> Unit)?,
     onClose: () -> Unit,
     onNavigateAmap: (HomeMapPlace) -> Unit,
     onNavigateBaidu: (HomeMapPlace) -> Unit,
     onOpenSchedule: () -> Unit,
     onOpenClassrooms: (String) -> Unit,
     onOpenChargers: () -> Unit,
+    onOpenChargerDetail: ((String) -> Unit)?,
 ) {
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+
+    // 5f20d80（`Home.tsx:1019-1042`）：选中卡的直线距离 / 定位测距 pill
+    // - 有用户位置且不是近似兜底点 → 「直线 120 m · 步行约 2 分钟」
+    // - 否则若不是近似点 → 可点的「定位测距」按钮
+    // - 近似点（片区兜底）不参与测距，两种都不显示（绝不编造距离）
+    val selectedDist = selectedPlaceDistance(userLocation, place)
+    val selectedWalk = ChargeCore.walkingHint(selectedDist)
+    val showLocatePill = shouldShowLocatePill(userLocation, place)
 
     CCCard(modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // ── 头部：分类胶囊 + 名称 + 关闭按钮 ────────────────────────
+            // ── 头部：分类胶囊 + 距离/定位 pill + 名称 + 关闭按钮 ────────
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
@@ -234,10 +262,27 @@ private fun SelectedPlaceCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    CCPill(
-                        text = place.badge.ifBlank { HomeMapAdapter.badgeOf(place.category) },
-                        tone = CCPillTone.Tag,
-                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CCPill(
+                            text = place.badge.ifBlank { HomeMapAdapter.badgeOf(place.category) },
+                            tone = CCPillTone.Tag,
+                        )
+                        when {
+                            selectedDist != null -> CCPill(
+                                text = "直线 ${ChargeCore.distanceLabel(selectedDist)}" +
+                                    if (selectedWalk.isNotBlank()) " · $selectedWalk" else "",
+                                tone = CCPillTone.Tag,
+                            )
+                            showLocatePill -> DistPillButton(
+                                locating = locating,
+                                onClick = { onLocateUser?.invoke() },
+                            )
+                        }
+                    }
                     Text(
                         text = place.name,
                         color = ink,
@@ -310,12 +355,64 @@ private fun SelectedPlaceCard(
                     SoftButton(icon = CCIcons.Grid, label = "查空教室") { onOpenClassrooms(place.name) }
                 }
                 if (place.category == HomePlaceCategory.CHARGER) {
+                    // 5f20d80（`Home.tsx:1110-1129`）：带 chargerKey 直达插口明细 + 全部充电桩
+                    SoftButton(icon = CCIcons.Bolt, label = "查看插口明细") {
+                        if (place.chargerKey.isNotBlank() && onOpenChargerDetail != null) {
+                            onOpenChargerDetail(place.chargerKey)
+                        } else {
+                            onOpenChargers()
+                        }
+                    }
                     SoftButton(icon = CCIcons.Bolt, label = "全部充电桩", onClick = onOpenChargers)
                 }
             }
         }
     }
 }
+
+/** 选中卡里的「定位测距 / 定位中…」pill（`.cm-dist-btn`，`Home.tsx:1033-1042`）。 */
+@Composable
+private fun DistPillButton(locating: Boolean, onClick: () -> Unit) {
+    val dark = LocalIsDark.current
+    Text(
+        text = if (locating) "定位中…" else "定位测距",
+        color = if (dark) CCDarkColor.Ink else CCColor.Ink,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(CCRadius.Full))
+            .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
+            .border(
+                width = 1.dp,
+                color = if (dark) CCDarkColor.Hairline else CCColor.Hairline,
+                shape = RoundedCornerShape(CCRadius.Full),
+            )
+            .then(if (!locating) Modifier.clickablePressable(onClick = onClick) else Modifier)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+    )
+}
+
+/**
+ * 选中地点的直线距离（`Home.tsx:1019-1021`）：
+ * 有用户位置、且不是近似兜底点、且有坐标时才计算；否则返回 null（不显示距离）。
+ * 近似点（片区兜底中心）不参与测距，绝不编造距离。
+ */
+internal fun selectedPlaceDistance(
+    userLocation: Pair<Double, Double>?,
+    place: HomeMapPlace,
+): Double? {
+    if (userLocation == null || place.approximate || place.center == null) return null
+    return ChargeCore.haversineMeters(userLocation, place.center)
+}
+
+/**
+ * 选中卡是否渲染「定位测距」pill（`Home.tsx:1033-1042`）：
+ * 无位置、非近似点、且有坐标时才出现；有位置时显示距离 pill，近似点两种都不显示。
+ */
+internal fun shouldShowLocatePill(
+    userLocation: Pair<Double, Double>?,
+    place: HomeMapPlace,
+): Boolean = userLocation == null && !place.approximate && place.center != null
 
 /** `.softbtn`：白胶囊内的小动作按钮。 */
 @Composable
@@ -371,6 +468,7 @@ private fun PoiCapsule(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tone: PoiTone,
     poiItems: List<HomePoi>,
+    userLocation: Pair<Double, Double>? = null,
     badge: String?,
     expanded: Boolean,
     collapsedAway: Boolean,
@@ -397,6 +495,7 @@ private fun PoiCapsule(
     if (height <= 0.5.dp) return
 
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val shape = RoundedCornerShape(CCRadius.Full)
     val base = if (expanded) Modifier.fillMaxWidth() else Modifier
 
@@ -460,6 +559,13 @@ private fun PoiCapsule(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         poiItems.forEach { poi ->
+                            // 5f20d80（`Home.tsx:1199-1216`）：chip 带直线距离小字；
+                            // 近似兜底点（approximate）不参与测距，不显示距离
+                            val chipDist = if (userLocation != null && !poi.approximate && poi.center != null) {
+                                ChargeCore.haversineMeters(userLocation, poi.center)
+                            } else {
+                                null
+                            }
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(CCRadius.Full))
@@ -478,6 +584,14 @@ private fun PoiCapsule(
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                 )
+                                if (chipDist != null) {
+                                    Text(
+                                        text = ChargeCore.distanceLabel(chipDist),
+                                        color = grey,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                    )
+                                }
                                 if (poi.badge.isNotBlank()) {
                                     Text(
                                         text = poi.badge,

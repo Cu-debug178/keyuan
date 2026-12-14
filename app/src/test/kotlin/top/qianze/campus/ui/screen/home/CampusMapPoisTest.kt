@@ -295,6 +295,44 @@ class CampusMapPoisTest {
         // `Home.tsx:864` 的 pill 回退到 `BUILDING_CATEGORY_LABEL`，不是 7 类枚举
         assertEquals("校门出入口", hp.badge)
         assertEquals(112.4159 to 34.6101, hp.center)
+        // 建筑不是近似点、没有 chargerKey
+        assertFalse(hp.approximate)
+        assertEquals("", hp.chargerKey)
+    }
+
+    @Test
+    fun `toHomeMapPlace carries chargerKey and approximate from charger poi`() {
+        // 5f20d80：选中充电桩卡要能「查看插口明细」直达（依赖 chargerKey），
+        // 且片区兜底坐标（approximate）不得参与测距。
+        val chargerPoi = ChargerPoi(
+            id = "poi-charger-kaiyuan-1-X",
+            chargerKey = "zzsx|乾园8|",
+            label = "乾园8",
+            badge = "7/100",
+            provider = "zzsx",
+            stationId = "X",
+            center = 112.422179 to 34.60178,
+            desc = desc(),
+            approximate = false,
+        )
+        val list = CampusMapPois.all(emptyList(), listOf(chargerPoi))
+        val place = list.first { it.id == "poi-charger-kaiyuan-1-X" }
+        assertFalse(place.approximate)
+        val hp = CampusMapPois.toHomeMapPlace(place)
+        assertEquals("zzsx|乾园8|", hp.chargerKey)
+        assertFalse(hp.approximate)
+
+        // 近似兜底点：MapPlace.approximate=true → HomeMapPlace.approximate=true
+        val approxPoi = chargerPoi.copy(
+            id = "poi-charger-kaiyuan-2-Y",
+            chargerKey = "zzsx|嘉园3|",
+            approximate = true,
+        )
+        val approx = CampusMapPois.toHomeMapPlace(
+            CampusMapPois.all(emptyList(), listOf(approxPoi)).first { it.id == "poi-charger-kaiyuan-2-Y" },
+        )
+        assertTrue(approx.approximate)
+        assertEquals("zzsx|嘉园3|", approx.chargerKey)
     }
 
     // ── 充电桩坐标解析 ────────────────────────────────────────────────────

@@ -124,6 +124,22 @@ fun HomeScreen(
     notices: () -> Unit,
     /** 抽屉展开状态变化时上报 —— 供外层做其它联动（**不用于隐藏底栏**，见下） */
     onSheetExpandedChange: (Boolean) -> Unit = {},
+    /**
+     * 选中充电楼栋后「查看插口明细」直达（`Home.tsx:1116-1122` 的 `onOpenChargerDetail`）。
+     * 参数是站点跨端主键 `provider|name|areaId`（= 充电页的 `openKey`）。null = 回退到打开列表。
+     */
+    onOpenChargerDetail: ((String) -> Unit)? = null,
+    /**
+     * 与充电页共享的实时 WGS-84 位置 `(经度, 纬度)`（`Home.tsx:290-300` 的 props 优先）。
+     * 仅在 [onLocateUser] 非空时生效 —— 那时定位状态完全由外层（App）持有。
+     */
+    sharedUserLocation: Pair<Double, Double>? = null,
+    /** 共享「定位中…」状态（同上，随 [onLocateUser] 一起提供） */
+    sharedLocating: Boolean = false,
+    /** 共享定位成功序号（地图相机「飞到当前位置」的触发计数，`Home.tsx:290` 的 locateSeq） */
+    sharedLocateSeq: Int = 0,
+    /** 点击定位（首页顶栏圆钮与选中卡「定位测距」都走它）。null = 首页自持定位 */
+    onLocateUser: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val dark = LocalIsDark.current
@@ -178,6 +194,19 @@ fun HomeScreen(
         }
     }
 
+    // ── 定位状态（声明在所有使用点之前）─────────────────────────────────
+    // 5f20d80（`Home.tsx:293-300`）：App 传入 userLocation/locating/onLocateUser 时，
+    // 首页完全复用共享定位（与充电页「定位测距」同一份位置）；否则首页自持 launcher。
+    val sharedLocate = onLocateUser != null
+    var localLocating by remember { mutableStateOf(false) }
+    var localUserLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var locateSeq by remember { mutableIntStateOf(0) }
+    var locateTrigger by remember { mutableIntStateOf(0) }
+    val locating = if (sharedLocate) sharedLocating else localLocating
+    val userLocation = if (sharedLocate) sharedUserLocation else localUserLocation
+    // 地图相机跳转序号：共享时用 App 的计数，否则用本地（定位成功时自增）
+    val effectiveLocateSeq = if (sharedLocate) sharedLocateSeq else locateSeq
+
     // ── 充电桩实时数据（首页底部「充电桩」胶囊要用真实空闲数）──────────────
     // 对应 `Home.tsx:957` 的 `badge: chargers ? String(chargers.free) : undefined`
     // 与 `Home.tsx:998` 的 `items: chargerPois`。
@@ -192,8 +221,9 @@ fun HomeScreen(
     val chargeFeed by chargeFlow.collectAsState()
     val chargeSites = chargeFeed.sites
     val buildings = remember(campus) { campus?.buildings.orEmpty() }
-    val chargerPois = remember(chargeSites, buildings, campusId) {
-        ChargerPoiBuilder.build(chargeSites, buildings, campusId)
+    val chargerPois = remember(chargeSites, buildings, campusId, userLocation) {
+        // 5f20d80（`Home.tsx:410-423`）：有用户位置时按「非 0 空闲 → 近似点最后 → 距离」排序
+        ChargerPoiBuilder.build(chargeSites, buildings, campusId, userLocation)
     }
     // 参考站 `Home.tsx:1046`：只有开元才显示全局空闲大数字（西苑没有智惠点位）
     val chargerTotalFree = remember(chargeSites, campusId) {
@@ -225,17 +255,56 @@ fun HomeScreen(
     var selectedPlace by remember { mutableStateOf<HomeMapPlace?>(null) }
     var expandedPoi by remember { mutableStateOf<HomePoiFilter?>(null) }
     var powerTab by remember { mutableStateOf(state.powerTab) }
-    // 定位态（默认定图到开元；仅在被要求时申请权限）
-    var locating by remember { mutableStateOf(false) }
-    var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    var locateSeq by remember { mutableIntStateOf(0) }
-    var locateTrigger by remember { mutableIntStateOf(0) }
+
+    // ── 埋点（`Home.tsx:370` / `:471`）──────────────────────────────────
+    // Home 只在「用户动作」处上报：切校区、展开充电桩 dock、点开某类 POI。
+    // 不在这里上报 page_view —— 首页常驻，每次重组都会重复计数。
+    val trackApp = (context.applicationContext as? top.qianze.campus.Campus)?.chargeTrack
+    fun trackCharge(name: String, props: Map<String, Any?> = emptyMap(), page: String = "app/map") {
+        trackApp?.track(
+            name,
+            top.qianze.campus.core.common.ChargeTrack.Opts(
+                page = page,
+                campus = campusId,
+                props = props.ifEmpty { null },
+            ),
+        )
+    }
+
+    // ── 定位状态已在上面声明（chargerPois 需要 userLocation 排序）────────────
+
+    // ── 校区切换（`Home.tsx:317-332` 的 `switchCampus`）────────────────────
+    // 切校区时清掉选中 / 筛选 / 搜索 / 定位，并把选择写回 DataStore（手动固定）。
+    fun switchCampus(next: String, savePref: Boolean = true) {
+        val target = CampusLayers.normalize(next)
+        if (target == campusId) return
+        val from = campusId
+        campusId = target
+        if (savePref) manualCampus = true
+        selectedPlace = null
+        expandedPoi = null
+        searchOpen = false
+        mapQuery = ""
+        if (!sharedLocate) localUserLocation = null
+        if (savePref) {
+            scope.launch {
+                (context.applicationContext as? top.qianze.campus.Campus)?.prefs?.setMapCampus(target)
+            }
+            // `Home.tsx:370` 的 campus_switch 埋点
+            trackCharge("campus_switch", mapOf("from" to from, "to" to target))
+        }
+    }
+
+    // 地图只在「用户位置落在当前校区内」时显示定位点（`Home.tsx:300-303` 的 mapUserLocation）
+    val mapUserLocation = remember(userLocation, campusId) {
+        if (userLocation != null && CampusMapPois.isCoordInCampus(userLocation, campusId)) userLocation else null
+    }
     // 定位权限申请：与 `MapScreen` 同款 `RequestMultiplePermissions`（`MapFavoritesScreens.kt:160-189`）
     val locator = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
         if (result.values.none { it }) {
-            locating = false
+            localLocating = false
         } else {
             runCatching {
                 val app = context.applicationContext
@@ -254,29 +323,33 @@ fun HomeScreen(
                     null as android.os.CancellationSignal?,
                     androidx.core.content.ContextCompat.getMainExecutor(app),
                 ) { loc ->
-                    locating = false
+                    localLocating = false
                     if (loc != null) {
                         val lng = loc.longitude
                         val lat = loc.latitude
-                        // `inKaiyuan`：只有落在当前校区范围才移动相机（`Home.tsx:484`）
-                        if (campusBounds.contains(lng, lat)) {
-                            userLocation = lng to lat
+                        // 5f20d80（`Home.tsx:534-570`）：落在哪个校区就自动切到哪个校区；
+                        // 两个校区都不在才回退视角（不再写死开元边界）。
+                        val coord = lng to lat
+                        val inCampus = CampusMapPois.detectCampusAtLocation(coord)
+                        if (inCampus != null) {
+                            if (inCampus != campusId) switchCampus(inCampus, savePref = false)
+                            localUserLocation = coord
                             locateSeq += 1
                             charging?.locate(lat, lng)
                         } else {
-                            userLocation = null
+                            localUserLocation = null
                             resetSeq += 1
                         }
                     } else {
                         resetSeq += 1
                     }
                 }
-            }.onFailure { locating = false }
+            }.onFailure { localLocating = false }
         }
     }
     LaunchedEffect(locateTrigger) {
         if (locateTrigger == 0) return@LaunchedEffect
-        locating = true
+        localLocating = true
         locator.launch(
             arrayOf(
                 "android.permission.ACCESS_COARSE_LOCATION",
@@ -284,26 +357,13 @@ fun HomeScreen(
             ),
         )
     }
+    /** 顶栏圆钮 / 选中卡「定位测距」统一入口（`Home.tsx:534` 的 locateUserOnMap）。 */
+    fun locate() {
+        if (onLocateUser != null) onLocateUser() else locateTrigger += 1
+    }
     // 抽屉「滚到顶仍下拉」的累计位移（单位 px），用于判定是否收起。
     // 对应参考站 `Home.tsx:508-515` 的 `scrollTop <= 1` 分支。
     var dragAccum by remember { mutableFloatStateOf(0f) }
-
-    // ── 校区切换（`Home.tsx:317-332` 的 `switchCampus`）────────────────────
-    // 切校区时清掉选中 / 筛选 / 搜索 / 定位，并把选择写回 DataStore（手动固定）。
-    fun switchCampus(next: String) {
-        val target = CampusLayers.normalize(next)
-        if (target == campusId) return
-        campusId = target
-        manualCampus = true
-        selectedPlace = null
-        expandedPoi = null
-        searchOpen = false
-        mapQuery = ""
-        userLocation = null
-        scope.launch {
-            (context.applicationContext as? top.qianze.campus.Campus)?.prefs?.setMapCampus(target)
-        }
-    }
 
     // 从课表定位教室（`focusRoom`）：跨校区自动切换。
     // 当前 App 的课表页尚未向首页回传 focusRoom，这里保留统一入口：
@@ -353,8 +413,8 @@ fun HomeScreen(
                 showBadges = expandedPoi != null,
                 dark = dark,
                 bottomInsetDp = bottomInsetDp,
-                userLocation = userLocation,
-                locateSeq = locateSeq,
+                userLocation = mapUserLocation,
+                locateSeq = effectiveLocateSeq,
                 paused = sheetOpen,
                 campusId = campusId,
                 bounds = campusBounds,
@@ -465,7 +525,7 @@ fun HomeScreen(
                     }
                 },
                 locating = locating,
-                onLocate = { /* 由下方 LaunchedEffect + 权限 launcher 处理 */ locateTrigger += 1 },
+                onLocate = { locate() },
                 campusLabel = if (campusId == CampusLayers.CAMPUS_XIYUAN) "西苑" else "开元",
                 onCycleCampus = {
                     switchCampus(
@@ -507,10 +567,10 @@ fun HomeScreen(
                     // 没有 express/bath 这些生活 POI，过滤结果恒为空（实测 size=0）。
                     HomePoiFilter.EXPRESS to CampusMapPois.pois(campusId)
                         .filter { it.category == "express" }
-                        .map { HomePoi(it.id, it.name, it.desc, it.badge.orEmpty()) },
+                        .map { HomePoi(it.id, it.name, it.desc, it.badge.orEmpty(), it.center) },
                     HomePoiFilter.BATH to CampusMapPois.pois(campusId)
                         .filter { it.category == "bath" }
-                        .map { HomePoi(it.id, it.name, it.desc, it.badge.orEmpty()) },
+                        .map { HomePoi(it.id, it.name, it.desc, it.badge.orEmpty(), it.center) },
                     // ⚠️ 不再写死单条「地图找桩」。
                     // 对照 `Home.tsx:998` 的 `items: chargerPois`：展开后横向列出
                     // **真实校园充电站点**（每个 chip 带站级「空闲/总数」徽标），
@@ -521,13 +581,26 @@ fun HomeScreen(
                             name = p.label,
                             desc = if (p.badge != null) "空闲 ${p.badge}" else "待同步",
                             badge = p.badge.orEmpty(),
+                            center = p.center,
+                            approximate = p.approximate,
+                            chargerKey = p.chargerKey,
                         )
                     },
                 ),
                 // 胶囊折叠态右侧大数字 = 全局空闲口求和（`Home.tsx:957`；v0.3.4 仅开元显示）
                 chargerBadge = chargerTotalFree?.toString(),
+                userLocation = userLocation,
+                locating = locating,
+                onLocateUser = { locate() },
                 onCloseSelected = { selectedPlace = null },
-                onExpandPoi = { expandedPoi = it },
+                onExpandPoi = { filter ->
+                    expandedPoi = filter
+                    // 5f20d80（`Home.tsx:471-480`）：展开充电桩 dock 时记 page_view + map_view
+                    if (filter == HomePoiFilter.CHARGER) {
+                        trackCharge("page_view")
+                        trackCharge("map_view", mapOf("entry" to "charger_dock"))
+                    }
+                },
                 onCollapsePoi = { expandedPoi = null },
                 onSelectPoi = { poi ->
                     // 点 chip → 选中该地点并飞过去（`Home.tsx:1009-1014`）。
@@ -544,6 +617,8 @@ fun HomeScreen(
                 },
                 // 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`）
                 onOpenChargerList = onOpenChargers,
+                // 选中充电桩卡「查看插口明细」带 chargerKey 直达站点详情（5f20d80）
+                onOpenChargerDetail = onOpenChargerDetail,
                 onNavigateAmap = {
                     val p = selectedPlace
                     val c = p?.center
@@ -705,6 +780,7 @@ fun HomeScreen(
                     chargerFree = state.chargerFree,
                     chargerTotal = state.chargerTotal,
                     chargerStale = state.chargerStale,
+                    chargerLocalCache = state.chargerLocalCache,
                     chargerLoading = state.chargerLoading,
                     cardBalance = state.cardBalance,
                     cardSyncText = state.cardSyncText,

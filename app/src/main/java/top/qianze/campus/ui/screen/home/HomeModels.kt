@@ -223,21 +223,27 @@ enum class HomePoiFilter {
 /**
  * 底栏胶囊展开后的一个地点选项。对应 `Home.tsx:1002-1017` 的 `hpc-chip`。
  *
- * 注意：这个类型**不带坐标**。底栏只是横向分类条，点选后用 [name] 去
- * [HomeSearchResult] / [HomeMapPlace] 里找可定位的地点。充电桩 POI 的坐标由
- * `Home.tsx:125-202` 的 `buildChargerPois()` 单独计算（实测点位优先、否则按楼栋中心偏移）。
+ * 这个类型**不带坐标**（底栏只是横向分类条）；但 5f20d80 给 chip 加了「距离小字」
+ * （`Home.tsx:1198-1216` 的 `hpc-dist`），需要 [approximate] 与 [center] 才能算：
+ * 近似兜底点不参与测距，绝不能显示编造的距离。
  *
  * @property name 完整名称，保留「快递点」「充电桩」后缀 —— `Home.tsx:1014` 在展示时才
  *   `replace(/快递点$|充电桩$/, '')` 去掉后缀
  * @property desc 说明文案，展示在选中详情卡里（`Home.tsx:867`）
  * @property badge 徽标，如快递公司「极兔」、澡堂营业时间「10:00-21:00」、充电桩「4/10」；
  *   空串表示没有徽标
+ * @property center 地图坐标 `(经度, 纬度)`；null 表示无坐标（不算距离、不落点）
+ * @property approximate 坐标来自片区兜底（不是实测/楼栋）—— 不参与测距（5f20d80 新增）
+ * @property chargerKey 仅充电桩：站点跨端主键 `provider|name|areaId`，供「查看插口明细」直达
  */
 data class HomePoi(
     val id: String,
     val name: String,
     val desc: String,
     val badge: String,
+    val center: Pair<Double, Double>? = null,
+    val approximate: Boolean = false,
+    val chargerKey: String = "",
 )
 
 /**
@@ -267,6 +273,10 @@ enum class HomePlaceCategory {
  * @property center **地图坐标，顺序是 `(经度 longitude, 纬度 latitude)`** ——
  *   与 GeoJSON / `campus-map.ts` 的 `[lng, lat]` 一致。`null` 表示没有坐标，
  *   此时不得编造距离、不得在图上落点（契约 §4.6）
+ * @property approximate 坐标来自片区兜底（不是实测/楼栋）—— 5f20d80 新增；
+ *   选中卡只在 `!approximate` 时显示直线距离与「定位测距」按钮（`Home.tsx:1019-1042`）
+ * @property chargerKey 仅充电桩：站点跨端主键 `provider|name|areaId`，供「查看插口明细」直达
+ *   （`Home.tsx:1110-1129`）
  */
 data class HomeMapPlace(
     val id: String,
@@ -275,6 +285,8 @@ data class HomeMapPlace(
     val desc: String,
     val badge: String,
     val center: Pair<Double, Double>?,
+    val approximate: Boolean = false,
+    val chargerKey: String = "",
 )
 
 /**
@@ -398,7 +410,12 @@ data class HomeClassChip(
  * @property dorm 宿舍电费读数；`null` 含义同上
  * @property chargerFree 充电桩空闲口数。`null` = 还没读到（tile 显示「等待读取」，`Home.tsx:1514`）
  * @property chargerTotal 充电桩总口数
- * @property chargerStale 有缓存但本次刷新失败 —— **叠加态**，tile 显示「上次缓存」（`Home.tsx:1523`）
+ * @property chargerStale 有缓存但本次刷新失败 —— **叠加态**，tile 显示提示。
+ *   5f20d80 把它拆成两种文案：本机离线缓存「本地缓存」/ 服务端缓存「服务端缓存」
+ *   （`Home.tsx:1725-1729`）。此处保留 `chargerStale` 含义为「服务端缓存」，
+ *   [chargerLocalCache] 表示「本机离线缓存」
+ * @property chargerLocalCache 当前数据来自本机离线快照（`chargerKey.localCache`）；
+ *   优先级高于 [chargerStale]，两者同时为 true 时显示「本地缓存」
  * @property chargerLoading 是否正在刷新（骨架/扫光用）
  * @property cardBalance 校园卡余额，如「86.40」；UI 渲染为「¥86.40」。`null` = 待同步
  * @property cardSyncText 校园卡同步文案，如「同步于 11/25 09:10」；`null` = 尚未同步
@@ -419,6 +436,7 @@ data class HomeUiState(
     val chargerFree: Int?,
     val chargerTotal: Int?,
     val chargerStale: Boolean,
+    val chargerLocalCache: Boolean = false,
     val chargerLoading: Boolean,
     val cardBalance: String?,
     val cardSyncText: String?,

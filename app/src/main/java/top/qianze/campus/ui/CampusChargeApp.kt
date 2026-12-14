@@ -114,10 +114,12 @@ fun CampusChargeApp() {
     // 充电三视图（列表 / 站点详情 / 单口详情）在 `ChargerListScreen` 内部以 `openKey` 切换
     var chargerOpenKey by remember { mutableStateOf<String?>(null) }
 
-    // ── 共享实时定位（`App.tsx:534-535` 的 userLocation / locatingUser）────────
+    // ── 共享实时定位（`App.tsx:534-535` 的 userLocation / locatingUser / locateSeq）────
     // 地图与充电页「定位测距」共用同一份位置；仅在用户主动点击时申请权限。
     var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var locating by remember { mutableStateOf(false) }
+    // 定位成功序号：地图相机靠它触发一次「飞到当前位置」（`Home.tsx:290` 的 locateSeq）
+    var locateSeq by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val locator = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
@@ -145,6 +147,7 @@ fun CampusChargeApp() {
                     if (loc != null) {
                         val coord = loc.longitude to loc.latitude
                         userLocation = coord
+                        locateSeq += 1
                         // 旧 `Feed` 视图（首页充电胶囊 / 地图页）按用户位置重算距离
                         charging.locate(loc.latitude, loc.longitude)
                     } else {
@@ -282,7 +285,17 @@ fun CampusChargeApp() {
                         chargerOpenKey = null
                         nav.navigate(Routes.CHARGERS)
                     },
+                    // 5f20d80（`App.tsx:2724-2727`）：首页选中充电楼栋 → 带 chargerKey 直达插口明细
+                    onOpenChargerDetail = { rowKey ->
+                        chargerOpenKey = rowKey
+                        nav.navigate(Routes.CHARGERS)
+                    },
                     onOpenMap = { nav.navigate(Routes.MAP) },
+                    // 与充电页共用一份定位（`App.tsx:2578-2580` / `:2728-2731`）
+                    sharedUserLocation = userLocation,
+                    sharedLocating = locating,
+                    sharedLocateSeq = locateSeq,
+                    onLocateUser = { locate() },
                 )
             }
             composable(Routes.STUDY) {

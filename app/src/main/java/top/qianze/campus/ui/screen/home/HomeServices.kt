@@ -93,6 +93,8 @@ fun HomeServices(
     chargerFree: Int?,
     chargerTotal: Int?,
     chargerStale: Boolean,
+    /** 本机离线快照（`Home.tsx:1725` 的 `chargers.localCache`），优先级高于 [chargerStale] */
+    chargerLocalCache: Boolean = false,
     chargerLoading: Boolean,
     cardBalance: String?,
     cardSyncText: String?,
@@ -127,6 +129,7 @@ fun HomeServices(
                 free = chargerFree,
                 total = chargerTotal,
                 stale = chargerStale,
+                localCache = chargerLocalCache,
                 loading = chargerLoading,
                 onClick = onOpenChargers,
                 modifier = Modifier.weight(1f),
@@ -504,6 +507,7 @@ private fun ChargerTile(
     free: Int?,
     total: Int?,
     stale: Boolean,
+    localCache: Boolean,
     loading: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -578,13 +582,30 @@ private fun ChargerTile(
                 )
             }
 
-            // `.tile-note`：缓存过期提示（叠加态，不是错误）
-            if (stale) {
+            // `.tile-note`：缓存提示（叠加态，不是错误）。
+            // 5f20d80（`Home.tsx:1725-1729`）区分两种来源，本地缓存优先。
+            val note = chargerTileNote(localCache, stale)
+            if (note != null) {
                 Spacer(Modifier.height(4.dp))
-                Text(text = "上次缓存", color = grey, fontSize = 11.5.sp)
+                Text(text = note, color = grey, fontSize = 11.5.sp)
             }
         }
     }
+}
+
+/**
+ * 充电桩 tile 的缓存提示文案（`Home.tsx:1725-1729`）：
+ * - 本机离线快照 → 「本地缓存」（优先级最高）
+ * - 服务端返回 stale → 「服务端缓存」
+ * - 其余 → null（不渲染 `.tile-note`）
+ *
+ * 抽成纯函数是为了让「本地优先于服务端」这条口径能在 JVM 上直接断言 ——
+ * 两态叠加时写反会让用户以为「服务端还有更新」，实际看到的是旧快照。
+ */
+internal fun chargerTileNote(localCache: Boolean, stale: Boolean): String? = when {
+    localCache -> "本地缓存"
+    stale -> "服务端缓存"
+    else -> null
 }
 
 /**

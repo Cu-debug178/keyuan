@@ -46,6 +46,8 @@ data class MapPlace(
     val isPoi: Boolean = false,
     /** 仅充电桩：站点的跨端主键，供选中后跳详情 */
     val stationKey: String = "",
+    /** 充电桩坐标是否来自片区兜底（不是实测/后端坐标）—— 不参与测距（`Home.tsx:1019`） */
+    val approximate: Boolean = false,
 )
 
 /**
@@ -664,6 +666,7 @@ object CampusMapPois {
                 center = p.center ?: fallback,
                 isPoi = true,
                 stationKey = p.stationKey,
+                approximate = p.approximate,
             )
         }
         return merged + extras + chargers
@@ -743,6 +746,8 @@ object CampusMapPois {
             // `Home.tsx:864` 的 `pill` 用 `BUILDING_CATEGORY_LABEL`，不是 7 类枚举
             badge = place.badge.orEmpty().ifBlank { CampusMapData.categoryLabel(place.category) },
             center = place.center,
+            approximate = place.approximate,
+            chargerKey = place.stationKey,
         )
     }
 
