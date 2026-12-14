@@ -2,12 +2,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-        第一版权限清单刻意最小化。
-        不申请 SYSTEM_ALERT_WINDOW（未使用悬浮窗）、不申请后台常驻。
-        POST_NOTIFICATIONS 等提醒功能落地时再加（届时需运行时申请）。
+        权限清单刻意保持最小化：不申请 SYSTEM_ALERT_WINDOW、不申请精确定时闹钟。
+        充电空闲提醒需要常驻前台服务（灵动岛实况），因此声明
+        FOREGROUND_SERVICE / SPECIAL_USE 与 Android 16 的实况通知权限。
     -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -45,5 +48,22 @@
             -->
             <meta-data android:name="android.app.PROPERTY_LEGACY_BACK_COMPATIBILITY" android:value="false" />
         </activity>
+
+        <!--
+            充电灵动岛实况前台服务（对标参考站 ChargeLiveIslandService）：
+            仅在用户主动监控某个充电插口时启动，最长 24 小时自动止损。
+        -->
+        <service
+            android:name=".ChargeLiveIslandService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Real-time charging progress live update notification while user monitors a charging port" />
+        </service>
+
+        <receiver
+            android:name=".ChargeLiveActionReceiver"
+            android:exported="false" />
     </application>
 </manifest>
