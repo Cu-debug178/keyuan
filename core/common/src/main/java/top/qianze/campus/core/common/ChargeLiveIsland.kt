@@ -121,11 +121,33 @@ object ChargeLiveIsland {
     }
 
     /** 设置页展示的当前监控摘要：`{楼栋} · {插口} 号口（{胶囊}）`。 */
-    fun summary(target: Target?): String {
+    fun summary(target: Target?, nowMs: Long = 0L): String {
         if (target == null) return ""
         val port = ChargeCore.pinLabel(target.connectorId)
         val label = target.displayName.ifBlank { target.stationName }
-        return "$label · $port 号口（${chip(target.status, target.elapsedMinutes)}）"
+        val elapsed = if (nowMs > 0L) elapsedAt(target, nowMs) else target.elapsedMinutes
+        return "$label · $port 号口（${chip(target.status, elapsed)}）"
+    }
+
+    /**
+     * 实时已充分钟数（#06 / F-6 回归）。
+     *
+     * 参考端 `ChargeLiveIslandController.LiveTarget.computeElapsedMinutes`：
+     * `baseElapsedMinutes + (now - anchorAtMs) / 60_000`。Kotlin 侧曾把开启时刻的
+     * `elapsedMinutes` 原样重算，导致通知栏「已充时长」不随时钟走。
+     *
+     * 锚点取 `lastSyncAtMs`（后端返回该 elapsedMinutes 的时刻）；缺失时退回 `startedWatchAtMs`。
+     * 非充电中 / 时长未知返回原值（UI 不显示假时长）。
+     */
+    fun elapsedAt(target: Target?, nowMs: Long): Int? {
+        if (target == null) return null
+        val base = target.elapsedMinutes ?: return null
+        if (target.status.trim().uppercase() != "CHARGING") return base
+        val anchor = target.lastSyncAtMs.takeIf { it > 0L } ?: target.startedWatchAtMs
+        if (anchor <= 0L || nowMs <= anchor) return base
+        val delta = (nowMs - anchor) / 60_000L
+        val total = base.toLong() + delta
+        return if (total > Int.MAX_VALUE) Int.MAX_VALUE else total.toInt()
     }
 
     /**
@@ -171,8 +193,10 @@ object ChargeLiveIsland {
      * 通知栏进度百分比（按 12 小时封顶，Android 进度条要求 0..100）。
      * 与 [ChargeCore.capProgress] 同一口径，避免两处算错。
      */
-    fun notifyProgress(target: Target?): Int =
-        ChargeCore.capProgress(target?.elapsedMinutes).toInt()
+    fun notifyProgress(target: Target?, nowMs: Long = 0L): Int =
+        ChargeCore.capProgress(
+            if (nowMs > 0L) elapsedAt(target, nowMs) else target?.elapsedMinutes,
+        ).toInt()
 
     /** 灵动岛开关按钮文案。 */
     fun liveToggleLabel(status: Status?, isLiveTarget: Boolean, busy: Boolean = false): String = when {

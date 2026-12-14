@@ -74,6 +74,34 @@ class ChargeBackend(
         suspend fun clear()
     }
 
+    /** #10 回归：读取已持久化令牌时，区分「从未注册」与「已吊销」。 */
+    sealed interface StoredToken {
+        data class Active(val token: String) : StoredToken
+        data object Revoked : StoredToken
+        data object None : StoredToken
+    }
+
+    /**
+     * 只读检查本机是否已有可用设备令牌，**绝不触发注册**（#10 / F-10）。
+     *
+     * 参考端 `ChargeNotifyWorker` 在 `no_token` 时直接结束本轮、`revoked` 时停轮询，
+     * 都不注册新匿名设备；Kotlin 的 `ChargeStore.pollPending()` 走 `authed` 会在无令牌时
+     * 静默注册新设备，违反参考语义。后台 Worker 轮询前必须先问本方法。
+     */
+    suspend fun peekStoredToken(): StoredToken {
+        ensureLoaded()
+        if (revoked) return StoredToken.Revoked
+        val saved = store.load()
+        return when (saved) {
+            is Revoked -> StoredToken.Revoked
+            is Credential -> StoredToken.Active(saved.token)
+            null -> {
+                val current = credential
+                if (current != null) StoredToken.Active(current.token) else StoredToken.None
+            }
+        }
+    }
+
     sealed interface StoredDevice
 
     /** 已激活设备凭证。 */

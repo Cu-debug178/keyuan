@@ -103,10 +103,12 @@ class Reminders(private val app: Campus) {
      */
     private fun deliver(events: List<ChargeNotifyPoller.Event>): List<Long> {
         if (app.foreground) {
-            // 前台：用应用内横幅替代系统通知（避免打断用户）
-            val first = events.firstOrNull() ?: return emptyList()
-            if (banner.value.isEmpty()) banner.value = first.safeBody
-            return events.map { it.id }
+            // 前台：用应用内横幅替代系统通知（避免打断用户）。
+            // 一次只能展示一条横幅，所以只确认真正展示的那条；横幅占用中不确认任何事件，
+            // 其余事件留在服务端待下一轮，绝不整批 ACK 把没展示的吞掉（#09 / F3）。
+            val ids = ChargeNotifyPoller.foregroundBannerAck(events, banner.value.isNotEmpty())
+            if (ids.isNotEmpty()) banner.value = events.first().safeBody
+            return ids
         }
         if (!app.chargeNotificationsEnabled()) return emptyList()
         val delivered = ArrayList<Long>()

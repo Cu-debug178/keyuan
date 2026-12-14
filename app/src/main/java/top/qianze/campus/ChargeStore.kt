@@ -439,6 +439,13 @@ class ChargeStore(private val app: Campus) {
         withContext(Dispatchers.IO) { backend.ackNotifyEvents(ids) }
     }
 
+    /**
+     * #10 回归：后台 Worker 轮询前只读检查本机是否已有设备令牌，**绝不触发注册**。
+     * 返回 `None` 时 Worker 应记录 `no_token` 并结束本轮，而不是静默注册新匿名设备。
+     */
+    suspend fun peekStoredToken(): ChargeBackend.StoredToken =
+        withContext(Dispatchers.IO) { backend.peekStoredToken() }
+
     suspend fun deviceState(): ChargeBackend.DeviceState = backend.deviceState()
 
     suspend fun rotateDeviceToken() {

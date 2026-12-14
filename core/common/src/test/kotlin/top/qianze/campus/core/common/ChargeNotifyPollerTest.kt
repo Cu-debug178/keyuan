@@ -180,4 +180,35 @@ class ChargeNotifyPollerTest {
             ChargeNotifyPoller.decodeResponse(Json.parseToJsonElement("""{"items":null}""").jsonObject),
         )
     }
+
+    // ── 前台横幅投递（#09 / F3 回归）────────────────────────────────────
+    //
+    // 前台一次只能展示一条横幅；如果返回整批 ID，Poller 会把其余 4 条也 ACK 掉，
+    // 用户既没看到也不会再收到。只确认真正展示的那一条。
+
+    @Test
+    fun `foreground banner acks only the shown event and keeps the rest pending`() = runBlocking {
+        val acked = mutableListOf<List<Long>>()
+        val poller = ChargeNotifyPoller(
+            poll = { (1L..5L).map { event(it) } },
+            ack = { acked.add(it) },
+            notify = { batch -> ChargeNotifyPoller.foregroundBannerAck(batch, bannerBusy = false) },
+        )
+        val ids = poller.tick()
+        assertEquals(listOf(1L), ids)
+        assertEquals(listOf(listOf(1L)), acked)
+    }
+
+    @Test
+    fun `foreground banner acks nothing while banner is still occupied`() = runBlocking {
+        val acked = mutableListOf<List<Long>>()
+        val poller = ChargeNotifyPoller(
+            poll = { listOf(event(6), event(7)) },
+            ack = { acked.add(it) },
+            notify = { batch -> ChargeNotifyPoller.foregroundBannerAck(batch, bannerBusy = true) },
+        )
+        assertEquals(emptyList<Long>(), poller.tick())
+        assertTrue("横幅占用中不得 ACK，事件要留到下一轮", acked.isEmpty())
+        assertEquals(emptyList<Long>(), ChargeNotifyPoller.foregroundBannerAck(emptyList(), false))
+    }
 }

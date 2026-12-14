@@ -110,7 +110,7 @@ object PushRuntime {
             NotificationCompat.CATEGORY_STATUS
         }
         val notification = NotificationCompat.Builder(context, safeChannel)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_kexiaomiao)
             .setColor(0xFF5560F5.toInt())
             .setContentTitle(title)
             .setContentText(body)

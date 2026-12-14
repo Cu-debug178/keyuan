@@ -104,6 +104,44 @@ class ChargeLiveIslandTest {
         assertEquals("", ChargeLiveIsland.summary(null))
     }
 
+    // ── 已充时长随时钟走（#06 / F-6 回归）──────────────────────────────
+
+    @Test
+    fun `elapsed advances from last sync anchor`() {
+        val t = target.copy(elapsedMinutes = 125, lastSyncAtMs = 1_000_000L, startedWatchAtMs = 900_000L)
+        assertEquals(125, ChargeLiveIsland.elapsedAt(t, 1_000_000L))
+        // 10 分钟后再算：125 + 10
+        assertEquals(135, ChargeLiveIsland.elapsedAt(t, 1_000_000L + 10 * 60_000L))
+        // 跨过 12 小时封顶仍照实返回（胶囊负责显示「超12h」）
+        assertEquals(125 + 13 * 60, ChargeLiveIsland.elapsedAt(t, 1_000_000L + 13 * 60 * 60_000L))
+    }
+
+    @Test
+    fun `elapsed falls back to watch start when sync anchor missing`() {
+        val t = target.copy(elapsedMinutes = 30, lastSyncAtMs = 0L, startedWatchAtMs = 500_000L)
+        assertEquals(40, ChargeLiveIsland.elapsedAt(t, 500_000L + 10 * 60_000L))
+    }
+
+    @Test
+    fun `elapsed never drifts for non charging or unknown duration`() {
+        assertEquals(125, ChargeLiveIsland.elapsedAt(target.copy(status = "AVAILABLE"), 99_999_999L))
+        assertEquals(null, ChargeLiveIsland.elapsedAt(target.copy(elapsedMinutes = null), 99_999_999L))
+        assertEquals(null, ChargeLiveIsland.elapsedAt(null, 0L))
+        // 时钟回拨（now < anchor）保持 base，不出现负数时长
+        assertEquals(125, ChargeLiveIsland.elapsedAt(target.copy(lastSyncAtMs = 2_000_000L), 1_000_000L))
+    }
+
+    @Test
+    fun `summary with now keeps chip live and progress follows`() {
+        val t = target.copy(elapsedMinutes = 719, lastSyncAtMs = 1_000_000L, startedWatchAtMs = 1_000_000L)
+        // 719 + 2 = 721 → 超12h
+        assertEquals("乾园8号楼 · 01 号口（超12h）", ChargeLiveIsland.summary(t, 1_000_000L + 2 * 60_000L))
+        // 125 + 0 → 17%
+        assertEquals(17, ChargeLiveIsland.notifyProgress(target.copy(lastSyncAtMs = 1_000_000L), 1_000_000L))
+        // 125 + 600 分钟（10h）→ 725 分钟 → 封顶 100%
+        assertEquals(100, ChargeLiveIsland.notifyProgress(target.copy(lastSyncAtMs = 1_000_000L), 1_000_000L + 600 * 60_000L))
+    }
+
     @Test
     fun `summary falls back to stationName and pinLabel keeps raw id`() {
         val t = target.copy(displayName = "", connectorId = "0", status = "AVAILABLE", elapsedMinutes = null)

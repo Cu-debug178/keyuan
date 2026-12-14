@@ -142,5 +142,20 @@ class ChargeNotifyPoller(
             val array = root["items"] as? JsonArray ?: return emptyList()
             return decodeItems(array.filterIsInstance<JsonObject>())
         }
+
+        /**
+         * 前台应用内横幅的投递决策（#09 / F3 回归）。
+         *
+         * 前台一次只能展示一条横幅（[Reminders.banner]），因此**只能确认（ack）
+         * 真正展示的那一条**；横幅正被占用时不确认任何事件，其余事件留在服务端
+         * 等待下一轮，否则它们会被静默吞掉、永远不会再推给用户。
+         *
+         * 返回值必须只包含「确实展示给用户」的事件 ID；空列表表示本轮未投递。
+         */
+        fun foregroundBannerAck(events: List<Event>, bannerBusy: Boolean): List<Long> {
+            if (bannerBusy) return emptyList()
+            val first = events.firstOrNull() ?: return emptyList()
+            return listOf(first.id)
+        }
     }
 }

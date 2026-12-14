@@ -511,4 +511,32 @@ class ChargeBackendTest {
             assertEquals("Bearer $tokenX", server.calls.last().headers["authorization"])
         }
     }
+
+    // ── #10 / F-10 回归：Worker 轮询前只读查令牌，绝不静默注册新设备 ──
+
+    @Test
+    fun `peek stored token is read only and never registers`() = runBlocking {
+        val server = TestServer { Reply(500, """{"error":"should not be called"}""") }
+        server.use {
+            val empty = MemoryStore()
+            val client = backend(server, empty)
+            assertEquals(ChargeBackend.StoredToken.None, client.peekStoredToken())
+            assertTrue("无令牌时不得发注册请求", server.calls.isEmpty())
+            assertNull(empty.value)
+        }
+        server.use {
+            val revokedStore = MemoryStore(ChargeBackend.Revoked)
+            val client = backend(server, revokedStore)
+            assertEquals(ChargeBackend.StoredToken.Revoked, client.peekStoredToken())
+            assertTrue(server.calls.isEmpty())
+        }
+        server.use {
+            val active = MemoryStore(
+                ChargeBackend.Credential(tokenZ, "77777777-7777-4777-8777-777777777777", 301),
+            )
+            val client = backend(server, active)
+            assertEquals(ChargeBackend.StoredToken.Active(tokenZ), client.peekStoredToken())
+            assertTrue("已有令牌时也不应触发任何网络请求", server.calls.isEmpty())
+        }
+    }
 }

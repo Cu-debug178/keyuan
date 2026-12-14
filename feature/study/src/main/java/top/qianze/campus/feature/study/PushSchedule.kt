@@ -65,6 +65,13 @@ object PushSchedule {
     const val ROUTE_NOTICES = "notices"
     const val ROUTE_CHARGERS = "chargers"
 
+    private val ROUTES = setOf(
+        ROUTE_HOME, ROUTE_SCHEDULE, ROUTE_EXAM, ROUTE_DASHBOARD, ROUTE_NOTICES, ROUTE_CHARGERS,
+    )
+
+    /** 通知点击路由归一化：未知值返回 null（由调用方决定兜底到首页或忽略）。 */
+    fun normalizeRoute(raw: String?): String? = raw?.trim()?.takeIf { it in ROUTES }
+
     /** 稳定 31 位正整数哈希（FNV-1a 32bit），避免冲突且不溢出 PendingIntent requestCode。 */
     fun stablePushId(key: String): Int {
         var h = 2166136261u

@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import top.qianze.campus.core.common.ChargeNotifyPoller
 import top.qianze.campus.core.network.ChargeApiError
+import top.qianze.campus.core.network.ChargeBackend
 import top.qianze.campus.widget.CampusGlanceWidget
 import java.util.concurrent.TimeUnit
 
@@ -42,6 +43,20 @@ class ReminderWorker(
         }
 
         val store = app.chargeStore
+        // #10 / F-10：无令牌时不得静默注册新匿名设备（参考端 `ChargeNotifyWorker` 区分
+        // `no_token` 直接结束本轮、`revoked` 停轮询）。先只读检查令牌再决定是否请求。
+        when (store.peekStoredToken()) {
+            is ChargeBackend.StoredToken.None -> {
+                controller.recordPoll(now, 0, "no_token")
+                return Result.success()
+            }
+            is ChargeBackend.StoredToken.Revoked -> {
+                controller.setBackgroundPoll(false)
+                controller.recordPoll(now, 0, "revoked")
+                return Result.success()
+            }
+            is ChargeBackend.StoredToken.Active -> Unit
+        }
         val events = try {
             store.pollPending()
         } catch (e: ChargeApiError) {
@@ -122,10 +137,12 @@ internal fun postIdleAlert(context: Context, notificationId: Int, title: String,
             .addCategory(android.content.Intent.CATEGORY_LAUNCHER)
             .setPackage(context.packageName)
     launch.addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    // #12：点击充电空闲提醒直达充电桩页（参考端 ChargeNotifyWorker.java:157）
+    launch.putExtra(PushRuntime.EXTRA_ROUTE, top.qianze.campus.feature.study.PushSchedule.ROUTE_CHARGERS)
     val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
     val contentIntent = android.app.PendingIntent.getActivity(context, notificationId, launch, flags)
     val notification = androidx.core.app.NotificationCompat.Builder(context, ChargeNotifyChannels.CHANNEL_IDLE_ALERTS)
-        .setSmallIcon(android.R.drawable.ic_dialog_info)
+        .setSmallIcon(R.drawable.ic_stat_kexiaomiao)
         .setColor(0xFF34C759.toInt())
         .setContentTitle(title)
         .setContentText(body)

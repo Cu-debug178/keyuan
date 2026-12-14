@@ -194,4 +194,18 @@ class PushScheduleTest {
         val parsed = PushSchedule.parseFlexibleDateTime("", "剩余2小时30分钟", base)
         assertEquals(base + (2 * 60 + 30) * 60_000L, parsed)
     }
+
+    @Test
+    fun `normalize route accepts only known push routes`() {
+        // #12：通知点击路由必须经过白名单校验，未知值一律拒绝
+        assertEquals(PushSchedule.ROUTE_CHARGERS, PushSchedule.normalizeRoute(" chargers "))
+        assertEquals(PushSchedule.ROUTE_HOME, PushSchedule.normalizeRoute("home"))
+        assertEquals(PushSchedule.ROUTE_SCHEDULE, PushSchedule.normalizeRoute("schedule"))
+        assertEquals(PushSchedule.ROUTE_EXAM, PushSchedule.normalizeRoute("exam"))
+        assertEquals(PushSchedule.ROUTE_DASHBOARD, PushSchedule.normalizeRoute("dashboard"))
+        assertEquals(PushSchedule.ROUTE_NOTICES, PushSchedule.normalizeRoute("notices"))
+        assertEquals(null, PushSchedule.normalizeRoute("evil://x"))
+        assertEquals(null, PushSchedule.normalizeRoute(""))
+        assertEquals(null, PushSchedule.normalizeRoute(null))
+    }
 }
