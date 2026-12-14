@@ -152,6 +152,15 @@ class ChargeLiveController(private val app: Campus) {
     /** 当前 UI 层的健康状态摘要（给 `ChargerListScreen` 的引导弹窗）。 */
     fun statusForUi(): ChargeLiveIsland.Status = refreshStatus()
 
+    /**
+     * #07：请求系统通知权限（Android 13+ 走运行时弹窗；低版本/已授权直接 true）。
+     * 调用后自动刷新并返回最新状态。
+     */
+    suspend fun requestPermissionAndRefresh(): ChargeLiveIsland.Status {
+        runCatching { app.requestNotificationPermission() }
+        return refreshStatus()
+    }
+
     /** 打开系统通知设置（普通提醒与灵动岛都需要）。 */
     fun openNotificationSettings(): Boolean {
         val pkg = app.packageName

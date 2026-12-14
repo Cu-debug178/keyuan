@@ -158,9 +158,19 @@ class ChargeLiveIslandService : Service() {
             return
         }
         val notification = buildNotification(this, target, now)
+        val typedForeground = (applicationContext as? Campus)
+            ?.capabilities
+            ?.typedForegroundService()
+            ?.available == true
         try {
-            startForeground(LIVE_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } catch (_: Exception) {
+            if (typedForeground) {
+                startForeground(LIVE_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                // #05：三参重载 API 29 才有，SPECIAL_USE 类型 API 34 才有；26–33 走两参，
+                // 否则低版本抛 NoSuchMethodError（Error，catch(Exception) 捕不到 → 崩溃）。
+                startForeground(LIVE_NOTIFICATION_ID, notification)
+            }
+        } catch (_: Throwable) {
             stopAndClear()
             return
         }
@@ -170,7 +180,7 @@ class ChargeLiveIslandService : Service() {
             syncExecutor.execute {
                 val keepRunning = try {
                     syncTarget()
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                     true
                 } finally {
                     syncing = false
@@ -274,10 +284,12 @@ class ChargeLiveIslandService : Service() {
          */
         fun buildNotification(context: Context, target: ChargeLiveIsland.Target, nowMs: Long): Notification {
             ChargeNotifyChannels.ensureLiveChannel(context)
-            val elapsed = if (ChargeCore.normalizeStatus(target.status) == "CHARGING") target.elapsedMinutes else null
+            // #06 / F-6：已充时长必须随时钟走（锚点 = lastSyncAtMs），不能只显示开启时刻的旧值。
+            val liveElapsed = ChargeLiveIsland.elapsedAt(target, nowMs)
+            val elapsed = if (ChargeCore.normalizeStatus(target.status) == "CHARGING") liveElapsed else null
             val charging = ChargeCore.normalizeStatus(target.status) == "CHARGING"
             val chip = ChargeLiveIsland.chip(target.status, elapsed)
-            val progress = ChargeCore.capProgress(elapsed).toInt()
+            val progress = ChargeLiveIsland.notifyProgress(target, nowMs)
             val duration = ChargeCore.describeCharge(elapsed, nowMillis = nowMs)
             val subtitle = when {
                 !charging -> "${ChargeCore.STATUS_LABELS[ChargeCore.normalizeStatus(target.status)] ?: "未知"} · 设备 ${target.stationId} · 实况盯口中"
@@ -289,6 +301,8 @@ class ChargeLiveIslandService : Service() {
             val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
                 ?: Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(context.packageName)
             launch.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            // #12：点击实况通知直达充电桩页（参考端 ChargeLiveIslandController.java:358）
+            launch.putExtra(PushRuntime.EXTRA_ROUTE, top.qianze.campus.feature.study.PushSchedule.ROUTE_CHARGERS)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             val contentIntent = PendingIntent.getActivity(context, LIVE_NOTIFICATION_ID, launch, flags)
             val stopIntent = PendingIntent.getBroadcast(
@@ -304,7 +318,7 @@ class ChargeLiveIslandService : Service() {
                 flags,
             )
             val builder = NotificationCompat.Builder(context, ChargeNotifyChannels.CHANNEL_LIVE_ISLAND)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_stat_kexiaomiao)
                 .setColor(if (charging) 0xFFFF9500.toInt() else 0xFF34C759.toInt())
                 .setContentTitle(title)
                 .setContentText(subtitle)

@@ -109,8 +109,25 @@ class DeviceCapabilityManager(private val probe: PlatformProbe) {
         private const val API_PHOTO_PICKER = 33
         private const val API_LIVE_UPDATES = 36
         private const val API_PROGRESS_STYLE = 36
+        private const val API_SPECIAL_USE_FGS = 34
         private const val API_GLANCE = 26   // Glance 面向 26+，动态色在 31+
     }
+
+    /**
+     * 带 `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` 的三参 `startForeground` 是否可用。
+     *
+     * 三参重载自 API 29 存在，但 `SPECIAL_USE` 类型常量与清单声明在 API 34 才引入；
+     * API 26–28 直接引用三参重载会抛 `NoSuchMethodError`（`Error`，不是 `Exception`，
+     * 外层 `catch (Exception)` 捕不到 → 进程崩溃）。API 34 以下走两参重载，
+     * 与参考端 `ChargeLiveIslandService.java:61-68` 的保护口径一致。
+     */
+    fun typedForegroundService(): Capability = Capability(
+        id = "typedForegroundService",
+        minApi = API_SPECIAL_USE_FGS,
+        vendorDiff = "FOREGROUND_SERVICE_TYPE_SPECIAL_USE 需 API 34+；部分国内 ROM 对前台服务类型校验更严",
+        fallback = "两参 startForeground(id, notification)，不声明具体服务类型",
+        available = probe.sdkInt >= API_SPECIAL_USE_FGS,
+    )
 
     /**
      * Live Updates（Android 16 / API 36）。

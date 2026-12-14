@@ -93,6 +93,16 @@ class DeviceCapabilityManagerTest {
         assertTrue(granted.notifications().available)
     }
 
+    // ---------- 前台服务类型重载 ----------
+    @Test
+    fun `typed foreground service boundary at 34`() {
+        // #05 回归：三参 startForeground + SPECIAL_USE 需要 API 34；API 26–33 必须走两参，
+        // 否则 API 26–28 抛 NoSuchMethodError（catch(Exception) 捕不到 Error → 崩溃）。
+        assertFalse(mgr(33).typedForegroundService().available)
+        assertTrue(mgr(34).typedForegroundService().available)
+        assertTrue(mgr(26).typedForegroundService().fallback.isNotBlank())
+    }
+
     // ---------- 每项能力都必须声明五要素 ----------
     @Test
     fun `every capability declares fallback and vendorDiff`() {
@@ -100,6 +110,7 @@ class DeviceCapabilityManagerTest {
         val all = listOf(
             m.liveUpdates(), m.progressNotification(), m.dynamicColor(),
             m.predictiveBack(), m.photoPicker(), m.widgets(), m.notifications(),
+            m.typedForegroundService(),
         )
         all.forEach {
             assertTrue("${it.id} 缺 fallback", it.fallback.isNotBlank())

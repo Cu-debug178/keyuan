@@ -228,7 +228,7 @@ fun MineScreen(
             val live = runCatching { app.chargeLive.refreshStatus() }.getOrNull()
             if (live != null) {
                 liveStatusSnapshot = live
-                liveSummary = ChargeLiveIsland.summary(live.liveTarget)
+                liveSummary = ChargeLiveIsland.summary(live.liveTarget, System.currentTimeMillis())
                 lastPollText = if (live.lastPollAt > 0) {
                     val t = java.time.Instant.ofEpochMilli(live.lastPollAt)
                         .atZone(java.time.ZoneId.systemDefault()).toLocalTime()
@@ -571,8 +571,12 @@ fun MineScreen(
                             val want = !liveStatus.backgroundPollEnabled
                             try {
                                 if (want) {
-                                    val perm = withContext(Dispatchers.IO) { app.chargeLive.refreshStatus() }
-                                    if (!perm.notificationsEnabled || !perm.permissionGranted) {
+                                    // #07：先弹系统运行时权限请求，拒绝后再回退设置页
+                                    val perm = withContext(Dispatchers.Main.immediate) {
+                                        runCatching { app.requestNotificationPermission() }.getOrDefault(false)
+                                    }
+                                    val st = withContext(Dispatchers.IO) { app.chargeLive.refreshStatus() }
+                                    if (!perm && (!st.notificationsEnabled || !st.permissionGranted)) {
                                         statusNote = "请先开启系统通知权限"
                                         app.chargeLive.openNotificationSettings()
                                         return@launch
@@ -850,7 +854,15 @@ fun MineScreen(
                         showLiveGuide = false
                         scope.launch {
                             if (!notifOk) {
-                                app.chargeLive.openNotificationSettings()
+                                // #07：先弹系统运行时权限；用户拒绝后才跳设置页
+                                withContext(Dispatchers.Main.immediate) {
+                                    runCatching { app.requestNotificationPermission() }
+                                }
+                                val st = withContext(Dispatchers.IO) { app.chargeLive.refreshStatus() }
+                                if (!st.notificationsEnabled || !st.permissionGranted) {
+                                    app.chargeLive.openNotificationSettings()
+                                }
+                                refreshChargeDevice()
                             } else if (isApi36 && !promotedOk) {
                                 app.chargeLive.openPromotedSettings()
                             } else {
@@ -874,7 +886,11 @@ fun MineScreen(
                         TextButton(
                             onClick = {
                                 scope.launch {
-                                    if (!notifOk) {
+                                    val wanted = withContext(Dispatchers.Main.immediate) {
+                                        runCatching { app.requestNotificationPermission() }.getOrDefault(false)
+                                    }
+                                    val st = withContext(Dispatchers.IO) { app.chargeLive.refreshStatus() }
+                                    if (!wanted && (!st.notificationsEnabled || !st.permissionGranted)) {
                                         statusNote = "请先开启系统通知权限"
                                         app.chargeLive.openNotificationSettings()
                                     } else {
@@ -1108,10 +1124,10 @@ private fun AboutSubPage(
                 },
             )
             CCSettingDivider()
+            // 参考端 `Profile.tsx:879-883` 该行只有 title + description，没有右侧 value
             CCSettingRow(
                 title = "当前学期与教学周",
                 description = "第 $week 教学周" + if (term.isNotBlank()) " · $term" else "",
-                value = "学期",
             )
         }
 

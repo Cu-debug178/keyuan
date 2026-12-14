@@ -150,6 +150,16 @@ fun PushSettingsScreen(
     }
 
     // ── 交互逻辑（与 PushSettingsView.tsx 的 handle* 一一对应）──────────────
+    /**
+     * #07：先走系统运行时权限弹窗（Android 13+），用户拒绝后才回退到设置页引导。
+     * 参考端 `PushSettingsView.handleMasterToggle` 调 `requestNativePushPermission()` 同义。
+     */
+    suspend fun ensureNotificationPermission(): Boolean {
+        val granted = runCatching { app.requestNotificationPermission() }.getOrDefault(false)
+        refresh()
+        return granted && PushCenter.currentStatus(context).let { it.notificationsEnabled && it.permissionGranted }
+    }
+
     fun handleMasterToggle(want: Boolean) {
         if (busy) return
         scope.launch {
@@ -158,14 +168,13 @@ fun PushSettingsScreen(
                 onToast("已关闭本地原生推送")
                 return@launch
             }
-            val perm = PushCenter.currentStatus(context)
-            if (!perm.notificationsEnabled || !perm.permissionGranted) {
-                onToast("请先在系统设置中允许科小喵发送通知")
-                PushRuntime.openNotificationSettings(context)
-                return@launch
-            }
             busy = true
             try {
+                if (!ensureNotificationPermission()) {
+                    onToast("请先在系统设置中允许科小喵发送通知")
+                    PushRuntime.openNotificationSettings(context)
+                    return@launch
+                }
                 patch(prefs.copy(enabled = true))
                 onToast("已开启原生推送，正在自动排程提醒")
             } finally {
@@ -187,28 +196,28 @@ fun PushSettingsScreen(
     }
 
     fun handleLivePreview() {
-        val perm = PushCenter.currentStatus(context)
-        if (!perm.notificationsEnabled || !perm.permissionGranted) {
-            onToast("通知权限未开启，请先授权")
-            PushRuntime.openNotificationSettings(context)
-            return
+        scope.launch {
+            if (!ensureNotificationPermission()) {
+                onToast("通知权限未开启，请先授权")
+                PushRuntime.openNotificationSettings(context)
+                return@launch
+            }
+            if (!PushCenter.livePreviewSupported(context)) {
+                onToast("当前设备不支持实况胶囊，请在支持 Android 16 实况通知的设备上测试")
+                return@launch
+            }
+            // P3 接入 LiveCourseController 前不伪造倒计时动画
+            onToast("实况预览将在课程实况控制器接入后提供；可先在充电页开启充电灵动岛体验实况")
         }
-        if (!PushCenter.livePreviewSupported(context)) {
-            onToast("当前设备不支持实况胶囊，请在支持 Android 16 实况通知的设备上测试")
-            return
-        }
-        // P3 接入 LiveCourseController 前不伪造倒计时动画
-        onToast("实况预览将在课程实况控制器接入后提供；可先在充电页开启充电灵动岛体验实况")
     }
 
     fun handleNoticeDigestTest() {
-        val perm = PushCenter.currentStatus(context)
-        if (!perm.notificationsEnabled || !perm.permissionGranted) {
-            onToast("通知权限未开启，请先授权")
-            PushRuntime.openNotificationSettings(context)
-            return
-        }
         scope.launch {
+            if (!ensureNotificationPermission()) {
+                onToast("通知权限未开启，请先授权")
+                PushRuntime.openNotificationSettings(context)
+                return@launch
+            }
             val count = withContext(Dispatchers.IO) { PushCenter.testNoticeDigest(context) }
             if (count > 0) onToast("已拉取并推送 $count 条通知汇总")
             else onToast("本地暂无校园通知缓存，未发送午报（请先在通知页刷新）")
@@ -216,20 +225,22 @@ fun PushSettingsScreen(
     }
 
     fun handleDelayedAlarmTest() {
-        val perm = PushCenter.currentStatus(context)
-        if (!perm.notificationsEnabled || !perm.permissionGranted) {
-            onToast("通知权限未开启，请先授权")
-            PushRuntime.openNotificationSettings(context)
-            return
-        }
-        val ok = PushRuntime.scheduleDelayedTest(context, 10)
-        if (ok) {
-            onToast(
-                if (perm.exactAlarmAllowed) "已预约 10 秒后强唤醒定时测试，现在可锁屏或退回桌面验证"
-                else "已预约 10 秒后测试（未开启精准闹钟，建议同时授权精准闹钟）",
-            )
-        } else {
-            onToast("定时测试预约失败，请检查通知与精确闹钟权限")
+        scope.launch {
+            if (!ensureNotificationPermission()) {
+                onToast("通知权限未开启，请先授权")
+                PushRuntime.openNotificationSettings(context)
+                return@launch
+            }
+            val perm = PushCenter.currentStatus(context)
+            val ok = PushRuntime.scheduleDelayedTest(context, 10)
+            if (ok) {
+                onToast(
+                    if (perm.exactAlarmAllowed) "已预约 10 秒后强唤醒定时测试，现在可锁屏或退回桌面验证"
+                    else "已预约 10 秒后测试（未开启精准闹钟，建议同时授权精准闹钟）",
+                )
+            } else {
+                onToast("定时测试预约失败，请检查通知与精确闹钟权限")
+            }
         }
     }
 

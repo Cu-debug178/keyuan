@@ -172,7 +172,8 @@ fun ChargerListScreen(
     fun enableBackgroundPoll() {
         scope.launch {
             liveBusy = true
-            val perm = app.chargeLive.refreshStatus()
+            // #07：先弹系统运行时权限请求（Android 13+），拒绝才进入设置引导
+            val perm = app.chargeLive.requestPermissionAndRefresh()
             if (!perm.notificationsEnabled || !perm.permissionGranted) {
                 guide = GuideState.Permission("bg")
                 liveBusy = false
@@ -193,7 +194,8 @@ fun ChargerListScreen(
     ) {
         scope.launch {
             liveBusy = true
-            val perm = app.chargeLive.refreshStatus()
+            // #07：先弹系统运行时权限请求（Android 13+），拒绝才进入设置引导
+            val perm = app.chargeLive.requestPermissionAndRefresh()
             if (!perm.notificationsEnabled || !perm.permissionGranted) {
                 guide = GuideState.Permission("live")
                 liveBusy = false
