@@ -1,0 +1,438 @@
+package top.qianze.campus.core.design.component
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import top.qianze.campus.core.design.icon.CCIcons
+import top.qianze.campus.core.design.theme.LocalIsDark
+import top.qianze.campus.core.design.token.CCColor
+import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCMotion
+import top.qianze.campus.core.design.token.CCRadius
+import top.qianze.campus.core.design.token.CCShadow
+
+/**
+ * 开关 —— 逐项对应参考端 `AppGlassKit.tsx` 的 `<AppSwitch>`（`app-glass-kit.css:271-309`）。
+ *
+ * ```
+ * .ag-switch { width: 50px; height: 30px; border-radius: 999px; padding: 2px;
+ *              background: var(--ag-switch-off); border: 1px solid rgba(255,255,255,.08) }
+ * .ag-switch.is-on { background: var(--ag-switch-on);
+ *                    box-shadow: inset 0 1px 0 rgba(255,255,255,.24), 0 0 14px rgba(91,120,199,.34) }
+ * .ag-switch-thumb { 24×24 白圆，on 时 translateX(20px)，240ms spring }
+ * .ag-switch:disabled { opacity: .42 }
+ * ```
+ */
+@Composable
+fun CCSwitch(
+    checked: Boolean,
+    onChange: (Boolean) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val dark = LocalIsDark.current
+    val interaction = remember { MutableInteractionSource() }
+    val offset by animateFloatAsState(
+        targetValue = if (checked) 20f else 0f,
+        animationSpec = tween(durationMillis = 240, easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+        label = "switch-thumb",
+    )
+    val offBg = if (dark) Color(0xFF34343D) else Color(0xFFD9DCE5)
+    val onBg = if (dark) Color(0xFF5B78C7) else Color(0xFF5B78C7)
+
+    Box(
+        modifier = modifier
+            .width(50.dp)
+            .height(30.dp)
+            .clip(RoundedCornerShape(CCRadius.Full))
+            .background((if (checked) onBg else offBg).copy(alpha = if (enabled) 1f else 0.42f))
+            .then(
+                if (checked && enabled) {
+                    Modifier.shadowIfLight(dark, RoundedCornerShape(CCRadius.Full))
+                } else {
+                    Modifier
+                },
+            )
+            .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(CCRadius.Full))
+            .clickableNoRipple(enabled = enabled) { onChange(!checked) }
+            .padding(2.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(start = offset.dp)
+                .size(24.dp)
+                .clip(RoundedCornerShape(CCRadius.Full))
+                .background(Color.White),
+        )
+    }
+}
+
+private fun Modifier.shadowIfLight(dark: Boolean, shape: androidx.compose.ui.graphics.Shape): Modifier =
+    if (dark) this else this.androidxShadow(
+        elevation = 4.dp,
+        shape = shape,
+        color = Color(0x575B78C7),
+    )
+
+private fun Modifier.androidxShadow(
+    elevation: androidx.compose.ui.unit.Dp,
+    shape: androidx.compose.ui.graphics.Shape,
+    color: Color,
+): Modifier = this.shadow(
+    elevation = elevation,
+    shape = shape,
+    ambientColor = color,
+    spotColor = color,
+)
+
+/** 选择项（对应参考端 `AppActionOption`）。 */
+data class CCActionOption<T>(
+    val value: T,
+    val label: String,
+    val description: String? = null,
+)
+
+/**
+ * 统一底部选择抽屉 —— 对应参考端 `AppActionSheet`（`app-glass-kit.css:454-570`）。
+ *
+ * ```
+ * 遮罩 rgba(0,0,0,.46) + blur(8px)；抽屉 28px 圆角、92% 白、blur(28px)；
+ * 顶部 36×4 抓手；选项 16px 圆角，选中 = iris 浅底 + 描边 + 勾。
+ * ```
+ */
+@Composable
+fun <T> CCActionSheet(
+    open: Boolean,
+    title: String,
+    options: List<CCActionOption<T>>,
+    value: T,
+    onSelect: (T) -> Unit,
+    onClose: () -> Unit,
+    subtitle: String? = null,
+) {
+    if (!open) return
+    val dark = LocalIsDark.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val card = if (dark) Color(0xF0241A26) else Color(0xEBFFFFFF)
+    val activeBg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint
+    val activeFg = if (dark) CCDarkColor.Iris else CCColor.Iris
+
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 24.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(card)
+                    .border(1.dp, if (dark) Color(0x1FFFFFFF) else Color(0x140F172A), RoundedCornerShape(28.dp))
+                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
+            ) {
+                Box(
+                    Modifier
+                        .padding(bottom = 10.dp)
+                        .size(width = 36.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(Color(0x6194A3B8)),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 4.dp, bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, color = ink, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
+                        if (!subtitle.isNullOrBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(subtitle, color = grey, fontSize = 12.5.sp, lineHeight = 17.sp)
+                        }
+                    }
+                    CCIconButton(
+                        icon = CCIcons.Close,
+                        contentDescription = "关闭",
+                        onClick = onClose,
+                        modifier = Modifier.size(34.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    options.forEach { option ->
+                        val active = option.value == value
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (active) activeBg else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (active) activeFg.copy(alpha = 0.25f) else Color.Transparent,
+                                    RoundedCornerShape(16.dp),
+                                )
+                                .clickablePressable {
+                                    onSelect(option.value)
+                                    onClose()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = option.label,
+                                    color = if (active) activeFg else ink,
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (!option.description.isNullOrBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(option.description, color = grey, fontSize = 12.sp, lineHeight = 16.sp)
+                                }
+                            }
+                            if (active) {
+                                Icon(
+                                    imageVector = CCIcons.Check,
+                                    contentDescription = null,
+                                    tint = activeFg,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 底部悬浮液态玻璃主 CTA（对应参考端 `FloatingGlassCta`，52dp 高胶囊）。 */
+@Composable
+fun CCFloatingCta(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clip(RoundedCornerShape(CCRadius.Full))
+            .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
+            .then(
+                if (enabled) Modifier.androidxShadow(CCShadow.IrisElevation, RoundedCornerShape(CCRadius.Full), CCShadow.IrisFloatColor)
+                else Modifier,
+            )
+            .clickableNoRipple(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(7.dp))
+            }
+            Text(
+                text = label,
+                color = Color.White.copy(alpha = if (enabled) 1f else 0.6f),
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    }
+}
+
+/**
+ * 设置行（iOS Inset Grouped 风格）—— 对应 `profile-system.css:249-392` 的 `.pf-row`。
+ *
+ * ```
+ * min-height 52px; padding 11px 16px; gap 13px;
+ * 标题 15.4sp/580 Ink；描述与值 12.8sp Grey；chevron 14dp Faint；
+ * 行间 0.5px 分隔线，带图标时从 52px 起。
+ * ```
+ *
+ * @param iconTint  图标着色（对应 `.pf-icon[data-tone]`；null = 不画图标）
+ * @param value    右侧尾随文字
+ * @param dot      值前的在线小圆点（`.pf-online-dot`）
+ * @param badge    值胶囊化（`.pf-pill-badge`）
+ * @param syncing  显示旋转刷新图标并禁用点击
+ */
+@Composable
+fun CCSettingRow(
+    title: String,
+    modifier: Modifier = Modifier,
+    description: String? = null,
+    value: String? = null,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    iconTint: Color? = null,
+    tone: CCSettingTone = CCSettingTone.Neutral,
+    dot: Boolean = false,
+    badge: Boolean = false,
+    syncing: Boolean = false,
+    enabled: Boolean = true,
+    onClick: (() -> Unit)? = null,
+) {
+    val dark = LocalIsDark.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val faint = if (dark) CCDarkColor.Faint else CCColor.Faint
+    val danger = if (dark) Color(0xFFFF6B81) else Color(0xFFD9364E)
+    val titleColor = if (tone == CCSettingTone.Red) danger else ink
+    val interactive = onClick != null && enabled && !syncing
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .then(if (interactive) Modifier.clickablePressable(onClick = onClick!!) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) {
+            Box(modifier = Modifier.width(30.dp), contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (syncing) CCIcons.Sync else icon,
+                    contentDescription = null,
+                    tint = iconTint ?: grey,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+            Spacer(Modifier.width(9.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                color = if (enabled) titleColor else titleColor.copy(alpha = 0.45f),
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 21.sp,
+            )
+            if (!description.isNullOrBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = description,
+                    color = grey.copy(alpha = if (enabled) 1f else 0.5f),
+                    fontSize = 12.8.sp,
+                    lineHeight = 17.sp,
+                )
+            }
+        }
+        if (!value.isNullOrBlank()) {
+            Spacer(Modifier.width(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (dot) {
+                    Box(
+                        Modifier
+                            .padding(end = 5.dp)
+                            .size(6.dp)
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .background(if (dark) Color(0xFF4ADE80) else Color(0xFF16A34A)),
+                    )
+                }
+                if (badge) {
+                    Text(
+                        text = value,
+                        color = if (dark) CCDarkColor.Iris else CCColor.Iris,
+                        fontSize = 11.8.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .background(if (dark) CCDarkColor.IrisTint else Color(0x1C5548D9))
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    )
+                } else {
+                    Text(
+                        text = value,
+                        color = grey.copy(alpha = if (enabled) 1f else 0.5f),
+                        fontSize = 12.8.sp,
+                        maxLines = 2,
+                    )
+                }
+            }
+        }
+        if (onClick != null) {
+            Spacer(Modifier.width(5.dp))
+            Icon(
+                imageVector = CCIcons.Arrow,
+                contentDescription = null,
+                tint = faint,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+/** 设置行语义色（`.pf-row[data-tone]`）。 */
+enum class CCSettingTone { Neutral, Red }
+
+/** 行间分隔线（`.pf-row + .pf-row::before`，0.5dp，起点随图标变化）。 */
+@Composable
+fun CCSettingDivider(hasIcon: Boolean = false) {
+    val dark = LocalIsDark.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(start = if (hasIcon) 55.dp else 16.dp)
+            .height(0.6.dp)
+            .background(if (dark) Color(0x12FFFFFF) else Color(0x0F0F172A)),
+    )
+}
+
+/** 分组标签（`.pf-group-label`：11.8sp/600 Grey，左右 16px）。 */
+@Composable
+fun CCSettingGroupLabel(text: String) {
+    val dark = LocalIsDark.current
+    Text(
+        text = text,
+        color = if (dark) CCDarkColor.Grey else CCColor.Grey,
+        fontSize = 12.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp),
+    )
+}
