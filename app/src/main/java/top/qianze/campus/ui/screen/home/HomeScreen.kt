@@ -130,6 +130,18 @@ fun HomeScreen(
         campus = withContext(Dispatchers.IO) { JsonCampusSource.load(context) }
     }
 
+    // ── 3D 矢量地图的 style（Stage 2）──────────────────────────────────
+    // MapLibre 需要**原始 GeoJSON**（含 roofs/podiums 与表达式用到的全部属性），
+    // 与 2D Canvas 用的强类型 `campus` 是两条出口，读同一份 asset。
+    // 在 IO 线程生成 style JSON（约 270KB 数据 + 20 个图层），主线程做会掉帧。
+    var mapStyleJson by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(dark) {
+        mapStyleJson = withContext(Dispatchers.IO) {
+            val source = JsonCampusSource.loadSource(context) ?: return@withContext null
+            CampusMapStyle.build(dark = dark, layers = source.rawLayers())
+        }
+    }
+
     // ── 充电桩实时数据（首页底部「充电桩」胶囊要用真实空闲数）──────────────
     // 对应 `Home.tsx:957` 的 `badge: chargers ? String(chargers.free) : undefined`
     // 与 `Home.tsx:998` 的 `items: chargerPois`。
@@ -173,6 +185,11 @@ fun HomeScreen(
     val searchResults = remember(buildings, mapQuery) {
         HomeMapAdapter.search(buildings, mapQuery)
     }
+    // 被选中的地点 → 对应的地图建筑（供 MapLibre flyTo 用）。
+    // 生活 POI（快递/浴池）在 buildings 里找不到，此时为 null，相机保持不动。
+    val focusBuilding = remember(selectedPlace, buildings) {
+        selectedPlace?.let { place -> buildings.firstOrNull { it.id == place.id } }
+    }
 
     Box(
         modifier = Modifier
@@ -180,34 +197,45 @@ fun HomeScreen(
             .background(if (dark) CCDarkColor.Ground else CCColor.Ground),
     ) {
         // ══ 1. 地图背景层（Home.tsx:631-659）═══════════════════════════
-        CampusMapView(
-            campus = campus,
-            selectedId = selectedPlace?.id,
-            viewMode = viewMode,
-            dark = dark,
-            onSelect = { building ->
-                selectedPlace = HomeMapAdapter.toPlace(building)
-                expandedPoi = null
-            },
-            onTapEmpty = {
-                selectedPlace = null
-                expandedPoi = null
-                if (searchOpen) {
-                    searchOpen = false
-                    mapQuery = ""
-                }
-            },
-            resetSeq = resetSeq,
-            modifier = Modifier
-                .fillMaxSize()
-                // ⚠️ 地图层**不加任何 transform**：参考站 `.home-map-backdrop`
-                // （app.css:3000-3004）只有 `position:absolute; inset:0; z-index:1`，
-                // 抽屉打开时它是被 `z-index:14` 的 `.home-sheet-wrap` 直接盖住，
-                // 不是自己下沉。上一版给它加了 `translationY = sheetProgress * height`，
-                // 那是照着自己的想象做的，参考站没有这个行为。
-                // 唯一的相关处理是 `paused={sheetOpen}`（Home.tsx:643）——暂停地图动画/瓦片请求，
-                // 本端 Canvas 静态绘制，无需对应实现。
-        )
+        // Stage 2：换成 MapLibre Native 的 3D 矢量渲染（含 roofs/podiums、
+        // fill-extrusion 立体光照、道路双层描边）。
+        // 旧的 Canvas 2D 版（CampusMapView）保留在仓库里作为降级备选 ——
+        // 如果 style 加载失败（mapStyleJson == null），退回 Canvas，不让用户看到白屏。
+        if (mapStyleJson != null) {
+            MapLibreCampusView(
+                styleJson = mapStyleJson,
+                viewMode = viewMode,
+                resetSeq = resetSeq,
+                focus = focusBuilding,
+                selectedId = selectedPlace?.id,
+                modifier = Modifier
+                    .fillMaxSize()
+                    // ⚠️ 地图层**不加任何 transform**：参考站 `.home-map-backdrop`
+                    // （app.css:3000-3004）只有 `position:absolute; inset:0; z-index:1`，
+                    // 抽屉打开时它是被 `z-index:14` 的 `.home-sheet-wrap` 直接盖住。
+            )
+        } else {
+            CampusMapView(
+                campus = campus,
+                selectedId = selectedPlace?.id,
+                viewMode = viewMode,
+                dark = dark,
+                onSelect = { building ->
+                    selectedPlace = HomeMapAdapter.toPlace(building)
+                    expandedPoi = null
+                },
+                onTapEmpty = {
+                    selectedPlace = null
+                    expandedPoi = null
+                    if (searchOpen) {
+                        searchOpen = false
+                        mapQuery = ""
+                    }
+                },
+                resetSeq = resetSeq,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
 
         // ══ 2. 顶部悬浮栏（Home.tsx:660-851）════════════════════════════
         Box(

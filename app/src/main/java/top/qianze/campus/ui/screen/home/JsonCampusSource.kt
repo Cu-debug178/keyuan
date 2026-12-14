@@ -145,6 +145,31 @@ class JsonCampusSource private constructor(private val root: JSONObject) : Campu
         return CampusMapData.Polygon(points, kind)
     }
 
+    /**
+     * 取原始 GeoJSON 图层字符串，供 MapLibre 的 style 直接使用。
+     *
+     * 为什么不让 MapLibre 复用 [CampusMapData] 的强类型：
+     * style 里的 `filter` / `fill-extrusion-height` 表达式要读 **全部原始属性**
+     * （`kind`、`category`、`height`、`base`、`id`、`context`），强类型模型只保留了
+     * 渲染 2D Canvas 所需的最小子集。直接把原始 GeoJSON 交给 MapLibre，
+     * 是让 `buildOfflineStyle` 的 20 个图层能一字不差搬过来的前提。
+     *
+     * @return 键为 `campus`/`green`/`water`/`surfaces`/`roads`/`buildings`/`roofs`，
+     *   值为该图层的 GeoJSON 字符串；缺失的图层不会出现在 map 里。
+     */
+    fun rawLayers(): Map<String, String> {
+        val keys = listOf("campus", "green", "water", "surfaces", "roads", "buildings", "roofs")
+        val out = LinkedHashMap<String, String>()
+        for (k in keys) {
+            val layer = root.optJSONObject(k) ?: continue
+            out[k] = layer.toString()
+        }
+        return out
+    }
+
+    /** 校园边界 `[[swLng, swLat], [neLng, neLat]]`，供相机 fit 用。 */
+    fun bounds(): Pair<Pair<Double, Double>, Pair<Double, Double>> = southWest to northEast
+
     companion object {
         /**
          * 从 assets 加载并解析。失败返回 null（不抛），由调用方显示错误态。
@@ -152,14 +177,25 @@ class JsonCampusSource private constructor(private val root: JSONObject) : Campu
          * **必须在 IO 线程调用。**
          */
         fun load(context: Context): CampusMapData.Campus? = try {
+            loadSource(context)?.let { CampusMapData.parse(it) }
+        } catch (e: Throwable) {
+            android.util.Log.e("CampusMap", "加载 kaiyuan-campus.json 失败", e)
+            null
+        }
+
+        /**
+         * 加载**未裁剪**的原始数据源（含 `roofs`/`podiums` 等 2D 渲染不需要的图层）。
+         *
+         * 3D 地图（MapLibre）需要原始 GeoJSON，2D Canvas 需要强类型 —— 两者共用同一份文件，
+         * 但走不同的出口。失败返回 null（不抛）。
+         */
+        fun loadSource(context: Context): JsonCampusSource? = try {
             val text = context.assets.open("kaiyuan-campus.json")
                 .bufferedReader()
                 .use { it.readText() }
-            CampusMapData.parse(fromJson(JSONObject(text)))
+            JsonCampusSource(JSONObject(text))
         } catch (e: Throwable) {
-            // 不要让异常静默消失：地图空了但没人知道为什么。
-            // 用 Android Log 记录，便于 adb logcat 排查；同时返回 null 让 UI 显示错误态。
-            android.util.Log.e("CampusMap", "加载 kaiyuan-campus.json 失败", e)
+            android.util.Log.e("CampusMap", "读取 kaiyuan-campus.json 失败", e)
             null
         }
 

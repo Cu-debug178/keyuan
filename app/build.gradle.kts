@@ -82,6 +82,8 @@ dependencies {
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.jsoup)
     implementation(libs.amap.map3d)
+    // 3D 校园矢量地图（Stage 2）：1:1 复刻 kexiaomiao 的 buildOfflineStyle 图层与光照。
+    implementation(libs.maplibre.android)
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
