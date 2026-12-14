@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -219,6 +221,7 @@ private fun toneColors(tone: PoiTone, dark: Boolean): Pair<Color, Color> = when 
  *
  * 结构：分类胶囊 + 名称 + 焦点提示 + 说明 + 今日课程 chip + 四个动作按钮。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SelectedPlaceCard(
     place: HomeMapPlace,
@@ -342,11 +345,13 @@ private fun SelectedPlaceCard(
             }
 
             // ── 动作按钮（`.cm-hero-actions` 的 .softbtn）──────────────
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            // ⚠️ 参考端是 `display:flex; flex-wrap:wrap`（app.css:2621-2626）——
+            // 按钮超出宽度时**换行**，不是横向滚动。上一版用 `horizontalScroll`
+            // 会把「查看插口明细 / 全部充电桩」裁到屏幕外，用户根本点不到（功能缺陷）。
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SoftButton(icon = CCIcons.External, label = "高德导航") { onNavigateAmap(place) }
                 SoftButton(icon = CCIcons.External, label = "百度导航") { onNavigateBaidu(place) }
