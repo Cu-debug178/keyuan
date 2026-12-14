@@ -532,6 +532,84 @@ class CampusMapPoisTest {
         )
     }
 
+    // ── 导航深链 URI 构造（用户要求：未做真机验证，但至少单测覆盖）──────
+    //
+    // 真机是否装高德/百度无法在 JVM 单测验证，但 URI 本身必须可被对方 App
+    // 正确解析：scheme、坐标顺序（lat=第二元、lng=第一元）、编码参数、降级分支。
+
+    @Test
+    fun `amap app url embeds lng lat dname and walking mode`() {
+        val center = 112.4159 to 34.6101
+        val url = CampusMapPois.amapAppUrl("开元校区北门", center, CampusMapPois.CAMPUS_KAIYUAN)
+        assertTrue(url.startsWith("androidamap://route/plan/?"))
+        assertTrue(url.contains("dlat=34.6101"))
+        assertTrue(url.contains("dlon=112.4159"))
+        assertTrue(url.contains("dev=1"))
+        assertTrue(url.contains("t=2"))
+        // dname 必须 URL 编码，且解码后含校区全名 + 目标名
+        val dname = Regex("dname=([^&]+)").find(url)!!.groupValues[1]
+        val decoded = java.net.URLDecoder.decode(dname, "UTF-8")
+        assertEquals("河南科技大学开元校区 开元校区北门", decoded)
+    }
+
+    @Test
+    fun `amap app url falls back to poi search without coordinates`() {
+        val url = CampusMapPois.amapAppUrl("图书馆", null, CampusMapPois.CAMPUS_KAIYUAN)
+        assertTrue(url.startsWith("androidamap://poi?"))
+        assertTrue(url.contains("keywords="))
+        assertFalse(url.contains("dlat="))
+        // 非有限坐标同样走 poi 分支
+        val nan = CampusMapPois.amapAppUrl("图书馆", Double.NaN to 34.6, CampusMapPois.CAMPUS_KAIYUAN)
+        assertTrue(nan.startsWith("androidamap://poi?"))
+    }
+
+    @Test
+    fun `amap web url embeds position and marker name`() {
+        val url = CampusMapPois.externalNavUrl("北院10号楼", 112.3668 to 34.6662, CampusMapPois.CAMPUS_XIYUAN)
+        assertTrue(url.startsWith("https://uri.amap.com/marker?"))
+        assertTrue(url.contains("position=112.3668,34.6662"))
+        assertTrue(url.contains("callnative=1"))
+        val name = Regex("name=([^&]+)").find(url)!!.groupValues[1]
+        assertEquals("河南科技大学西苑校区 北院10号楼", java.net.URLDecoder.decode(name, "UTF-8"))
+
+        val search = CampusMapPois.externalNavUrl("北院10号楼", null, CampusMapPois.CAMPUS_XIYUAN)
+        assertTrue(search.startsWith("https://uri.amap.com/search?"))
+        assertTrue(search.contains("city=410300"))
+    }
+
+    @Test
+    fun `baidu app url encodes latlng destination in lat lng order`() {
+        val url = CampusMapPois.baiduAppUrl("西苑图书馆", 112.3674 to 34.6640, CampusMapPois.CAMPUS_XIYUAN)
+        assertTrue(url.startsWith("baidumap://map/direction?"))
+        assertTrue(url.contains("coord_type=wgs84"))
+        assertTrue(url.contains("mode=walking"))
+        val dest = Regex("destination=([^&]+)").find(url)!!.groupValues[1]
+        val decoded = java.net.URLDecoder.decode(dest, "UTF-8")
+        // 百度格式：latlng:纬度,经度|name:名称
+        assertEquals("latlng:34.664,112.3674|name:河南科技大学西苑校区 西苑图书馆", decoded)
+    }
+
+    @Test
+    fun `baidu app url falls back to place search without coordinates`() {
+        val url = CampusMapPois.baiduAppUrl("西苑图书馆", null, CampusMapPois.CAMPUS_XIYUAN)
+        assertTrue(url.startsWith("baidumap://map/place/search?"))
+        assertTrue(url.contains("region="))
+        assertFalse(url.contains("destination="))
+    }
+
+    @Test
+    fun `baidu web url embeds wgs84 walking direction`() {
+        val url = CampusMapPois.baiduWebNavUrl("北院10号楼", 112.3668 to 34.6662, CampusMapPois.CAMPUS_XIYUAN)
+        assertTrue(url.startsWith("https://api.map.baidu.com/direction?"))
+        assertTrue(url.contains("coord_type=wgs84"))
+        assertTrue(url.contains("output=html"))
+        val dest = Regex("destination=([^&]+)").find(url)!!.groupValues[1]
+        assertTrue(java.net.URLDecoder.decode(dest, "UTF-8").startsWith("latlng:34.6662,112.3668|name:"))
+
+        val fallback = CampusMapPois.baiduWebNavUrl("北院10号楼", null, CampusMapPois.CAMPUS_XIYUAN)
+        assertTrue(fallback.startsWith("https://map.baidu.com/search/"))
+    }
+
     // ── 按校区取表 ──────────────────────────────────────────────────────
 
     @Test

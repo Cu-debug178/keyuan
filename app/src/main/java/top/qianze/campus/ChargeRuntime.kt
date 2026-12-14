@@ -118,6 +118,10 @@ class ChargeLiveController(private val app: Campus) {
         val manager = NotificationManagerCompat.from(app)
         val enabled = manager.areNotificationsEnabled()
         val live = caps.liveUpdates()
+        // 磁盘优先：进程重启后内存字段为 null，但前台服务仍按落盘目标在跑；
+        // 通知栏「关闭实况」/服务自停后，下一次 refresh 也能立即反映为未开启。
+        val target = ChargeLiveRuntime.loadTarget(app)
+        app.chargeLiveTarget = target
         return ChargeLiveIsland.Status(
             supported = true,
             // 由能力层注入 API level，UI 层只比较数值（契约 §10 允许的形态）
@@ -129,8 +133,8 @@ class ChargeLiveController(private val app: Campus) {
             lastPollAt = prefs.lastPollAt,
             lastPollDelivered = prefs.lastPollDelivered,
             lastPollStatus = prefs.lastPollStatus,
-            liveActive = app.chargeLiveTarget != null,
-            liveTarget = app.chargeLiveTarget,
+            liveActive = target != null,
+            liveTarget = target,
         )
     }
 

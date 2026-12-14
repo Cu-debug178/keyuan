@@ -202,9 +202,20 @@ class ChargeLiveIslandService : Service() {
     private fun syncTarget(): Boolean {
         val current = ChargeLiveRuntime.loadTarget(this) ?: return false
         val app = applicationContext as? Campus ?: return true
-        val result = kotlinx.coroutines.runBlocking {
-            runCatching { app.chargeStore.fetchSiteDetail(current.stationName, current.provider) }.getOrNull()
-        } ?: return true
+        val attempt = kotlinx.coroutines.runBlocking {
+            runCatching { app.chargeStore.fetchSiteDetail(current.stationName, current.provider, poll = true) }
+        }
+        val failure = attempt.exceptionOrNull()
+        if (failure is top.qianze.campus.core.network.ChargeApiError) {
+            // 设备被吊销 / 令牌失效：持久化终态并停止实况（参考端 250-275 行同义）
+            if (failure.code == "DEVICE_REVOKED" || failure.status == 401 || failure.status == 403) {
+                ChargeLiveRuntime.clear(this)
+                app.chargeLiveTarget = null
+                runCatching { app.chargeLive.setBackgroundPoll(false) }
+                return false
+            }
+        }
+        val result = attempt.getOrNull() ?: return true
         val devices = ChargeJson.devices(result.devices)
         for (device in devices) {
             if (device.stationId != current.stationId) continue

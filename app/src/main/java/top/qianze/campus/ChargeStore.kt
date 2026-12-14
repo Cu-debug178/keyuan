@@ -191,9 +191,14 @@ class ChargeStore(private val app: Campus) {
     }
 
     /** 拉取站点详情；失败保留旧数据并抛错给页面展示。 */
-    suspend fun fetchSiteDetail(rawName: String, provider: String): ChargeBackend.SiteDetail =
+    suspend fun fetchSiteDetail(
+        rawName: String,
+        provider: String,
+        /** `poll=1` 触发服务端刷新（灵动岛每 5 分钟同步一次时使用）。 */
+        poll: Boolean = false,
+    ): ChargeBackend.SiteDetail =
         withContext(Dispatchers.IO) {
-            backend.fetchSiteDetail(rawName, provider)
+            backend.fetchSiteDetail(rawName, provider, poll = poll)
         }
 
     /** 把详情里刷新到的设备合并回列表（按 `stationId` 覆盖，其余保持不动）。 */

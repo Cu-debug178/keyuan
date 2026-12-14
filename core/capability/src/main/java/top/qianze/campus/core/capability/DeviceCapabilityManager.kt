@@ -51,6 +51,13 @@ interface PlatformProbe {
     fun hasPermission(permission: String): Boolean
     /** 系统级「减少动态效果」是否开启（无障碍） */
     fun isReducedMotion(): Boolean
+
+    /**
+     * Android 16 实况通知（promoted ongoing）是否已获用户允许。
+     * 真实环境走 `NotificationManager.canPostPromotedNotifications()` 反射探测；
+     * 低版本 / 厂商未实现返回 false。版本判断仍只在本模块发生。
+     */
+    fun canPostPromotedNotifications(): Boolean = false
 }
 
 /** 基于真实 Android 环境的探针 */
@@ -68,6 +75,13 @@ class AndroidPlatformProbe(private val context: Context) : PlatformProbe {
         )
         scale == 0f
     } catch (e: Exception) {
+        false
+    }
+
+    override fun canPostPromotedNotifications(): Boolean = try {
+        val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return false
+        nm.javaClass.getMethod("canPostPromotedNotifications").invoke(nm) as? Boolean ?: false
+    } catch (_: Exception) {
         false
     }
 }
@@ -107,14 +121,16 @@ class DeviceCapabilityManager(private val probe: PlatformProbe) {
      */
     fun liveUpdates(): Capability {
         val byVersion = probe.sdkInt >= API_LIVE_UPDATES
-        // Android 16 起 Live Updates 由 systemui 暴露；用 feature 兜一道厂商差异
+        // Android 16 起以 NotificationManager.canPostPromotedNotifications() 为真实授权态；
+        // 保留 system feature 作为厂商实现探测的兜底（参考端用前者，见 LiveCourseController.java:319-323）。
+        val byPermission = probe.canPostPromotedNotifications()
         val byFeature = probe.hasSystemFeature("android.software.live_updates")
         return Capability(
             id = "liveUpdates",
             minApi = API_LIVE_UPDATES,
             vendorDiff = "国内 ROM（MIUI/EMUI/ColorOS）多数未实现，即使 API 36 也可能不可用",
             fallback = "普通通知 + setProgress + BigTextStyle",
-            available = byVersion && byFeature,
+            available = byVersion && (byPermission || byFeature),
         )
     }
 

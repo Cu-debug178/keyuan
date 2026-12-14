@@ -10,10 +10,12 @@ private class FakeProbe(
     private val features: Set<String> = emptySet(),
     private val permissions: Set<String> = emptySet(),
     private val reducedMotion: Boolean = false,
+    private val promotedAllowed: Boolean = false,
 ) : PlatformProbe {
     override fun hasSystemFeature(feature: String) = feature in features
     override fun hasPermission(permission: String) = permission in permissions
     override fun isReducedMotion() = reducedMotion
+    override fun canPostPromotedNotifications() = promotedAllowed
 }
 
 /**
@@ -45,6 +47,22 @@ class DeviceCapabilityManagerTest {
         // 这是关键用例：系统版本够了，但国内 ROM 没实现 → 必须判为不可用
         val c = mgr(36).liveUpdates()
         assertFalse("API 36 但缺 feature 时不应判为可用", c.available)
+    }
+
+    @Test
+    fun `liveUpdates available on api 36 when promoted notifications are allowed`() {
+        // X-1 回归：参考端用 NotificationManager.canPostPromotedNotifications() 作为真实授权态；
+        // 不依赖不存在的 `android.software.live_updates` feature 字符串。
+        val allowed = DeviceCapabilityManager(FakeProbe(36, promotedAllowed = true)).liveUpdates()
+        assertTrue(allowed.available)
+        val denied = DeviceCapabilityManager(FakeProbe(36, promotedAllowed = false)).liveUpdates()
+        assertFalse(denied.available)
+    }
+
+    @Test
+    fun `liveUpdates stays unavailable below api 36 even when promoted flag is set`() {
+        val c = DeviceCapabilityManager(FakeProbe(35, promotedAllowed = true)).liveUpdates()
+        assertFalse(c.available)
     }
 
     // ---------- 动态取色 ----------
