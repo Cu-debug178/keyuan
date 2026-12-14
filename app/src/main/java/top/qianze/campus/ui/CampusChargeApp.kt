@@ -1,0 +1,332 @@
+package top.qianze.campus.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import top.qianze.campus.core.datastore.UserPreferences
+import top.qianze.campus.core.design.component.GlassTabBar
+import top.qianze.campus.core.design.component.TabItem
+import top.qianze.campus.core.design.theme.LocalIsDark
+import top.qianze.campus.core.design.token.CCColor
+import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCGlass
+import top.qianze.campus.core.design.token.CCMotion
+import top.qianze.campus.feature.notices.NoticesScreen
+import top.qianze.campus.feature.study.CampusAuthTarget
+import top.qianze.campus.feature.study.CampusWebAuthDialog
+import top.qianze.campus.feature.study.StudyScreen
+import top.qianze.campus.feature.study.StudyTab
+import top.qianze.campus.ui.screen.ChargerListScreen
+import top.qianze.campus.ui.screen.DesignSystemPreviewScreen
+import top.qianze.campus.ui.screen.FavoritesScreen
+import top.qianze.campus.ui.screen.MapScreen
+import top.qianze.campus.ui.screen.MineScreen
+import top.qianze.campus.ui.screen.PortDetailScreen
+import top.qianze.campus.ui.screen.StationDetailScreen
+import top.qianze.campus.ui.screen.campus
+import top.qianze.campus.ui.screen.home.HomeScreen
+import top.qianze.campus.widget.CampusGlanceWidget
+
+object Routes {
+    // 一级 tab（契约 §2.1）
+    const val HOME = "home"
+    const val STUDY = "study"
+    const val NOTICES = "notices"
+    const val MINE = "mine"
+
+    // 二级（充电桩业务）
+    const val CHARGERS = "chargers"
+    const val MAP = "map"
+    const val FAVORITES = "favorites"
+    const val PREVIEW = "preview"
+
+    const val STATION_DETAIL = "station/{provider}/{stationId}"
+    fun stationDetail(provider: String, stationId: String) = "station/$provider/$stationId"
+
+    const val PORT_DETAIL = "port/{provider}/{stationId}/{connectorId}"
+    fun portDetail(provider: String, stationId: String, connectorId: String) =
+        "port/$provider/$stationId/$connectorId"
+}
+
+private data class TabDef(val route: String, val label: String, val icon: ImageVector)
+
+private val TABS = listOf(
+    TabDef(Routes.HOME, "首页", Icons.Filled.Home),
+    TabDef(Routes.STUDY, "学习", Icons.AutoMirrored.Filled.MenuBook),
+    TabDef(Routes.NOTICES, "通知", Icons.Filled.Notifications),
+    TabDef(Routes.MINE, "我的", Icons.Filled.Person),
+)
+
+@Composable
+fun CampusChargeApp() {
+    val application = campus()
+    val reminders = application.reminders
+    val charging = application.charge
+    val studyRepo = application.study
+    val noticeRepo = application.notices
+    val prefs = application.prefs
+    val scope = rememberCoroutineScope()
+
+    val banner by reminders.banner.collectAsState()
+    val feed by charging.feed.collectAsState()
+    val studyState by studyRepo.state.collectAsState()
+    val noticesState by noticeRepo.state.collectAsState()
+    val userPrefs by prefs.preferences.collectAsState(initial = UserPreferences())
+
+    var studyInitialTab by remember { mutableStateOf(StudyTab.SCHEDULE) }
+    var globalAuthTarget by remember { mutableStateOf<CampusAuthTarget?>(null) }
+
+    LaunchedEffect(Unit) {
+        launch { studyRepo.loadCache() }
+        launch { noticeRepo.loadCached() }
+        launch { charging.refresh() }
+        launch {
+            reminders.sync()
+            while (true) {
+                if (application.foreground && reminders.subscriptions.value.isNotEmpty()) {
+                    runCatching { reminders.poll(inApp = true) }
+                }
+                delay(60_000)
+            }
+        }
+    }
+
+    LaunchedEffect(studyState.courses.fetchedAt) {
+        if (studyState.courses.fetchedAt > 0L) {
+            CampusGlanceWidget.refreshAll(application)
+        }
+    }
+
+    LaunchedEffect(banner) {
+        if (banner.isNotEmpty()) {
+            delay(4200)
+            reminders.banner.compareAndSet(banner, "")
+        }
+    }
+
+    val nav = rememberNavController()
+    val backStack by nav.currentBackStackEntryAsState()
+    val currentRoute = backStack?.destination?.route
+    val dark = LocalIsDark.current
+
+    fun switchTab(target: String) {
+        if (target != currentRoute) {
+            nav.navigate(target) {
+                popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        }
+    }
+
+    val showTabBar = TABS.any { it.route == currentRoute }
+
+    Scaffold(
+        containerColor = if (dark) CCDarkColor.Ground else CCColor.Ground,
+        snackbarHost = {
+            if (banner.isNotEmpty()) {
+                Snackbar(Modifier.padding(16.dp)) { Text(banner) }
+            }
+        },
+        bottomBar = {
+            AnimatedVisibility(
+                visible = showTabBar,
+                enter = slideInVertically(
+                    animationSpec = tween(CCMotion.PILL_MS),
+                    initialOffsetY = { it },
+                ) + fadeIn(animationSpec = tween(220)),
+                exit = slideOutVertically(
+                    animationSpec = tween(CCMotion.PILL_MS),
+                    targetOffsetY = { it },
+                ) + fadeOut(animationSpec = tween(220)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(
+                            horizontal = CCGlass.SideMargin,
+                            vertical = CCGlass.BottomMargin,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlassTabBar(
+                        items = TABS.map { TabItem(it.label, it.icon) },
+                        selectedIndex = TABS.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0),
+                        onSelect = { idx -> switchTab(TABS[idx].route) },
+                    )
+                }
+            }
+        },
+    ) { innerPadding ->
+        NavHost(
+            navController = nav,
+            startDestination = Routes.HOME,
+        ) {
+            // ---- 一级 tab ----
+            composable(Routes.HOME) {
+                HomeScreen(
+                    state = feed.home(study = studyState, notices = noticesState, prefs = userPrefs),
+                    refresh = {
+                        scope.launch {
+                            launch { charging.refresh() }
+                            launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
+                        }
+                    },
+                    study = {
+                        studyInitialTab = StudyTab.SCHEDULE
+                        switchTab(Routes.STUDY)
+                    },
+                    onOpenClassrooms = {
+                        studyInitialTab = StudyTab.CLASSROOMS
+                        switchTab(Routes.STUDY)
+                    },
+                    notices = { switchTab(Routes.NOTICES) },
+                    onOpenChargers = { nav.navigate(Routes.CHARGERS) },
+                    onOpenMap = { nav.navigate(Routes.MAP) },
+                )
+            }
+            composable(Routes.STUDY) {
+                Box(Modifier.padding(innerPadding)) {
+                    StudyScreen(
+                        repository = studyRepo,
+                        cookieJar = application.campusCookies,
+                        prefs = prefs,
+                        initialTab = studyInitialTab,
+                    )
+                }
+            }
+            composable(Routes.NOTICES) {
+                Box(Modifier.padding(innerPadding)) {
+                    NoticesScreen(
+                        repository = noticeRepo,
+                        prefs = prefs,
+                        onRequestSchoolLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
+                    )
+                }
+            }
+            composable(Routes.MINE) {
+                Box(Modifier.padding(innerPadding)) {
+                    MineScreen(
+                        onOpenFavorites = { nav.navigate(Routes.FAVORITES) },
+                        onOpenPreview = { nav.navigate(Routes.PREVIEW) },
+                        onOpenAuth = { target -> globalAuthTarget = target },
+                    )
+                }
+            }
+
+            // ---- 充电桩二级页 ----
+            composable(Routes.CHARGERS) {
+                Box(Modifier.padding(innerPadding)) {
+                    ChargerListScreen(
+                        onBack = { nav.popBackStack() },
+                        onOpenMap = { nav.navigate(Routes.MAP) },
+                        onOpenStation = { p, id -> nav.navigate(Routes.stationDetail(p, id)) },
+                    )
+                }
+            }
+            composable(Routes.MAP) {
+                Box(Modifier.padding(innerPadding)) {
+                    MapScreen(
+                        onBack = { nav.popBackStack() },
+                        open = { p, id -> nav.navigate(Routes.stationDetail(p, id)) },
+                    )
+                }
+            }
+            composable(Routes.FAVORITES) {
+                Box(Modifier.padding(innerPadding)) {
+                    FavoritesScreen(
+                        back = { nav.popBackStack() },
+                        map = { nav.navigate(Routes.MAP) },
+                        open = { p, id -> nav.navigate(Routes.stationDetail(p, id)) },
+                    )
+                }
+            }
+            composable(Routes.PREVIEW) {
+                Box(Modifier.padding(innerPadding)) {
+                    DesignSystemPreviewScreen(onBack = { nav.popBackStack() })
+                }
+            }
+            composable(Routes.STATION_DETAIL) { entry ->
+                Box(Modifier.padding(innerPadding)) {
+                    StationDetailScreen(
+                        provider = entry.arguments?.getString("provider").orEmpty(),
+                        stationId = entry.arguments?.getString("stationId").orEmpty(),
+                        onBack = { nav.popBackStack() },
+                        onOpenPort = { p, sid, cid -> nav.navigate(Routes.portDetail(p, sid, cid)) },
+                    )
+                }
+            }
+            composable(Routes.PORT_DETAIL) { entry ->
+                Box(Modifier.padding(innerPadding)) {
+                    PortDetailScreen(
+                        provider = entry.arguments?.getString("provider").orEmpty(),
+                        stationId = entry.arguments?.getString("stationId").orEmpty(),
+                        connectorId = entry.arguments?.getString("connectorId").orEmpty(),
+                        onBack = { nav.popBackStack() },
+                    )
+                }
+            }
+        }
+    }
+
+    globalAuthTarget?.let { target ->
+        CampusWebAuthDialog(
+            target = target,
+            cookieJar = application.campusCookies,
+            onDismiss = { globalAuthTarget = null },
+            onAuthenticated = { classroomToken ->
+                globalAuthTarget = null
+                scope.launch {
+                    when (target) {
+                        CampusAuthTarget.EAMS -> {
+                            launch { studyRepo.refreshEams() }
+                            launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
+                        }
+                        CampusAuthTarget.CLASSROOM -> {
+                            if (!classroomToken.isNullOrBlank()) studyRepo.saveClassroomToken(classroomToken)
+                            studyRepo.loadClassroomMeta()
+                        }
+                        CampusAuthTarget.CHAOXING -> studyRepo.refreshChaoxing()
+                    }
+                }
+            },
+        )
+    }
+}

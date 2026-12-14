@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 契约 §3.2 画布色 #F2F2F7 -->
+    <color name="cc_background">#F2F2F7</color>
+</resources>

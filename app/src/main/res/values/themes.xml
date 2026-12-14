@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.CampusCharge" parent="android:Theme.Material.Light.NoActionBar">
+        <!-- 纯色启动底：避免冷启动白闪。值与契约 §3 的画布色一致 -->
+        <item name="android:windowBackground">@color/cc_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

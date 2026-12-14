@@ -1,0 +1,29 @@
+# Gradle / Kotlin / C++
+.gradle/
+.kotlin/
+.cxx/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# 本机 SDK 路径与密钥配置（每台机器不同，不能提交）
+local.properties
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+
+# IDE 与系统文件
+.idea/
+*.iml
+*.hprof
+captures/
+.DS_Store
+Thumbs.db
+
+# 构建产物与本地视觉审计临时截图
+*.apk
+*.aab
+/_audit_*.png
+/_ref_crop_*.png
+/_tmp_*.png

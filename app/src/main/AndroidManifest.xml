@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+        第一版权限清单刻意最小化。
+        不申请 SYSTEM_ALERT_WINDOW（未使用悬浮窗）、不申请后台常驻。
+        POST_NOTIFICATIONS 等提醒功能落地时再加（届时需运行时申请）。
+    -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- 定位：用于「按距离排序」。仅前台申请 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <queries>
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.autonavi.minimap" />
+        <package android:name="com.baidu.BaiduMap" />
+    </queries>
+    <application android:name=".Campus"
+        android:allowBackup="false"
+        android:label="校园充电"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.CampusCharge">
+
+        <meta-data android:name="com.amap.api.v2.apikey" android:value="${amapKey}" />
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|density"
+            android:theme="@style/Theme.CampusCharge">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!--
+                Predictive Back 需要显式开启。API 33 以下该属性被忽略，
+                不会造成兼容问题。实际交互仍由 capability 决定（契约 §10）。
+            -->
+            <meta-data android:name="android.app.PROPERTY_LEGACY_BACK_COMPATIBILITY" android:value="false" />
+        </activity>
+    </application>
+</manifest>

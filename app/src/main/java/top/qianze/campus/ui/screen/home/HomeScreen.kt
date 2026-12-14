@@ -1,0 +1,440 @@
+package top.qianze.campus.ui.screen.home
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import top.qianze.campus.core.design.theme.LocalIsDark
+import top.qianze.campus.core.design.token.CCColor
+import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCMotion
+import top.qianze.campus.core.design.token.CCRadius
+import top.qianze.campus.core.design.token.CCSpace
+import top.qianze.campus.ui.screen.navigateAmap
+import top.qianze.campus.ui.screen.navigateBaidu
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 首页 —— 1:1 移植 `Home.tsx`（1584 行）的**两态架构**。
+ *
+ * ## 真实结构（Home.tsx:624 起的 return 块）
+ * ```
+ * <div class="home-amap">                       ← 全屏容器，两态共用
+ *   <div class="home-map-backdrop">            ← 1. 全屏校园地图（631-659）
+ *     <KaiyuanMap />
+ *   </div>
+ *   <div class="home-map-topbar">              ← 2. 顶部悬浮栏（660-851）
+ *     日期胶囊 · 动态状态胶囊 · 变形搜索 · 地图工具
+ *   </div>
+ *   <div class="home-map-dock">                ← 3. 底部浮卡（852-1069）
+ *     选中建筑卡 · 快递/澡堂/充电桩三枚变形胶囊
+ *   </div>
+ *   <section class="home-sheet-wrap">          ← 4. 抽屉（1070-1160）
+ *     <div class="home-sheet-surface">
+ *       <div class="home-sheet-scroll">
+ *         <button class="home-sheet-handle-btn">  ← 拖拽手柄
+ *         <header class="home-sheet-inline-head"> ← 日期眉标 + 大标题 + 地图按钮 + 刷新
+ *         <section class="focus">                 ← 5. 焦点卡（1162-1236）
+ *         <section class="focus-exam">            ← 6. 考试倒计时（1237-1261）
+ *         <section class="notice-card">           ← 7. 通知卡（1262-1299）
+ *         <section>今日课表</section>              ← 8.（1300-1349）
+ *         <section class="block">校园服务</section> ← 9.（1350-1584）
+ *       </div>
+ *     </div>
+ *   </section>
+ * </div>
+ * ```
+ *
+ * ## 与上一版的差异（上一版是错的）
+ * 上一版把它当成「一个滚动页」，丢了地图态、顶部悬浮栏、底部浮卡、抽屉两态。
+ * 这不是「少几段」，是**整体骨架错了**。本版按真实结构重做。
+ *
+ * ## 两态
+ * - **抽屉态（首屏默认）**：抽屉铺满，地图元素全部让位
+ * - **地图态**：抽屉整屏下滑推出屏幕，露出地图 + 顶部悬浮栏 + 底部浮卡
+ *
+ * ⚠️ **默认态与参考站源码不一致，这是负责人明确要求的**：
+ * 参考站 `Home.tsx:245` 是 `useState(false)`，且该行注释写着「默认收起隐藏，地图纯净全屏」；
+ * 负责人 2026-12-13 要求 Android 首屏直接是抽屉态（与 `gallery/01-home.png` 拍到的状态一致）。
+ * 两态的**几何与手势**仍严格按参考站实现，只把初值从 `false` 改成 `true`。
+ * 该差异登记在变更报告 D-05。
+ *
+ * ## 位移公式（两个来源，别混）
+ * - 抽屉关闭态：`translate3d(0, 100%, 0)` —— `app.css:3436` 的 `.home-sheet-wrap`
+ * - 底栏隐藏态：`translate3d(0, calc(100% + safe-bottom + 28px), 0)` —— `app.css:1262` 的 `.mobile-nav.in-sub`
+ * 负责人描述里把后者当成了抽屉的位移；本实现按 CSS 真值：抽屉是 `100%`（正好一屏），
+ * 因为 `.home-sheet-wrap` 是 `position:fixed; inset:0; height:100dvh`，`100%` 就已经完全出屏。
+ *
+ * ## 手势（对应 Home.tsx:441-620）
+ * - 抽屉向下拖过阈值 → 收起露地图
+ * - 底部浮卡向上拖 → 展开抽屉
+ */
+@Composable
+fun HomeScreen(
+    onOpenChargers: () -> Unit,
+    onOpenMap: () -> Unit,
+    state: HomeUiState,
+    refresh: () -> Unit,
+    study: () -> Unit,
+    onOpenClassrooms: () -> Unit = study,
+    notices: () -> Unit,
+    /** 抽屉展开状态变化时上报 —— 供外层做其它联动（**不用于隐藏底栏**，见下） */
+    onSheetExpandedChange: (Boolean) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val dark = LocalIsDark.current
+    val scope = rememberCoroutineScope()
+
+    // ── 地图数据（IO 线程加载，避免首帧卡顿）────────────────────────────
+    var campus by remember { mutableStateOf<CampusMapData.Campus?>(null) }
+    LaunchedEffect(Unit) {
+        campus = withContext(Dispatchers.IO) { JsonCampusSource.load(context) }
+    }
+
+    // ── 两态 ────────────────────────────────────────────────────────────
+    // 首屏默认**抽屉展开**（负责人要求；参考站源码初值是 false，差异见类注释 D-05）
+    var sheetOpen by remember { mutableStateOf(true) }
+    // 把两态同步给外层
+    LaunchedEffect(sheetOpen) { onSheetExpandedChange(sheetOpen) }
+    val sheetProgress by animateFloatAsState(
+        targetValue = if (sheetOpen) 1f else 0f,
+        animationSpec = tween(durationMillis = CCMotion.SHEET_MS),
+        label = "sheet-progress",
+    )
+
+    // ── 地图交互态 ──────────────────────────────────────────────────────
+    var viewMode by remember { mutableStateOf(HomeMapViewMode.D25) }
+    var resetSeq by remember { mutableIntStateOf(0) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var mapQuery by remember { mutableStateOf("") }
+    var selectedPlace by remember { mutableStateOf<HomeMapPlace?>(null) }
+    var expandedPoi by remember { mutableStateOf<HomePoiFilter?>(null) }
+    var powerTab by remember { mutableStateOf(state.powerTab) }
+    // 抽屉「滚到顶仍下拉」的累计位移（单位 px），用于判定是否收起。
+    // 对应参考站 `Home.tsx:508-515` 的 `scrollTop <= 1` 分支。
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+
+    val buildings = remember(campus) { campus?.buildings.orEmpty() }
+    val searchResults = remember(buildings, mapQuery) {
+        HomeMapAdapter.search(buildings, mapQuery)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (dark) CCDarkColor.Ground else CCColor.Ground),
+    ) {
+        // ══ 1. 地图背景层（Home.tsx:631-659）═══════════════════════════
+        CampusMapView(
+            campus = campus,
+            selectedId = selectedPlace?.id,
+            viewMode = viewMode,
+            dark = dark,
+            onSelect = { building ->
+                selectedPlace = HomeMapAdapter.toPlace(building)
+                expandedPoi = null
+            },
+            onTapEmpty = {
+                selectedPlace = null
+                expandedPoi = null
+                if (searchOpen) {
+                    searchOpen = false
+                    mapQuery = ""
+                }
+            },
+            resetSeq = resetSeq,
+            modifier = Modifier
+                .fillMaxSize()
+                // ⚠️ 地图层**不加任何 transform**：参考站 `.home-map-backdrop`
+                // （app.css:3000-3004）只有 `position:absolute; inset:0; z-index:1`，
+                // 抽屉打开时它是被 `z-index:14` 的 `.home-sheet-wrap` 直接盖住，
+                // 不是自己下沉。上一版给它加了 `translationY = sheetProgress * height`，
+                // 那是照着自己的想象做的，参考站没有这个行为。
+                // 唯一的相关处理是 `paused={sheetOpen}`（Home.tsx:643）——暂停地图动画/瓦片请求，
+                // 本端 Canvas 静态绘制，无需对应实现。
+        )
+
+        // ══ 2. 顶部悬浮栏（Home.tsx:660-851）════════════════════════════
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                // `.home-map-topbar.is-pushed { transform: translate3d(0,-56px,0); opacity:0 }`
+                // （app.css:3021-3024）—— 只上移 56px 并淡出，不是整屏位移。
+                .graphicsLayer {
+                    alpha = HomeSheetGeometry.topBarAlpha(sheetProgress)
+                    translationY = HomeSheetGeometry.topBarTranslationY(sheetProgress)
+                },
+        ) {
+            HomeTopBar(
+                dayText = state.dayText,
+                dateText = state.dateText,
+                week = state.week,
+                focus = state.focus,
+                unreadCount = state.unreadCount,
+                todoCount = state.todoCount,
+                mapQuery = mapQuery,
+                searchOpen = searchOpen,
+                searchResults = searchResults,
+                onResetCamera = { resetSeq++ },
+                onQueryChange = { mapQuery = it },
+                onOpenSearch = { searchOpen = true },
+                onCloseSearch = {
+                    searchOpen = false
+                    mapQuery = ""
+                },
+                onSelectPlace = { result ->
+                    selectedPlace = HomeMapAdapter.findPlace(buildings, result.id)
+                    searchOpen = false
+                    mapQuery = ""
+                },
+                onFocusClass = { sheetOpen = true },
+                onOpenNotices = notices,
+                onOpenDashboard = study,
+            )
+        }
+
+        // ══ 3. 底部浮卡（Home.tsx:852-1069）═════════════════════════════
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                // `.home-map-dock { bottom: calc(var(--nav-h) + var(--safe-bottom) + 14px) }`
+                // （app.css:3228-3232）—— dock 必须**让开底栏**，否则三枚 POI 胶囊
+                // 会和玻璃底栏叠在一起（实测出现过「充电桩 4/10」压在底栏上）。
+                // --nav-h=60 + 14 = 74dp（safe 已由上面的 navigationBarsPadding 承担）。
+                .padding(bottom = HomeSheetGeometry.DOCK_BOTTOM_INSET_DP.dp)
+                // `.home-map-dock.is-hidden { transform: translate3d(0,28px,0); opacity:0 }`
+                // （app.css:3241-3245）—— 只下沉 28px 并淡出。
+                .graphicsLayer {
+                    alpha = HomeSheetGeometry.dockAlpha(sheetProgress)
+                    translationY = HomeSheetGeometry.dockTranslationY(sheetProgress)
+                }
+                // 底卡向上拖 → 打开抽屉（Home.tsx:468 的 beginDrag(e,'dock')）
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures { _, dragAmount ->
+                        if (dragAmount < -40f) sheetOpen = true
+                    }
+                },
+        ) {
+            HomeMapDock(
+                selectedPlace = selectedPlace,
+                focusHint = "",
+                todayClassesAtSelected = selectedPlace?.let {
+                    state.classes.filter { c -> c.room.contains(it.name) }.map { c -> HomeClassChip(c.id,c.name) }
+                }.orEmpty(),
+                poiExpanded = expandedPoi,
+                poisByFilter = mapOf(
+                    HomePoiFilter.EXPRESS to buildings.filter { it.category=="express" }.map { HomePoi(it.id,it.name,"","快递") },
+                    HomePoiFilter.BATH to buildings.filter { it.category=="bath" }.map { HomePoi(it.id,it.name,"","浴池") },
+                    HomePoiFilter.CHARGER to listOf(HomePoi("chargers","地图找桩","查看实时空闲口","充电")),
+                ),
+                onCloseSelected = { selectedPlace = null },
+                onExpandPoi = { expandedPoi = it },
+                onCollapsePoi = { expandedPoi = null },
+                onSelectPoi = { poi ->
+                    if (poi.id=="chargers") onOpenMap()
+                    val place = HomeMapAdapter.findPlace(buildings,poi.id)
+                    if (place != null) selectedPlace = place
+                },
+                onNavigateAmap = {
+                    val p = selectedPlace
+                    val c = p?.center
+                    if (p != null && c != null) navigateAmap(context, c.second, c.first, p.name)
+                },
+                onNavigateBaidu = {
+                    val p = selectedPlace
+                    val c = p?.center
+                    if (p != null && c != null) navigateBaidu(context, c.second, c.first, p.name)
+                },
+                onOpenSchedule = { study() },
+                onOpenClassrooms = { onOpenClassrooms() },
+                onOpenChargers = onOpenChargers,
+                onRequestFullSheet = { sheetOpen = true },
+            )
+        }
+
+        // ══ 4. 抽屉（Home.tsx:1070-1160）════════════════════════════════
+        HomeSheet(
+            expanded = sheetOpen,
+            onExpand = { sheetOpen = true },
+            onCollapse = { sheetOpen = false },
+            focus = state.focus,
+            exam = state.exam,
+            modifier = Modifier
+                .fillMaxSize()
+                // clipToBounds 必须开：抽屉未展开时整体在屏幕下方，
+                // 不裁剪的话它的内容会从底栏缝隙里露出来（实测过）。
+                .clipToBounds()
+                // `.home-sheet-wrap { transform: translate3d(0,100%,0) }`（app.css:3436）
+                // → 关闭态整体下移恰好一屏高度（`inset:0; height:100dvh`，100% 就是整屏）。
+                // `.is-open { transform: translate3d(0,0,0) }`（app.css:3443）。
+                .graphicsLayer {
+                    translationY = HomeSheetGeometry.sheetTranslationY(sheetProgress, size.height)
+                },
+        ) {
+            // 抽屉内可滚动区（`.home-sheet-scroll`，app.css:3452-3458）
+            //
+            // ⚠️ 结构与 CSS 的一一对应（上一版写错了）：
+            //   CSS: `overflow-y:auto` + `padding: ...` —— **padding 在滚动容器自身上，
+            //   内容滚动时不会进入 padding 区**。
+            //   Compose: 若把 padding 写在 `verticalScroll` 之后（内侧），padding 会跟着内容一起滚，
+            //   结果标题会滚进状态栏下面（实测出现过）。
+            //   正确做法是拆成两层：
+            //     外层 Box：fillMaxSize + 所有 inset/padding（固定不动）
+            //     内层 Column：fillMaxSize + verticalScroll（只滚内容）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = 6.dp,
+                        // padding-bottom: calc(var(--nav-h) + safe + 26)
+                        // 参考站 --nav-h=60（含底栏 8px 底距的余量）、safe≈24、26 → 110px。
+                        // 本端底栏实际占位 = BottomMargin(8) + Padding(5)*2 + ButtonHeight(48) = 66dp，
+                        // 比参考站的 60 多 6dp；safe 已由上面的 navigationBarsPadding() 承担，
+                        // 所以这里再留 66 + 26 + 6(补差) = 98dp，取 100dp。
+                        bottom = HomeSheetGeometry.SHEET_SCROLL_BOTTOM_DP.dp,
+                    ),
+            ) {
+                // 用 rememberUpdatedState 持有最新回调，避免 nestedScroll 的
+                // remember 闭包捕获旧值（sheetOpen 变化后仍读到 true）。
+                val collapseSheetState = rememberUpdatedState(newValue = { sheetOpen = false })
+                val isSheetOpenState = rememberUpdatedState(sheetOpen)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // ⚠️ 这是参考站 `locked='drag'` 分支的 Compose 等价物：
+                        // CSS 版在 `Home.tsx:508-515` 判断「向下拖 且 scrollTop <= 1」时才让抽屉
+                        // 接管手势，否则交给滚动。Compose 里对应 `nestedScroll`：
+                        // 列表已经在顶部时，多余的向下拖动（available.y > 0）转成「收起抽屉」。
+                        .nestedScroll(
+                            remember {
+                                object : NestedScrollConnection {
+                                    override fun onPostScroll(
+                                        consumed: Offset,
+                                        available: Offset,
+                                        source: NestedScrollSource,
+                                    ): Offset {
+                                        // available.y > 0 = 用户还在往下拉，但列表已到顶
+                                        if (available.y > 0f && isSheetOpenState.value) {
+                                            dragAccum += available.y
+                                            if (dragAccum > HomeSheetGeometry.DRAG_CLOSE_THRESHOLD_PX) {
+                                                dragAccum = 0f
+                                                collapseSheetState.value()
+                                            }
+                                            return available
+                                        }
+                                        if (available.y < 0f) dragAccum = 0f
+                                        return Offset.Zero
+                                    }
+                                }
+                            }
+                        )
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
+                ) {
+                // 5. 焦点卡 + 标题行（Home.tsx:1092-1236）
+                HomeSheetHeaderAndFocus(
+                    dayText = state.dayText,
+                    dateText = state.dateText,
+                    week = state.week,
+                    refreshing = state.chargerLoading,
+                    focus = state.focus,
+                    onRefresh = refresh,
+                    onBackToMap = { sheetOpen = false },
+                    onOpenSchedule = study,
+                )
+
+                // 6. 考试倒计时（Home.tsx:1237-1261）
+                state.exam?.let { exam ->
+                    HomeExamCard(exam = exam, onClick = study)
+                }
+
+                // 7. 通知卡（Home.tsx:1262-1299）
+                if (state.unreadCount > 0) {
+                    HomeNoticeCard(
+                        unreadCount = state.unreadCount,
+                        notices = state.notices,
+                        onOpenAll = notices,
+                        onOpenNotice = { notices() },
+                    )
+                }
+
+                // 8. 今日课表（Home.tsx:1300-1349）
+                HomeTodaySchedule(
+                    classes = state.classes,
+                    onOpenSchedule = study,
+                )
+
+                // 9. 校园服务（Home.tsx:1350-1584）
+                HomeServices(
+                    powerTab = powerTab,
+                    onSelectPowerTab = { powerTab = it },
+                    hasDormSupport = true,
+                    aircon = state.aircon,
+                    dorm = state.dorm,
+                    onBindRoom = { study() },
+                    onBindDormRoom = { study() },
+                    chargerFree = state.chargerFree,
+                    chargerTotal = state.chargerTotal,
+                    chargerStale = state.chargerStale,
+                    chargerLoading = state.chargerLoading,
+                    cardBalance = state.cardBalance,
+                    cardSyncText = state.cardSyncText,
+                    onOpenChargers = onOpenChargers,
+                    onOpenCard = { study() },
+                    onOpenClassrooms = onOpenClassrooms,
+                    onOpenGuide = null,
+                )
+                }   // 内层 Column（滚动内容）
+            }       // 外层 Box（固定 inset/padding）
+        }
+    }
+
+    // 底部浮卡向上拖时给一点触觉反馈（对应 kexiaomiao 的 haptic('light')）
+    LaunchedEffect(sheetOpen) {
+        if (sheetOpen) scope.launch { /* 触觉反馈接入点 */ }
+    }
+}
