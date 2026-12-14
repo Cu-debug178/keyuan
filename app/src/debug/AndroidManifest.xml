@@ -1,1 +1,11 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:networkSecurityConfig="@xml/debug_local"/></manifest>
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:networkSecurityConfig="@xml/debug_local">
+        <!-- 仅 debug 构建的验收预览页（不会进 release APK） -->
+        <activity
+            android:name=".debug.PreviewActivity"
+            android:exported="true"
+            android:label="Preview"
+            android:theme="@style/Theme.CampusCharge" />
+    </application>
+</manifest>

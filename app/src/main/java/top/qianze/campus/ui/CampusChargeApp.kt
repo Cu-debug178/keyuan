@@ -144,6 +144,9 @@ fun CampusChargeApp() {
 
     var studyInitialTab by remember { mutableStateOf(StudyTab.SCHEDULE) }
     var classroomInitCampus by remember { mutableStateOf("") }
+    var classroomInitBuilding by remember { mutableStateOf("") }
+    /** C4：教室行点「定位」后要在首页地图选中并飞到该楼栋（`App.tsx:2611-2617` 的 mapFocusRoom）。 */
+    var mapFocusRoom by remember { mutableStateOf<String?>(null) }
     var globalAuthTarget by remember { mutableStateOf<CampusAuthTarget?>(null) }
     var chargerOpenKey by remember { mutableStateOf<String?>(null) }
     var showUpdate by remember { mutableStateOf(false) }
@@ -406,12 +409,14 @@ fun CampusChargeApp() {
                         studyTabRequestKey += 1
                         switchTab(Routes.STUDY)
                     },
-                    onOpenClassrooms = { _, campus ->
+                    onOpenClassrooms = { name, campus ->
                         classroomInitCampus = when (campus) {
                             "xiyuan" -> "西苑"
                             "kaiyuan" -> "开元"
                             else -> ""
                         }
+                        // C5：首页选中的教学楼名不能被丢弃（`App.tsx:2311-2313` 的 initialBuilding）
+                        classroomInitBuilding = name.orEmpty()
                         studyInitialTab = StudyTab.CLASSROOMS
                         studyTabRequestKey += 1
                         switchTab(Routes.STUDY)
@@ -431,6 +436,8 @@ fun CampusChargeApp() {
                     sharedLocateSeq = locateSeq,
                     onLocateUser = { locate() },
                     onOpenGuide = { openGuide(application) },
+                    focusRoom = mapFocusRoom,
+                    onConsumeFocus = { mapFocusRoom = null },
                 )
             }
             composable(Routes.STUDY) {
@@ -442,6 +449,16 @@ fun CampusChargeApp() {
                             prefs = prefs,
                             initialTab = studyInitialTab,
                             initialCampus = classroomInitCampus,
+                            initialBuilding = classroomInitBuilding,
+                            // C4：教室行 → 回首页 3D 地图定位楼栋（`App.tsx:2611-2617`）
+                            onLocateBuilding = { roomOrBuilding ->
+                                classroomInitBuilding = ""
+                                classroomInitCampus = ""
+                                mapFocusRoom = roomOrBuilding
+                                studyInitialTab = StudyTab.SCHEDULE
+                                studyTabRequestKey += 1
+                                switchTab(Routes.HOME)
+                            },
                         )
                     }
                 }

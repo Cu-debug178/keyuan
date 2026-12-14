@@ -142,6 +142,12 @@ fun HomeScreen(
     onLocateUser: (() -> Unit)? = null,
     /** 打开《河科大生存指北》（`Home.tsx` 的 onOpenGuide；null = 不显示该引导卡） */
     onOpenGuide: (() -> Unit)? = null,
+    /**
+     * C4：从空闲教室点教室行带来的「定位楼栋」请求（`Home.tsx:381-398` 的 focusRoom）。
+     * 消费后自动收起抽屉、切到对应校区、选中该楼栋并飞过去。
+     */
+    focusRoom: String? = null,
+    onConsumeFocus: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val dark = LocalIsDark.current
@@ -295,6 +301,34 @@ fun HomeScreen(
             // `Home.tsx:370` 的 campus_switch 埋点
             trackCharge("campus_switch", mapOf("from" to from, "to" to target))
         }
+    }
+
+    // ── C4：消费「定位楼栋」请求（`Home.tsx:381-398` 的 focusRoom 副作用）─────
+    // 从空闲教室点教室行回来后：识别校区 → 必要时切校区 → 选中匹配楼栋 → 收起抽屉。
+    LaunchedEffect(focusRoom, campusId, campus) {
+        val room = focusRoom ?: return@LaunchedEffect
+        // 需要另一校区的建筑表才能匹配，这时先切校区，等 buildings 更新后本效果会再跑一次
+        val detected = CampusMapPois.detectCampusFromText(room)
+        if (detected != null && detected != CampusLayers.normalize(campusId)) {
+            switchCampus(detected)
+            return@LaunchedEffect
+        }
+        // 离线建筑表还没加载完（冷启动瞬间进来）：等 campus 就绪后再匹配，不能提前消费掉请求
+        val loadedCampus = campus ?: return@LaunchedEffect
+        val matched = CampusMapPois.matchRoomToCampusBuilding(
+            roomText = room,
+            preferredCampus = campusId,
+            kaiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_KAIYUAN) loadedCampus.buildings else emptyList(),
+            xiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN) loadedCampus.buildings else emptyList(),
+        )
+        if (matched != null) {
+            selectedPlace = CampusMapPois.toHomeMapPlace(matched.place)
+            expandedPoi = null
+            searchOpen = false
+            mapQuery = ""
+            sheetOpen = false
+        }
+        onConsumeFocus()
     }
 
     // 地图只在「用户位置落在当前校区内」时显示定位点（`Home.tsx:300-303` 的 mapUserLocation）
