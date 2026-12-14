@@ -89,6 +89,19 @@ fun Hint(text: String) {
     Text(text, color = grey, fontSize = 13.sp, lineHeight = 18.sp)
 }
 
+fun zoneLabel(zone: String): String = when (zone.trim().lowercase()) {
+    "" -> ""
+    "north" -> "北区"
+    "south" -> "南区"
+    "east" -> "东区"
+    "west" -> "西区"
+    "center", "central" -> "中区"
+    "kaiyuan" -> "开元校区"
+    "xiyuan" -> "西苑校区"
+    "zhoushan" -> "周山校区"
+    else -> zone.trim()
+}
+
 fun operator(s: Station): String = s.operator.ifBlank {
     when (s.provider) {
         "zzsx" -> "双新电器"
@@ -147,7 +160,7 @@ fun ChargerListScreen(
             (only == null || s.key in only) &&
                 (!freeOnly || s.freePorts > 0) &&
                 (providerFilter.isEmpty() || s.provider == providerFilter || (providerFilter == "leyaoyao" && s.provider == "lyy")) &&
-                (q.isEmpty() || (s.name + operator(s) + s.zone + s.id).contains(q, ignoreCase = true))
+                (q.isEmpty() || (s.name + operator(s) + s.zone + zoneLabel(s.zone) + s.id).contains(q, ignoreCase = true))
         }.let { list ->
             if (sortByFree) list.sortedByDescending { it.freePorts } else list
         }
@@ -352,7 +365,7 @@ fun ChargerListScreen(
                         }
                         val meta = listOfNotNull(
                             operator(s),
-                            s.zone.takeIf(String::isNotBlank),
+                            zoneLabel(s.zone).takeIf(String::isNotBlank),
                             s.distanceMeters?.let { "约 ${it.toInt()} 米" },
                             s.maxElapsedMinutes?.takeIf { it > 0 }?.let { "最长已充 ${it / 60}h${it % 60}m" },
                         ).joinToString(" · ")

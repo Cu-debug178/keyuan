@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -13,10 +15,15 @@ android {
         applicationId = "top.qianze.campus"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
+        val localProps = Properties().apply {
+            val f = rootProject.file("local.properties")
+            if (f.isFile) f.inputStream().use(::load)
+        }
         val amapKey = providers.gradleProperty("AMAP_KEY")
             .orElse(providers.environmentVariable("AMAP_KEY"))
             .orNull
-            .orEmpty()
+            ?.takeIf { it.isNotBlank() }
+            ?: localProps.getProperty("AMAP_KEY").orEmpty().trim()
         manifestPlaceholders["amapKey"] = amapKey
         buildConfigField("boolean", "HAS_AMAP_KEY", amapKey.isNotBlank().toString())
         buildConfigField("String", "CHARGE_BASE", "\"https://charge.qianze.top/api/v1/\"")

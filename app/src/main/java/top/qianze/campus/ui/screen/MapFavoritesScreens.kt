@@ -128,14 +128,16 @@ fun MapScreen(onBack: () -> Unit, open: (String, String) -> Unit) {
     val activity = LocalContext.current
     val app = campus()
     val scope = rememberCoroutineScope()
-    val prefs by app.prefs.preferences.collectAsState(initial = UserPreferences())
+    val prefsLoaded by app.prefs.preferences.collectAsState(initial = null)
+    val prefs = prefsLoaded ?: UserPreferences()
     val feed by app.charge.feed.collectAsState()
 
     var state by remember { mutableStateOf(MapSelection(amap = false, selected = null, onlyFree = false)) }
     var syncedPref by remember { mutableStateOf(false) }
-    LaunchedEffect(prefs.preferAmap, prefs.amapPrivacyAccepted) {
+    LaunchedEffect(prefsLoaded) {
+        val loaded = prefsLoaded ?: return@LaunchedEffect
         if (!syncedPref) {
-            state = state.copy(amap = prefs.preferAmap && prefs.amapPrivacyAccepted)
+            state = state.copy(amap = loaded.preferAmap && loaded.amapPrivacyAccepted)
             syncedPref = true
         }
     }

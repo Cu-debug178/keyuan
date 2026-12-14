@@ -248,7 +248,7 @@ private fun HomeDatePill(
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "$dateText · 第 $week 周",
+            text = if (week > 0) "$dateText · 第 $week 周" else dateText,
             color = if (dark) CCDarkColor.Grey else CCColor.Grey,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
