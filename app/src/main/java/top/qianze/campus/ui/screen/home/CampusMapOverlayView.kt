@@ -56,6 +56,9 @@ class CampusMapOverlayView(context: Context) : View(context) {
     private var onPin: (String) -> Unit = {}
     private var activePinKey: String? = null
 
+    /** 离线中文路名（`cm-road-label`）：放大到 15.1 / 16.0 后显示，不拦截点击。 */
+    private var roadLabels: List<RoadLabelAnchor> = emptyList()
+
     /** 标签命中后按 id 找回地点。 */
     private val byId: MutableMap<String, MapPlace> = HashMap()
 
@@ -85,6 +88,20 @@ class CampusMapOverlayView(context: Context) : View(context) {
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    // 路名标签画笔（`.cm-road-label` / `.is-major`，`app.css:2841-2870`）
+    private val roadTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 10f * d
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        letterSpacing = 0.04f
+    }
+    private val roadTextMajorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11f * d
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        letterSpacing = 0.04f
+    }
+    private val roadBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val roadRect = RectF()
 
     private val rect = RectF()
     private val badgeRect = RectF()
@@ -179,6 +196,13 @@ class CampusMapOverlayView(context: Context) : View(context) {
         this.pins = pins
         this.selectedPinKey = selectedKey
         this.onPin = onPin
+        invalidate()
+    }
+
+    /** 设置离线中文路名（`KaiyuanMap.tsx:783-820`）。 */
+    fun setRoadLabels(labels: List<RoadLabelAnchor>, dark: Boolean) {
+        this.roadLabels = labels
+        this.dark = dark
         invalidate()
     }
 
@@ -377,6 +401,19 @@ class CampusMapOverlayView(context: Context) : View(context) {
             }
         }
 
+        // 1.5 离线中文路名（`cm-road-label`）：major 在 zoom≥15.1 显示，其余 zoom≥16.0
+        if (roadLabels.isNotEmpty()) {
+            val zoom = runCatching { m.zoom }.getOrDefault(15.4)
+            for (r in roadLabels) {
+                val visible = if (r.major) zoom >= 15.1 else zoom >= 16.0
+                if (!visible) continue
+                val pt = runCatching {
+                    projection.toScreenLocation(LatLng(r.center.second, r.center.first))
+                }.getOrNull() ?: continue
+                drawRoadLabel(canvas, r, pt.x, pt.y)
+            }
+        }
+
         // 2. 用户蓝点
         userLocation?.let { loc ->
             val pt = runCatching { projection.toScreenLocation(loc) }.getOrNull()
@@ -488,6 +525,37 @@ class CampusMapOverlayView(context: Context) : View(context) {
         badgePaint.color = if (selected) Color.WHITE else 0xFF5548D9.toInt()
         val bBaseline = badgeRect.centerY() - (badgePaint.descent() + badgePaint.ascent()) / 2f
         canvas.drawText(badge, badgeRect.left + badgePadH, bBaseline, badgePaint)
+    }
+
+    /**
+     * 路名标签（`.cm-road-label`，`app.css:2841-2870`）。
+     *
+     * ```
+     * 浅色：color rgba(51,65,85,.86) / bg rgba(255,255,255,.72) / radius 6 / padding 1px 6px
+     * 深色：color rgba(186,212,238,.84) / bg rgba(17,27,40,.72)
+     * major：字号 11 / 700 / color rgba(30,41,59,.92)
+     * ```
+     */
+    private fun drawRoadLabel(canvas: Canvas, r: RoadLabelAnchor, x: Float, y: Float) {
+        val paint = if (r.major) roadTextMajorPaint else roadTextPaint
+        val padH = 6f * d
+        val padV = 1f * d
+        val tw = paint.measureText(r.name)
+        val th = paint.descent() - paint.ascent()
+        val w = tw + padH * 2
+        val h = th + padV * 2
+        roadRect.set(x - w / 2f, y - h / 2f, x + w / 2f, y + h / 2f)
+
+        roadBgPaint.color = if (dark) 0xB8111B28.toInt() else 0xB8FFFFFF.toInt()
+        canvas.drawRoundRect(roadRect, 6f * d, 6f * d, roadBgPaint)
+
+        paint.color = when {
+            dark && r.major -> 0xEBD9EAFE.toInt()
+            dark -> 0xD6BAD4EE.toInt()
+            r.major -> 0xEB1E293B.toInt()
+            else -> 0xDB334155.toInt()
+        }
+        canvas.drawText(r.name, roadRect.left + padH, roadRect.centerY() - (paint.descent() + paint.ascent()) / 2f, paint)
     }
 
     // ── 选中水滴针（`km-focus-pin`，`KaiyuanMap.tsx:262-265` + `app.css:2948-2982`）──

@@ -84,6 +84,7 @@ interface CampusMapRenderer {
         selected: String?,
         onSelect: (String) -> Unit,
         fail: () -> Unit,
+        campusId: String,
     )
 }
 
@@ -94,23 +95,37 @@ class VectorRenderer(private val position: Pair<Double, Double>?) : CampusMapRen
         selected: String?,
         onSelect: (String) -> Unit,
         fail: () -> Unit,
+        campusId: String,
     ) {
         val context = LocalContext.current
         val dark = LocalIsDark.current
         // 3D 矢量图（MapLibre）：style 生成与 2D 降级数据都在 IO 线程
         var styleJson by remember { mutableStateOf<String?>(null) }
         var campus by remember { mutableStateOf<CampusMapData.Campus?>(null) }
-        LaunchedEffect(dark) {
+        var roadLabels by remember { mutableStateOf<List<top.qianze.campus.ui.screen.home.RoadLabelAnchor>>(emptyList()) }
+        val bounds = remember(campusId) { top.qianze.campus.ui.screen.home.CampusGeoBounds.of(campusId) }
+        LaunchedEffect(dark, campusId) {
+            styleJson = null
             withContext(Dispatchers.IO) {
-                val source = JsonCampusSource.loadSource(context)
-                if (source != null) {
-                    styleJson = CampusMapStyle.build(dark = dark, layers = source.rawLayers())
-                    campus = CampusMapData.parse(source)
-                }
+                val source = JsonCampusSource.loadSource(context, campusId) ?: return@withContext
+                val details = top.qianze.campus.ui.screen.home.CampusMapDetailBuilder.build(campusId, source.rawGeo())
+                roadLabels = details.roadLabels
+                styleJson = CampusMapStyle.build(
+                    dark = dark,
+                    layers = source.rawLayers(),
+                    details = details,
+                )
+                campus = CampusMapData.parse(source)
             }
         }
-        val pins = remember(sites) {
-            sites.map { StationPin(it.key, campusPoint(it.longitude!!, it.latitude!!), it.freePorts) }
+        val pins = remember(sites, campusId) {
+            sites
+                .filter { it.longitude != null && it.latitude != null }
+                .filter { s ->
+                    val detected = top.qianze.campus.ui.screen.home.CampusMapPois.detectCampusFromText(s.name)
+                    if (campusId == "xiyuan") detected == "xiyuan" else detected != "xiyuan"
+                }
+                .map { StationPin(it.key, campusPoint(it.longitude!!, it.latitude!!), it.freePorts) }
         }
         if (styleJson != null) {
             MapLibreCampusView(
@@ -127,6 +142,9 @@ class VectorRenderer(private val position: Pair<Double, Double>?) : CampusMapRen
                 locateSeq = 0,
                 paused = false,
                 modifier = Modifier.fillMaxSize(),
+                campusId = campusId,
+                bounds = bounds,
+                roadLabels = roadLabels,
                 onSelect = {},
                 onTapEmpty = {},
                 pins = pins,
@@ -227,8 +245,18 @@ fun MapScreen(onBack: () -> Unit, open: (String, String) -> Unit) {
 
     val ready = BuildConfig.HAS_AMAP_KEY
     val mode = state.resolve(ready, online, failed)
-    val sites = remember(feed.sites, state.onlyFree) {
-        feed.sites.filter { it.latitude != null && it.longitude != null && (!state.onlyFree || it.freePorts > 0) }
+    // 校区跟随「我的 → 首页地图校区」偏好（`prefs.mapCampus`），空串回退开元
+    val campusId = top.qianze.campus.ui.screen.home.CampusLayers.normalize(
+        prefs.mapCampus.ifBlank { "kaiyuan" },
+    )
+    val campusShort = if (campusId == "xiyuan") "西苑" else "开元"
+    val sites = remember(feed.sites, state.onlyFree, campusId) {
+        feed.sites
+            .filter { it.latitude != null && it.longitude != null && (!state.onlyFree || it.freePorts > 0) }
+            .filter { s ->
+                val detected = top.qianze.campus.ui.screen.home.CampusMapPois.detectCampusFromText(s.name)
+                if (campusId == "xiyuan") detected == "xiyuan" else detected != "xiyuan"
+            }
     }
     val selected = sites.find { it.key == state.selected }
 
@@ -248,14 +276,14 @@ fun MapScreen(onBack: () -> Unit, open: (String, String) -> Unit) {
                     scope.launch { app.prefs.setPreferAmap(false) }
                     message = ""
                 },
-                label = { Text("开元 3D 矢量图") },
+                label = { Text("$campusShort 3D 矢量图") },
             )
             FilterChip(
                 selected = mode.amap,
                 onClick = {
                     when {
-                        !ready -> message = "未配置高德地图 Key，已自动使用开元 3D 矢量图"
-                        !online -> message = "当前离线，已自动使用开元 3D 矢量图"
+                        !ready -> message = "未配置高德地图 Key，已自动使用$campusShort 3D 矢量图"
+                        !online -> message = "当前离线，已自动使用$campusShort 3D 矢量图"
                         prefs.amapPrivacyAccepted -> {
                             failed = false
                             state = state.copy(amap = true)
@@ -290,7 +318,7 @@ fun MapScreen(onBack: () -> Unit, open: (String, String) -> Unit) {
 
         if ((state.amap && !mode.amap) || message.isNotEmpty()) {
             Box(Modifier.padding(horizontal = CCSpace.Side, vertical = 4.dp)) {
-                Hint(message.ifEmpty { "高德地图加载失败，已自动降级为开元 3D 矢量图（筛选与选中已保留）" })
+                Hint(message.ifEmpty { "高德地图加载失败，已自动降级为$campusShort 3D 矢量图（筛选与选中已保留）" })
             }
         }
 
@@ -305,6 +333,7 @@ fun MapScreen(onBack: () -> Unit, open: (String, String) -> Unit) {
                 selected = state.selected,
                 onSelect = { state = state.copy(selected = it) },
                 fail = { failed = true },
+                campusId = campusId,
             )
         }
 

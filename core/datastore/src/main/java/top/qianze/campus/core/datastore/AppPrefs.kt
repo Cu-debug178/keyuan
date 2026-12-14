@@ -32,6 +32,13 @@ data class UserPreferences(
     val manualDoneTodos: Set<String> = emptySet(),
     val weekAnchorWeek: Int = 0,
     val weekAnchorMonday: String = "",
+    /**
+     * 首页地图当前校区（`kaiyuan` / `xiyuan`）。空串 = 用户尚未手动固定，
+     * 首次进入按今日课表与绑定宿舍自动探测（`detectDefaultCampus`）。
+     *
+     * 对应参考站 `Home.tsx:85-93` 的 `haust-map-campus` localStorage 键。
+     */
+    val mapCampus: String = "",
 )
 
 /**
@@ -51,6 +58,7 @@ class AppPrefs(context: Context) {
             manualDoneTodos = p[K_DONE_TODOS].orEmpty(),
             weekAnchorWeek = p[K_ANCHOR_WEEK]?.toIntOrNull() ?: 0,
             weekAnchorMonday = p[K_ANCHOR_MONDAY].orEmpty(),
+            mapCampus = p[K_MAP_CAMPUS].orEmpty(),
         )
     }
 
@@ -110,6 +118,11 @@ class AppPrefs(context: Context) {
         }
     }
 
+    /** 固定首页地图校区（`kaiyuan` / `xiyuan`）。 */
+    suspend fun setMapCampus(campusId: String) {
+        store.edit { it[K_MAP_CAMPUS] = campusId }
+    }
+
     private companion object {
         val K_THEME = stringPreferencesKey("theme_mode")
         val K_PREFER_AMAP = booleanPreferencesKey("prefer_amap")
@@ -120,5 +133,6 @@ class AppPrefs(context: Context) {
         val K_DONE_TODOS = stringSetPreferencesKey("manual_done_todos")
         val K_ANCHOR_WEEK = stringPreferencesKey("week_anchor_week")
         val K_ANCHOR_MONDAY = stringPreferencesKey("week_anchor_monday")
+        val K_MAP_CAMPUS = stringPreferencesKey("map_campus")
     }
 }

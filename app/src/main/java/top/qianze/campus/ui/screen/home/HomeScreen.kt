@@ -49,6 +49,10 @@ import top.qianze.campus.core.design.token.CCRadius
 import top.qianze.campus.core.design.token.CCSpace
 import top.qianze.campus.ui.screen.navigateAmap
 import top.qianze.campus.ui.screen.navigateBaidu
+
+/* 首页导航走 [openNavUrl]（带 campusId 的名称前缀）；`navigateAmap`/`navigateBaidu`
+ * 仍用于详情页与「地图找桩」页。这里保留导入仅为方便将来内联调试，编译不受影响。 */
+
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -115,7 +119,8 @@ fun HomeScreen(
     state: HomeUiState,
     refresh: () -> Unit,
     study: () -> Unit,
-    onOpenClassrooms: () -> Unit = study,
+    /** (教学楼名?, 校区 id)。默认忽略两个参数直接进学习页（`Home.tsx:2311` 的 `onOpenClassrooms`） */
+    onOpenClassrooms: (String?, String) -> Unit = { _, _ -> study() },
     notices: () -> Unit,
     /** 抽屉展开状态变化时上报 —— 供外层做其它联动（**不用于隐藏底栏**，见下） */
     onSheetExpandedChange: (Boolean) -> Unit = {},
@@ -124,21 +129,52 @@ fun HomeScreen(
     val dark = LocalIsDark.current
     val scope = rememberCoroutineScope()
 
-    // ── 地图数据（IO 线程加载，避免首帧卡顿）────────────────────────────
+    // ── 校区偏好（`Home.tsx:82-93` 的 `readSavedCampus`）───────────────────
+    // 空串 = 用户还没手动固定，按今日课表与绑定宿舍自动探测（`detectDefaultCampus`）。
+    val prefsFlow = remember(context) {
+        (context.applicationContext as? top.qianze.campus.Campus)?.prefs?.preferences
+    }
+    val prefs by (prefsFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(top.qianze.campus.core.datastore.UserPreferences()) })
+        .collectAsState(initial = top.qianze.campus.core.datastore.UserPreferences())
+    val savedCampus = prefs.mapCampus.takeIf { it.isNotBlank() }
+    val autoCampus = remember(state.classes, savedCampus) {
+        if (savedCampus != null) {
+            savedCampus
+        } else {
+            CampusMapPois.detectDefaultCampus(rooms = state.classes.map { it.room })
+        }
+    }
+    // 手动固定后写回 DataStore；自动探测只影响当前会话
+    var campusId by remember { mutableStateOf(CampusLayers.normalize(autoCampus)) }
+    var manualCampus by remember { mutableStateOf(savedCampus != null) }
+    LaunchedEffect(autoCampus, manualCampus) {
+        if (!manualCampus) campusId = CampusLayers.normalize(autoCampus)
+    }
+    val campusBounds = remember(campusId) { CampusGeoBounds.of(campusId) }
+
+    // ── 地图数据（IO 线程加载，避免首帧卡顿；校区切换时重载）──────────────
     var campus by remember { mutableStateOf<CampusMapData.Campus?>(null) }
-    LaunchedEffect(Unit) {
-        campus = withContext(Dispatchers.IO) { JsonCampusSource.load(context) }
+    LaunchedEffect(campusId) {
+        campus = withContext(Dispatchers.IO) { JsonCampusSource.load(context, campusId) }
     }
 
-    // ── 3D 矢量地图的 style（Stage 2）──────────────────────────────────
+    // ── 3D 矢量地图的 style（Stage 2 + v0.3.4 双校区）────────────────────
     // MapLibre 需要**原始 GeoJSON**（含 roofs/podiums 与表达式用到的全部属性），
     // 与 2D Canvas 用的强类型 `campus` 是两条出口，读同一份 asset。
-    // 在 IO 线程生成 style JSON（约 270KB 数据 + 20 个图层），主线程做会掉帧。
+    // 在 IO 线程生成 style JSON（开元约 274KB 数据 + 27 个图层），主线程做会掉帧。
     var mapStyleJson by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(dark) {
-        mapStyleJson = withContext(Dispatchers.IO) {
-            val source = JsonCampusSource.loadSource(context) ?: return@withContext null
-            CampusMapStyle.build(dark = dark, layers = source.rawLayers())
+    var roadLabels by remember { mutableStateOf<List<RoadLabelAnchor>>(emptyList()) }
+    LaunchedEffect(dark, campusId) {
+        mapStyleJson = null
+        withContext(Dispatchers.IO) {
+            val source = JsonCampusSource.loadSource(context, campusId) ?: return@withContext
+            val details = CampusMapDetailBuilder.build(campusId, source.rawGeo())
+            roadLabels = details.roadLabels
+            mapStyleJson = CampusMapStyle.build(
+                dark = dark,
+                layers = source.rawLayers(),
+                details = details,
+            )
         }
     }
 
@@ -156,15 +192,18 @@ fun HomeScreen(
     val chargeFeed by chargeFlow.collectAsState()
     val chargeSites = chargeFeed.sites
     val buildings = remember(campus) { campus?.buildings.orEmpty() }
-    val chargerPois = remember(chargeSites, buildings) {
-        ChargerPoiBuilder.build(chargeSites, buildings)
+    val chargerPois = remember(chargeSites, buildings, campusId) {
+        ChargerPoiBuilder.build(chargeSites, buildings, campusId)
     }
-    val chargerTotalFree = remember(chargeSites) { ChargerPoiBuilder.totalFree(chargeSites) }
+    // 参考站 `Home.tsx:1046`：只有开元才显示全局空闲大数字（西苑没有智惠点位）
+    val chargerTotalFree = remember(chargeSites, campusId) {
+        if (campusId == CampusLayers.CAMPUS_KAIYUAN) ChargerPoiBuilder.totalFree(chargeSites) else null
+    }
 
     // ── 地图地点全集（建筑 + 生活 POI + 充电站点）──────────────────────────
     // 对照 `Home.tsx:298-308`：三者合成 `allPlaces`，地图/搜索/标签都只认它。
-    val allPlaces = remember(buildings, chargerPois) {
-        CampusMapPois.all(buildings, chargerPois)
+    val allPlaces = remember(buildings, chargerPois, campusId) {
+        CampusMapPois.all(buildings, chargerPois, campusId)
     }
 
     // ── 两态 ────────────────────────────────────────────────────────────
@@ -219,9 +258,8 @@ fun HomeScreen(
                     if (loc != null) {
                         val lng = loc.longitude
                         val lat = loc.latitude
-                        // `inKaiyuan`：只有落在开元范围才移动相机（`Home.tsx:407`）
-                        val inKaiyuan = lng in 112.400..112.430 && lat in 34.590..34.616
-                        if (inKaiyuan) {
+                        // `inKaiyuan`：只有落在当前校区范围才移动相机（`Home.tsx:484`）
+                        if (campusBounds.contains(lng, lat)) {
                             userLocation = lng to lat
                             locateSeq += 1
                             charging?.locate(lat, lng)
@@ -250,16 +288,46 @@ fun HomeScreen(
     // 对应参考站 `Home.tsx:508-515` 的 `scrollTop <= 1` 分支。
     var dragAccum by remember { mutableFloatStateOf(0f) }
 
+    // ── 校区切换（`Home.tsx:317-332` 的 `switchCampus`）────────────────────
+    // 切校区时清掉选中 / 筛选 / 搜索 / 定位，并把选择写回 DataStore（手动固定）。
+    fun switchCampus(next: String) {
+        val target = CampusLayers.normalize(next)
+        if (target == campusId) return
+        campusId = target
+        manualCampus = true
+        selectedPlace = null
+        expandedPoi = null
+        searchOpen = false
+        mapQuery = ""
+        userLocation = null
+        scope.launch {
+            (context.applicationContext as? top.qianze.campus.Campus)?.prefs?.setMapCampus(target)
+        }
+    }
+
+    // 从课表定位教室（`focusRoom`）：跨校区自动切换。
+    // 当前 App 的课表页尚未向首页回传 focusRoom，这里保留统一入口：
+    // 选中某栋楼时用 `matchRoomToCampusBuilding` 的同一套口径算「今日在这栋楼的课」。
+    val selectedTodayClasses = remember(selectedPlace, state.classes, campusId) {
+        val sel = selectedPlace ?: return@remember emptyList()
+        state.classes.filter { c ->
+            // 优先按楼名包含（保持旧行为），再用跨校区匹配兜底
+            c.room.contains(sel.name) ||
+                CampusMapPois.matchRoomToCampusBuilding(
+                    roomText = c.room,
+                    preferredCampus = campusId,
+                    kaiyuanBuildings = if (campusId == CampusLayers.CAMPUS_KAIYUAN) buildings else emptyList(),
+                    xiyuanBuildings = if (campusId == CampusLayers.CAMPUS_XIYUAN) buildings else emptyList(),
+                )?.place?.id == sel.id
+        }
+    }
+
     // 可见地点（`Home.tsx:310-322`）：搜索优先于分类筛选
     val visiblePlaces = remember(allPlaces, expandedPoi, mapQuery) {
         CampusMapPois.visible(allPlaces, expandedPoi, mapQuery)
     }
     val searchResults = remember(visiblePlaces, mapQuery) {
         CampusMapPois.search(visiblePlaces, mapQuery)
-    }
-    // 被选中地点 → 对应的地图建筑（旧 Canvas 降级路径用）
-    val focusBuilding = remember(selectedPlace, buildings) {
-        selectedPlace?.let { place -> buildings.firstOrNull { it.id == place.id } }
     }
     // 选中态下的底部浮卡高度（`bottomPaddingPx = selectedPlace ? 220 : 120`）
     val bottomInsetDp = if (selectedPlace != null) 220 else 120
@@ -288,6 +356,9 @@ fun HomeScreen(
                 userLocation = userLocation,
                 locateSeq = locateSeq,
                 paused = sheetOpen,
+                campusId = campusId,
+                bounds = campusBounds,
+                roadLabels = roadLabels,
                 modifier = Modifier
                     .fillMaxSize()
                     // ⚠️ 地图层**不加任何 transform**：参考站 `.home-map-backdrop`
@@ -395,6 +466,16 @@ fun HomeScreen(
                 },
                 locating = locating,
                 onLocate = { /* 由下方 LaunchedEffect + 权限 launcher 处理 */ locateTrigger += 1 },
+                campusLabel = if (campusId == CampusLayers.CAMPUS_XIYUAN) "西苑" else "开元",
+                onCycleCampus = {
+                    switchCampus(
+                        if (campusId == CampusLayers.CAMPUS_XIYUAN) {
+                            CampusLayers.CAMPUS_KAIYUAN
+                        } else {
+                            CampusLayers.CAMPUS_XIYUAN
+                        },
+                    )
+                },
             )
         }
 
@@ -418,20 +499,18 @@ fun HomeScreen(
             HomeMapDock(
                 selectedPlace = selectedPlace,
                 focusHint = "",
-                todayClassesAtSelected = selectedPlace?.let {
-                    state.classes.filter { c -> c.room.contains(it.name) }.map { c -> HomeClassChip(c.id,c.name) }
-                }.orEmpty(),
+                todayClassesAtSelected = selectedTodayClasses.map { c -> HomeClassChip(c.id, c.name) },
                 poiExpanded = expandedPoi,
                 poisByFilter = mapOf(
-                    // ⚠️ 快递/澡堂来自 `HomeMapAdapter.LifePois` 常量（照搬 `campus-map.ts:63-145`），
+                    // ⚠️ 快递/澡堂必须来自 `CampusMapPois.pois(campusId)`（按当前校区取表），
                     // **不能**从 `buildings` 按 category 过滤：GeoJSON 的 buildings 图层里
                     // 没有 express/bath 这些生活 POI，过滤结果恒为空（实测 size=0）。
-                    HomePoiFilter.EXPRESS to HomeMapAdapter.LifePois.EXPRESS.map {
-                        HomePoi(it.id, it.name, it.desc, it.badge)
-                    },
-                    HomePoiFilter.BATH to HomeMapAdapter.LifePois.BATH.map {
-                        HomePoi(it.id, it.name, it.desc, it.badge)
-                    },
+                    HomePoiFilter.EXPRESS to CampusMapPois.pois(campusId)
+                        .filter { it.category == "express" }
+                        .map { HomePoi(it.id, it.name, it.desc, it.badge.orEmpty()) },
+                    HomePoiFilter.BATH to CampusMapPois.pois(campusId)
+                        .filter { it.category == "bath" }
+                        .map { HomePoi(it.id, it.name, it.desc, it.badge.orEmpty()) },
                     // ⚠️ 不再写死单条「地图找桩」。
                     // 对照 `Home.tsx:998` 的 `items: chargerPois`：展开后横向列出
                     // **真实校园充电站点**（每个 chip 带站级「空闲/总数」徽标），
@@ -445,7 +524,7 @@ fun HomeScreen(
                         )
                     },
                 ),
-                // 胶囊折叠态右侧大数字 = 全局空闲口求和（`Home.tsx:957`）
+                // 胶囊折叠态右侧大数字 = 全局空闲口求和（`Home.tsx:957`；v0.3.4 仅开元显示）
                 chargerBadge = chargerTotalFree?.toString(),
                 onCloseSelected = { selectedPlace = null },
                 onExpandPoi = { expandedPoi = it },
@@ -468,15 +547,31 @@ fun HomeScreen(
                 onNavigateAmap = {
                     val p = selectedPlace
                     val c = p?.center
-                    if (p != null && c != null) navigateAmap(context, c.second, c.first, p.name)
+                    if (p != null && c != null) {
+                        openNavUrl(
+                            context,
+                            CampusMapPois.amapAppUrl(p.name, c, campusId),
+                            CampusMapPois.externalNavUrl(p.name, c, campusId),
+                            amapPackage = "com.autonavi.minimap",
+                            failToast = "未安装可用地图应用",
+                        )
+                    }
                 },
                 onNavigateBaidu = {
                     val p = selectedPlace
                     val c = p?.center
-                    if (p != null && c != null) navigateBaidu(context, c.second, c.first, p.name)
+                    if (p != null && c != null) {
+                        openNavUrl(
+                            context,
+                            CampusMapPois.baiduAppUrl(p.name, c, campusId),
+                            CampusMapPois.baiduWebNavUrl(p.name, c, campusId),
+                            amapPackage = "com.baidu.BaiduMap",
+                            failToast = "未安装百度地图或系统地图",
+                        )
+                    }
                 },
                 onOpenSchedule = { study() },
-                onOpenClassrooms = { onOpenClassrooms() },
+                onOpenClassrooms = { name -> onOpenClassrooms(name, campusId) },
                 onOpenChargers = onOpenChargers,
                 onRequestFullSheet = { sheetOpen = true },
             )
@@ -615,7 +710,7 @@ fun HomeScreen(
                     cardSyncText = state.cardSyncText,
                     onOpenChargers = onOpenChargers,
                     onOpenCard = { study() },
-                    onOpenClassrooms = onOpenClassrooms,
+                    onOpenClassrooms = { onOpenClassrooms(null, campusId) },
                     onOpenGuide = null,
                 )
                 }   // 内层 Column（滚动内容）
@@ -627,4 +722,26 @@ fun HomeScreen(
     LaunchedEffect(sheetOpen) {
         if (sheetOpen) scope.launch { /* 触觉反馈接入点 */ }
     }
+}
+
+/**
+ * 打开导航：先试 App 深链（`androidamap://` / `baidumap://`），失败再退网页链接，
+ * 都失败才 Toast（`Home.tsx:420-437` 的 `navigateWithAmapApp` / `navigateWithBaiduApp`）。
+ */
+private fun openNavUrl(
+    context: android.content.Context,
+    appUrl: String,
+    webUrl: String,
+    amapPackage: String,
+    failToast: String,
+) {
+    val app = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(appUrl))
+        .setPackage(amapPackage)
+    val ok = runCatching { context.startActivity(app) }.isSuccess ||
+        runCatching {
+            context.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(webUrl)),
+            )
+        }.isSuccess
+    if (!ok) android.widget.Toast.makeText(context, failToast, android.widget.Toast.LENGTH_SHORT).show()
 }

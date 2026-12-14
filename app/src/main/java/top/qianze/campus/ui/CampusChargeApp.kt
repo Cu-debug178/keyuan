@@ -110,6 +110,8 @@ fun CampusChargeApp() {
     val userPrefs by prefs.preferences.collectAsState(initial = UserPreferences())
 
     var studyInitialTab by remember { mutableStateOf(StudyTab.SCHEDULE) }
+    // 从首页「查空教室」带入的校区（「开元」/「西苑」）；`App.tsx:2311-2313` 的 classroomInitCampus
+    var classroomInitCampus by remember { mutableStateOf("") }
     var globalAuthTarget by remember { mutableStateOf<CampusAuthTarget?>(null) }
 
     LaunchedEffect(Unit) {
@@ -213,7 +215,12 @@ fun CampusChargeApp() {
                         studyInitialTab = StudyTab.SCHEDULE
                         switchTab(Routes.STUDY)
                     },
-                    onOpenClassrooms = {
+                    onOpenClassrooms = { _, campus ->
+                        classroomInitCampus = when (campus) {
+                            "xiyuan" -> "西苑"
+                            "kaiyuan" -> "开元"
+                            else -> ""
+                        }
                         studyInitialTab = StudyTab.CLASSROOMS
                         switchTab(Routes.STUDY)
                     },
@@ -229,6 +236,7 @@ fun CampusChargeApp() {
                         cookieJar = application.campusCookies,
                         prefs = prefs,
                         initialTab = studyInitialTab,
+                        initialCampus = classroomInitCampus,
                     )
                 }
             }

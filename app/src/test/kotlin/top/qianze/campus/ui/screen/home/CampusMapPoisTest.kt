@@ -41,15 +41,40 @@ class CampusMapPoisTest {
     // ── POI 常量 ──────────────────────────────────────────────────────────
 
     @Test
-    fun `pois cover all 16 reference entries`() {
-        // campus-map.ts:63-230 —— 3 bath + 5 express + 3 gate + 3 lost + 2 hall = 16
-        assertEquals(16, CampusMapPois.POIS.size)
+    fun `pois cover all 26 reference entries`() {
+        // campus-map.ts:63-340（v0.3.4）—— 原有 16 条 + 新增 10 条 = 26
+        assertEquals(26, CampusMapPois.POIS.size)
         assertEquals(3, CampusMapPois.POIS.count { it.category == "bath" })
         assertEquals(5, CampusMapPois.POIS.count { it.category == "express" })
         assertEquals(3, CampusMapPois.POIS.count { it.category == "gate" })
         assertEquals(3, CampusMapPois.POIS.count { it.category == "other" && it.badge == "失物招领" })
         assertEquals(2, CampusMapPois.POIS.count { it.badge == "校园网" || it.badge == "一卡通" })
+        // v0.3.4 新增 10 条
+        listOf(
+            "poi-deyuan-compound", "poi-jiayuan-17", "poi-jingyuan-15", "poi-jingyuan-16",
+            "poi-pe-college", "poi-longmen-lab", "poi-life-science", "poi-badminton-hall",
+            "poi-intl-edu", "poi-fitness-center",
+        ).forEach { id -> assertTrue("缺少 v0.3.4 POI $id", CampusMapPois.POIS.any { it.id == id }) }
         assertTrue(CampusMapPois.POIS.all { it.isPoi })
+    }
+
+    @Test
+    fun `xiyuan pois cover all 10 reference entries`() {
+        // campus-map.ts:396-490
+        assertEquals(10, CampusMapPois.XIYUAN_POIS.size)
+        // 4 座校门 + 人行天桥（天桥在参考站同样归 gate）
+        assertEquals(5, CampusMapPois.XIYUAN_POIS.count { it.category == "gate" })
+        assertEquals(2, CampusMapPois.XIYUAN_POIS.count { it.category == "express" })
+        assertEquals(1, CampusMapPois.XIYUAN_POIS.count { it.category == "bath" })
+        assertEquals(1, CampusMapPois.XIYUAN_POIS.count { it.category == "charger" })
+        assertTrue(CampusMapPois.XIYUAN_POIS.all { it.isPoi })
+        val ids = CampusMapPois.XIYUAN_POIS.map { it.id }
+        assertEquals(ids.size, ids.toSet().size)
+        CampusMapPois.XIYUAN_POIS.forEach { poi ->
+            val (lng, lat) = poi.center
+            assertTrue("${poi.name} 经度越界：$lng", lng in 112.36..112.38)
+            assertTrue("${poi.name} 纬度越界：$lat", lat in 34.65..34.67)
+        }
     }
 
     @Test
@@ -324,5 +349,205 @@ class CampusMapPoisTest {
         assertNotNull(pois[0].center)
         assertNotNull(pois[1].center)
         assertTrue("同坐标未偏移", pois[0].center != pois[1].center)
+    }
+
+    // ── 校区识别（`campus-map.ts:512-544`）────────────────────────────────
+
+    @Test
+    fun `detect campus from room text`() {
+        assertEquals(CampusMapPois.CAMPUS_XIYUAN, CampusMapPois.detectCampusFromText("西苑北院10号楼-201"))
+        assertEquals(CampusMapPois.CAMPUS_XIYUAN, CampusMapPois.detectCampusFromText("南院3号学生公寓"))
+        assertEquals(CampusMapPois.CAMPUS_KAIYUAN, CampusMapPois.detectCampusFromText("开元公教2-311"))
+        assertEquals(CampusMapPois.CAMPUS_KAIYUAN, CampusMapPois.detectCampusFromText("乾园8号楼"))
+        assertNull(CampusMapPois.detectCampusFromText(""))
+        assertNull(CampusMapPois.detectCampusFromText("   "))
+        assertNull(CampusMapPois.detectCampusFromText("未知地点"))
+        // NFKC + 去空白
+        assertEquals(CampusMapPois.CAMPUS_KAIYUAN, CampusMapPois.detectCampusFromText(" 开元 公教 5-515 "))
+    }
+
+    @Test
+    fun `detect default campus scores rooms and dorm`() {
+        // 两门西苑课 → 西苑
+        assertEquals(
+            CampusMapPois.CAMPUS_XIYUAN,
+            CampusMapPois.detectDefaultCampus(rooms = listOf("西苑北院10-201", "西苑南院2-103")),
+        )
+        // 一门开元课 + 嘉园宿舍 → 开元
+        assertEquals(
+            CampusMapPois.CAMPUS_KAIYUAN,
+            CampusMapPois.detectDefaultCampus(rooms = listOf("开元公教1-101"), dormRoom = "嘉园10号楼"),
+        )
+        // 无信号 → 开元
+        assertEquals(CampusMapPois.CAMPUS_KAIYUAN, CampusMapPois.detectDefaultCampus())
+    }
+
+    // ── 跨校区教室匹配（`matchRoomToCampusBuilding`）───────────────────────
+
+    private fun xiyuanBuilding(id: String, name: String, center: Pair<Double, Double>) =
+        CampusMapData.Building(
+            id = id,
+            name = name,
+            category = "teaching",
+            height = 20f,
+            center = center,
+            polygon = listOf(
+                (center.first - 0.0005) to (center.second - 0.0005),
+                (center.first + 0.0005) to (center.second - 0.0005),
+                (center.first + 0.0005) to (center.second + 0.0005),
+            ),
+        )
+
+    @Test
+    fun `match room to building switches campus automatically`() {
+        val xy = listOf(
+            xiyuanBuilding("x10", "10号楼", 112.3668 to 34.6662),
+            xiyuanBuilding("xlib", "图书馆", 112.3674 to 34.6640),
+        )
+        val ky = listOf(building("k1", "公教5教学楼", "teaching", center = 112.415 to 34.604))
+
+        val m1 = CampusMapPois.matchRoomToCampusBuilding(
+            "西苑北院10号楼102", CampusMapPois.CAMPUS_KAIYUAN, ky, xy,
+        )
+        assertEquals(CampusMapPois.CAMPUS_XIYUAN, m1?.campusId)
+        assertEquals("10号楼", m1?.place?.name)
+
+        val m2 = CampusMapPois.matchRoomToCampusBuilding("西苑图书馆", CampusMapPois.CAMPUS_KAIYUAN, ky, xy)
+        assertEquals(CampusMapPois.CAMPUS_XIYUAN, m2?.campusId)
+        assertEquals("图书馆", m2?.place?.name)
+
+        // preferredCampus 是西苑，但文本明确是开元 → 仍然命中开元
+        val m3 = CampusMapPois.matchRoomToCampusBuilding("开元公教5-515", CampusMapPois.CAMPUS_XIYUAN, ky, xy)
+        assertEquals(CampusMapPois.CAMPUS_KAIYUAN, m3?.campusId)
+        assertEquals("公教5教学楼", m3?.place?.name)
+    }
+
+    @Test
+    fun `match room to building falls back to other campus when first misses`() {
+        // 文本没有校区信号，preferred=西苑 但西苑楼库里没有「公教5教学楼」→ 兜底开元命中
+        val ky = listOf(building("k1", "公教5教学楼", "teaching", center = 112.415 to 34.604))
+        val m = CampusMapPois.matchRoomToCampusBuilding("公教5-515", CampusMapPois.CAMPUS_XIYUAN, ky, emptyList())
+        assertEquals(CampusMapPois.CAMPUS_KAIYUAN, m?.campusId)
+        assertEquals("公教5教学楼", m?.place?.name)
+    }
+
+    @Test
+    fun `kaiyuan new landmark aliases match`() {
+        val ky = listOf(
+            building("lm", "龙门实验室", "lab", center = 112.41055 to 34.59795),
+            building("ls", "生命科学馆", "lab", center = 112.41148 to 34.59835),
+            building("pe", "体育学院", "teaching", center = 112.41635 to 34.59895),
+            building("ie", "国际教育学院", "teaching", center = 112.41578 to 34.60885),
+        )
+        assertEquals("龙门实验室", CampusMapPois.matchKaiyuanRoomToPlace("龙门实验室", ky)?.name)
+        assertEquals("生命科学馆", CampusMapPois.matchKaiyuanRoomToPlace("生命科学", ky)?.name)
+        assertEquals("体育学院", CampusMapPois.matchKaiyuanRoomToPlace("体育学院", ky)?.name)
+        assertEquals("国际教育学院", CampusMapPois.matchKaiyuanRoomToPlace("国际教育", ky)?.name)
+    }
+
+    @Test
+    fun `xiyuan institute aliases map to numbered buildings`() {
+        val xy = listOf(
+            xiyuanBuilding("x3", "3号楼", 112.3668 to 34.6662),
+            xiyuanBuilding("x2", "2号楼", 112.3668 to 34.6660),
+            xiyuanBuilding("x1", "1号楼", 112.3668 to 34.6658),
+            xiyuanBuilding("x9", "9号楼", 112.3668 to 34.6656),
+            xiyuanBuilding("xswim", "科大游泳馆", 112.3670 to 34.6610),
+        )
+        assertEquals("3号楼", CampusMapPois.matchXiyuanRoomToPlace("机电学院", xy)?.name)
+        assertEquals("2号楼", CampusMapPois.matchXiyuanRoomToPlace("车辆工程", xy)?.name)
+        assertEquals("1号楼", CampusMapPois.matchXiyuanRoomToPlace("农装实验室", xy)?.name)
+        assertEquals("9号楼", CampusMapPois.matchXiyuanRoomToPlace("软件学院", xy)?.name)
+        assertEquals("科大游泳馆", CampusMapPois.matchXiyuanRoomToPlace("游泳课", xy)?.name)
+    }
+
+    // ── 导航深链（`buildAmapAppUrl` 等带 campusId）─────────────────────────
+
+    @Test
+    fun `navigation urls carry the campus full name`() {
+        val center = 112.367 to 34.666
+        assertTrue(
+            java.net.URLDecoder.decode(
+                CampusMapPois.amapAppUrl("北院10号楼", center, CampusMapPois.CAMPUS_XIYUAN), "UTF-8",
+            ).contains("西苑校区"),
+        )
+        assertTrue(
+            java.net.URLDecoder.decode(
+                CampusMapPois.baiduAppUrl("西苑图书馆", center, CampusMapPois.CAMPUS_XIYUAN), "UTF-8",
+            ).contains("西苑校区"),
+        )
+        assertTrue(
+            java.net.URLDecoder.decode(
+                CampusMapPois.externalNavUrl("北院10号楼", center, CampusMapPois.CAMPUS_XIYUAN), "UTF-8",
+            ).contains("西苑校区"),
+        )
+        assertTrue(
+            java.net.URLDecoder.decode(
+                CampusMapPois.baiduWebNavUrl("北院10号楼", center, CampusMapPois.CAMPUS_XIYUAN), "UTF-8",
+            ).contains("西苑校区"),
+        )
+        // 开元
+        assertTrue(
+            java.net.URLDecoder.decode(
+                CampusMapPois.amapAppUrl("图书馆", null, CampusMapPois.CAMPUS_KAIYUAN), "UTF-8",
+            ).contains("开元校区"),
+        )
+    }
+
+    // ── 按校区取表 ──────────────────────────────────────────────────────
+
+    @Test
+    fun `campus tables switch by campusId`() {
+        assertEquals(CampusMapPois.POIS, CampusMapPois.pois(CampusMapPois.CAMPUS_KAIYUAN))
+        assertEquals(CampusMapPois.XIYUAN_POIS, CampusMapPois.pois(CampusMapPois.CAMPUS_XIYUAN))
+        assertEquals(CampusMapPois.AREA_CENTERS, CampusMapPois.areaCenters(CampusMapPois.CAMPUS_KAIYUAN))
+        assertEquals(CampusMapPois.XIYUAN_AREA_CENTERS, CampusMapPois.areaCenters(CampusMapPois.CAMPUS_XIYUAN))
+        assertEquals(CampusMapPois.CHARGER_CENTERS, CampusMapPois.chargerCenters(CampusMapPois.CAMPUS_KAIYUAN))
+        assertTrue(CampusMapPois.chargerCenters(CampusMapPois.CAMPUS_XIYUAN).isEmpty())
+    }
+
+    @Test
+    fun `all places use campus specific pois and fallback`() {
+        val list = CampusMapPois.all(emptyList(), emptyList(), CampusMapPois.CAMPUS_XIYUAN)
+        // 西苑没有充电占位（chargerPois 为空），但 10 条 XIYUAN_POIS 全部出现
+        assertTrue(list.any { it.id == "poi-xiyuan-gate-north-south" })
+        assertTrue(list.none { it.id == "poi-gate-north" })
+        assertEquals(10, list.size)
+    }
+
+    // ── 坐标 → 校区判定（v0.3.5 的 `isCoordInCampus` / `detectCampusAtLocation`）──
+
+    @Test
+    fun `coord in campus checks bounds with pad`() {
+        // 开元中心
+        assertTrue(CampusMapPois.isCoordInCampus(112.4152 to 34.6032, CampusMapPois.CAMPUS_KAIYUAN))
+        // 西苑中心
+        assertTrue(CampusMapPois.isCoordInCampus(112.3674 to 34.6634, CampusMapPois.CAMPUS_XIYUAN))
+        // 开元中心不在西苑
+        assertFalse(CampusMapPois.isCoordInCampus(112.4152 to 34.6032, CampusMapPois.CAMPUS_XIYUAN))
+        // 边界外扩 0.004 内仍算在范围内
+        assertTrue(CampusMapPois.isCoordInCampus(112.403676 - 0.003 to 34.593211, CampusMapPois.CAMPUS_KAIYUAN))
+        // 超出外扩 → false
+        assertFalse(CampusMapPois.isCoordInCampus(112.403676 - 0.02 to 34.593211, CampusMapPois.CAMPUS_KAIYUAN))
+        // null / 非有限值
+        assertFalse(CampusMapPois.isCoordInCampus(null, CampusMapPois.CAMPUS_KAIYUAN))
+        assertFalse(CampusMapPois.isCoordInCampus(Double.NaN to 34.6, CampusMapPois.CAMPUS_KAIYUAN))
+    }
+
+    @Test
+    fun `detect campus at location returns null outside both campuses`() {
+        assertEquals(CampusMapPois.CAMPUS_KAIYUAN, CampusMapPois.detectCampusAtLocation(112.4152 to 34.6032))
+        assertEquals(CampusMapPois.CAMPUS_XIYUAN, CampusMapPois.detectCampusAtLocation(112.3674 to 34.6634))
+        assertNull(CampusMapPois.detectCampusAtLocation(113.0 to 35.0))
+        assertNull(CampusMapPois.detectCampusAtLocation(null))
+    }
+
+    @Test
+    fun `all calibrated charger centers merges both campuses`() {
+        assertEquals(
+            CampusMapPois.CHARGER_CENTERS + CampusMapPois.XIYUAN_CHARGER_CENTERS,
+            CampusMapPois.ALL_CALIBRATED_CHARGER_CENTERS,
+        )
+        assertTrue(CampusMapPois.ALL_CALIBRATED_CHARGER_CENTERS.containsKey("乾园8号楼"))
     }
 }

@@ -1,20 +1,31 @@
 package top.qianze.campus.ui.screen.home
 
 /**
- * 3D 校园矢量地图的 MapLibre style —— 逐条翻译 `KaiyuanMap.tsx:52-206` 的 `buildOfflineStyle(dark)`。
+ * 3D 校园矢量地图的 MapLibre style —— 逐条翻译 v0.3.4
+ * `apps/web/src/components/KaiyuanMap.tsx` 的 `buildOfflineStyle(dark, campusId)`。
  *
  * ## 为什么手写 JSON 而不是用 org.json
  * `org.json` 是 Android 平台类，在 JVM 单测里是空壳（所有方法抛 `"not mocked"`）。
- * 这个 style 有 20 个图层、大量 MapLibre 表达式，**必须能被单测守住**
+ * 这个 style 有 30+ 个图层、大量 MapLibre 表达式，**必须能被单测守住**
  * （图层顺序错了 MapLibre 不会报错，只会静默渲染成别的东西）。
  * 所以这里用 StringBuilder 直接产 JSON 字符串 —— 纯 Kotlin，无 Android 依赖。
  *
+ * ## v0.3.4 相对旧版的增量
+ * - 新增数据源：`sportsPads`（跑道/球场底面）、`sportsLines`（程序化标线）、`elevated`（天桥/桥梁/连廊）
+ * - 新增图层：`sports-track-pads`、`sports-court-pads`、`sports-track-lanes`、`sports-pitch-lines`、
+ *   `sports-court-lines`、`roads-major-centerline`（主干道分隔虚线）、`elevated-3d`
+ * - `buildings-3d` 排除 `gongjiao-corridor`（改由 `elevated-3d` 用 `base=4.2/height=8.6` 渲染真悬空连廊）
+ * - 配色整体更新（深色更偏蓝、浅色更柔和），道路宽度/描边加粗
+ * - `building-contact-shadow` 位移 1.6/2.2、不透明度 0.34/0.12
+ *
  * ## 图层顺序（必须与参考站完全一致）
  * ```
- * bg → campus-ground → campus-outline → paved-areas → green-areas → sport-outline
- *    → water-areas → shoreline → roads-{path,campus,major}-{casing,} → bridge-decks
- *    → building-contact-shadow → building-selected-halo → building-selected-outline
- *    → buildings-3d → building-roofs
+ * bg → campus-ground → campus-outline → paved-areas → sports-track-pads → green-areas
+ *    → sports-court-pads → sport-outline → sports-track-lanes → sports-pitch-lines
+ *    → sports-court-lines → water-areas → shoreline
+ *    → roads-{path,campus,major}-{casing,} → roads-major-centerline
+ *    → bridge-decks → building-contact-shadow → building-selected-halo
+ *    → building-selected-outline → buildings-3d → building-roofs → elevated-3d
  * ```
  * 顺序错了会互相遮挡（比如接触阴影必须在建筑体之前，否则被盖住）。
  */
@@ -30,32 +41,39 @@ object CampusMapStyle {
     /**
      * 生成完整的 style JSON。
      *
-     * @param dark 深色主题（影响 20+ 处配色，与参考站的 `dark` 参数一一对应）
-     * @param layers 从 `kaiyuan-campus.json` 解析出的原始 GeoJSON 字符串，
-     *   键为 `campus`/`green`/`water`/`surfaces`/`roads`/`buildings`/`roofs`
+     * @param dark 深色主题（影响 30+ 处配色，与参考站的 `dark` 参数一一对应）
+     * @param layers 从 `*-campus.json` 解析出的原始 GeoJSON 字符串，
+     *   键为 `campus`/`green`/`water`/`surfaces`/`roads`/`buildings`/`roofs`（可缺 `podiums`）
+     * @param details 程序化细节层（`sportsPads`/`sportsLines`/`elevated`）。
+     *   默认空集合 —— 单测/降级只关心基础图层时可不传，图层仍会注册（引用空 source）。
      */
-    fun build(dark: Boolean, layers: Map<String, String>): String {
-        val sb = StringBuilder(64 * 1024)
+    fun build(
+        dark: Boolean,
+        layers: Map<String, String>,
+        details: CampusMapDetails? = null,
+    ): String {
+        val sb = StringBuilder(128 * 1024)
 
-        // ── 调色板（`KaiyuanMap.tsx:52-86`）──────────────────────────────
-        val contextFill = if (dark) "#242b3b" else "#e5e7ec"
-        val dormFill = if (dark) "#2f374a" else "#efede8"
+        // ── 调色板（`KaiyuanMap.tsx:57-63`）─────────────────────────────
+        val contextFill = if (dark) "#202c3d" else "#e4e8ef"
+        val dormFill = if (dark) "#2a384d" else "#efede8"
         val selectedWall = if (dark) "#7e76f7" else "#635be2"
         val selectedRoof = if (dark) "#a6a0ff" else "#8a83f5"
 
         sb.append("{\"version\":8,")
 
-        // ── light（`KaiyuanMap.tsx:110`）────────────────────────────────
+        // ── light（`KaiyuanMap.tsx:178`）───────────────────────────────
         // 3D 建筑的立体感来自这个太阳方位 + fill-extrusion-vertical-gradient。
         sb.append("\"light\":{")
         sb.append("\"anchor\":\"viewport\",")
-        sb.append("\"color\":\"").append(if (dark) "#dce5ff" else "#fffaf0").append("\",")
-        sb.append("\"intensity\":").append(if (dark) "0.42" else "0.5").append(',')
+        sb.append("\"color\":\"").append(if (dark) "#dce8ff" else "#fffaf0").append("\",")
+        sb.append("\"intensity\":").append(if (dark) "0.45" else "0.5").append(',')
         sb.append("\"position\":[1.2,200,38]")
         sb.append("},")
 
-        // ── sources（`KaiyuanMap.tsx:111-119`）──────────────────────────
+        // ── sources（`KaiyuanMap.tsx:181-193`）─────────────────────────
         // `promoteId` 让 feature-state（选中高亮）能按 `id` 定位建筑/屋顶。
+        // `podiums` 图层保留在 raw 里但不进 style —— 参考站同样只注册这 10 个 source。
         sb.append("\"sources\":{")
         val sourceOrder = listOf(
             "campus" to null,
@@ -63,12 +81,20 @@ object CampusMapStyle {
             "water" to null,
             "surfaces" to null,
             "roads" to null,
+            "sportsPads" to null,
+            "sportsLines" to null,
+            "elevated" to null,
             "buildings" to "id",
             "roofs" to "id",
         )
         var firstSource = true
         for ((name, promoteId) in sourceOrder) {
-            val geo = layers[name] ?: continue
+            val geo: String? = when (name) {
+                "sportsPads" -> details?.sportsPadsJson ?: EMPTY_COLLECTION
+                "sportsLines" -> details?.sportsLinesJson ?: EMPTY_COLLECTION
+                "elevated" -> details?.elevatedJson ?: EMPTY_COLLECTION
+                else -> layers[name]
+            } ?: continue
             if (!firstSource) sb.append(',')
             firstSource = false
             sb.append('"').append(name).append("\":{\"type\":\"geojson\",")
@@ -80,7 +106,7 @@ object CampusMapStyle {
 
         // ── layers ───────────────────────────────────────────────────────
         sb.append("\"layers\":[")
-        val layersOut = ArrayList<Layer>(20)
+        val layersOut = ArrayList<Layer>(40)
 
         /**
          * 注册一个图层。
@@ -97,62 +123,105 @@ object CampusMapStyle {
         // 1. bg
         addLayer(
             "bg", "background",
-            "{\"paint\":{\"background-color\":\"${if (dark) "#10131b" else "#f2f4f8"}\"}}",
+            "{\"paint\":{\"background-color\":\"${if (dark) "#111b28" else "#edf2f7"}\"}}",
         )
         // 2. campus-ground
         addLayer(
             "campus-ground", "fill",
-            "{\"source\":\"campus\",\"paint\":{\"fill-color\":\"${if (dark) "#181e2c" else "#edf1f5"}\"}}",
+            "{\"source\":\"campus\",\"paint\":{\"fill-color\":\"${if (dark) "#192738" else "#f1f5f9"}\"}}",
         )
         // 3. campus-outline
         addLayer(
             "campus-outline", "line",
-            "{\"source\":\"campus\",\"paint\":{\"line-color\":\"${if (dark) "#384660" else "#c6d0df"}\",\"line-width\":1.3}}",
+            "{\"source\":\"campus\",\"paint\":{\"line-color\":\"${if (dark) "#314763" else "#c4d0df"}\",\"line-width\":1.4}}",
         )
         // 4. paved-areas（surface 里 kind != bridge 的部分）
         addLayer(
             "paved-areas", "fill",
             "{\"source\":\"surfaces\"," +
                 "\"filter\":[\"!=\",[\"get\",\"kind\"],\"bridge\"]," +
-                "\"paint\":{\"fill-color\":${matchKind(dark, "#252c3c", "#2b3144", "#e4e8ee", "#e9e6df")}," +
-                "\"fill-outline-color\":\"${if (dark) "#353d52" else "#d8dde6"}\"}}",
+                "\"paint\":{\"fill-color\":${matchKind(dark)}," +
+                "\"fill-outline-color\":\"${if (dark) "#30435c" else "#d8dde6"}\"}}",
         )
-        // 5. green-areas
+        // 5. sports-track-pads（西苑南院操场补全外圈跑道底面，置于绿地与球场下方）
+        addLayer(
+            "sports-track-pads", "fill",
+            "{\"source\":\"sportsPads\",\"filter\":[\"==\",[\"get\",\"kind\"],\"track-pad\"]," +
+                "\"paint\":{\"fill-color\":\"${if (dark) "#3d2f3a" else "#df9f92"}\"}}",
+        )
+        // 6. green-areas
         addLayer(
             "green-areas", "fill",
             "{\"source\":\"green\",\"paint\":{\"fill-color\":${greenColor(dark)}}}",
         )
-        // 6. sport-outline
+        // 7. sports-court-pads（独立篮球场 / 网球排球场内场底面，高德同款青蓝底色）
+        addLayer(
+            "sports-court-pads", "fill",
+            "{\"source\":\"sportsPads\",\"filter\":[\"==\",[\"get\",\"kind\"],\"court-pad\"]," +
+                "\"paint\":{\"fill-color\":\"${if (dark) "#1a4952" else "#76b4d0"}\"," +
+                "\"fill-opacity\":${if (dark) "0.92" else "0.72"}}}",
+        )
+        // 8. sport-outline
         addLayer(
             "sport-outline", "line",
             "{\"source\":\"green\"," +
                 "\"filter\":[\"in\",[\"get\",\"kind\"],[\"literal\",[\"track\",\"pitch\",\"stadium\"]]]," +
-                "\"paint\":{\"line-color\":\"${if (dark) "#7c9689" else "#ffffff"}\"," +
-                "\"line-opacity\":0.72,\"line-width\":0.9}}",
+                "\"paint\":{\"line-color\":\"${if (dark) "#4c8f99" else "#ffffff"}\"," +
+                "\"line-opacity\":${if (dark) "0.45" else "0.78"},\"line-width\":0.85}}",
         )
-        // 7. water-areas
+        // 9. sports-track-lanes（4 道同心田径跑道线，minzoom 14.5）
+        addLayer(
+            "sports-track-lanes", "line",
+            "{\"source\":\"sportsLines\",\"filter\":[\"==\",[\"get\",\"kind\"],\"track-lane\"]," +
+                "\"minzoom\":14.5," +
+                "\"paint\":{\"line-color\":\"${if (dark) "#649fa8" else "#ffffff"}\"," +
+                "\"line-opacity\":[\"interpolate\",[\"linear\"],[\"zoom\"]," +
+                "14.5,${if (dark) "0.32" else "0.48"},17,${if (dark) "0.68" else "0.82"}]," +
+                "\"line-width\":[\"interpolate\",[\"linear\"],[\"zoom\"],14.5,0.55,17.5,1.1]}}",
+        )
+        // 10. sports-pitch-lines（足球场中线/中圈/禁区/罚球弧，minzoom 14.6）
+        addLayer(
+            "sports-pitch-lines", "line",
+            "{\"source\":\"sportsLines\",\"filter\":[\"==\",[\"get\",\"kind\"],\"pitch-line\"]," +
+                "\"minzoom\":14.6," +
+                "\"paint\":{\"line-color\":\"${if (dark) "#58b8c4" else "#ffffff"}\"," +
+                "\"line-opacity\":[\"interpolate\",[\"linear\"],[\"zoom\"]," +
+                "14.6,${if (dark) "0.45" else "0.65"},17,${if (dark) "0.88" else "0.96"}]," +
+                "\"line-width\":[\"interpolate\",[\"linear\"],[\"zoom\"],14.6,0.7,17.5,1.35]}}",
+        )
+        // 11. sports-court-lines（篮球/网球排球场标线，minzoom 15.0）
+        addLayer(
+            "sports-court-lines", "line",
+            "{\"source\":\"sportsLines\",\"filter\":[\"==\",[\"get\",\"kind\"],\"court-line\"]," +
+                "\"minzoom\":15.0," +
+                "\"paint\":{\"line-color\":\"${if (dark) "#62c4d0" else "#ffffff"}\"," +
+                "\"line-opacity\":[\"interpolate\",[\"linear\"],[\"zoom\"]," +
+                "15.0,${if (dark) "0.42" else "0.62"},17.5,${if (dark) "0.9" else "0.96"}]," +
+                "\"line-width\":[\"interpolate\",[\"linear\"],[\"zoom\"],15.0,0.6,18,1.2]}}",
+        )
+        // 12. water-areas
         addLayer(
             "water-areas", "fill",
-            "{\"source\":\"water\",\"paint\":{\"fill-color\":\"${if (dark) "#133052" else "#9bd1f7"}\"}}",
+            "{\"source\":\"water\",\"paint\":{\"fill-color\":\"${if (dark) "#113357" else "#96cef7"}\"}}",
         )
-        // 8. shoreline
+        // 13. shoreline
         addLayer(
             "shoreline", "line",
-            "{\"source\":\"water\",\"paint\":{\"line-color\":\"${if (dark) "#305780" else "#74b7e6"}\",\"line-width\":1.1}}",
+            "{\"source\":\"water\",\"paint\":{\"line-color\":\"${if (dark) "#2d5c8a" else "#6db3e6"}\",\"line-width\":1.1}}",
         )
-        // 9-14. 三级道路 × 双层描边（`KaiyuanMap.tsx:88-108`）
+        // 14-19. 三级道路 × 双层描边（`KaiyuanMap.tsx:126-139`）
         // 每条道路先画 casing（描边，宽一点），再画内芯（白）。
         data class RoadSpec(val kind: String, val wide: Double, val near: Double, val color: String)
         val roads = listOf(
-            RoadSpec("path", 1.0, 2.6, if (dark) "#2d3444" else "#f8f9fb"),
-            RoadSpec("campus", 2.2, 7.0, if (dark) "#364054" else "#ffffff"),
-            RoadSpec("major", 4.2, 13.0, if (dark) "#455269" else "#ffffff"),
+            RoadSpec("path", 1.0, 2.6, if (dark) "#213044" else "#f8f9fb"),
+            RoadSpec("campus", 2.2, 7.2, if (dark) "#26384f" else "#ffffff"),
+            RoadSpec("major", 4.5, 14.0, if (dark) "#2e435e" else "#ffffff"),
         )
         for (r in roads) {
             for (casing in listOf(true, false)) {
-                val edge = if (casing) 1.0 else 0.0
+                val edge = if (casing) 1.2 else 0.0
                 val id = if (casing) "roads-${r.kind}-casing" else "roads-${r.kind}"
-                val color = if (casing) (if (dark) "#1c2230" else "#d5dce6") else r.color
+                val color = if (casing) (if (dark) "#0d1520" else "#cfd8e3") else r.color
                 addLayer(
                     id, "line",
                     "{\"source\":\"roads\"," +
@@ -164,22 +233,33 @@ object CampusMapStyle {
                 )
             }
         }
-        // 15. bridge-decks
+        // 20. roads-major-centerline（主干道中央分隔虚线，高德同款路网细节）
+        addLayer(
+            "roads-major-centerline", "line",
+            "{\"source\":\"roads\",\"filter\":[\"==\",[\"get\",\"kind\"],\"major\"]," +
+                "\"minzoom\":15.0," +
+                "\"layout\":{\"line-join\":\"round\",\"line-cap\":\"butt\"}," +
+                "\"paint\":{\"line-color\":\"${if (dark) "#557091" else "#d4dde8"}\"," +
+                "\"line-width\":[\"interpolate\",[\"linear\"],[\"zoom\"],15,0.7,18,1.3]," +
+                "\"line-dasharray\":[4,4]," +
+                "\"line-opacity\":${if (dark) "0.65" else "0.85"}}}",
+        )
+        // 21. bridge-decks
         addLayer(
             "bridge-decks", "fill",
             "{\"source\":\"surfaces\",\"filter\":[\"==\",[\"get\",\"kind\"],\"bridge\"]," +
-                "\"paint\":{\"fill-color\":\"${if (dark) "#4f5d78" else "#ece4d5"}\"," +
-                "\"fill-outline-color\":\"${if (dark) "#7e8da8" else "#b9ac96"}\"}}",
+                "\"paint\":{\"fill-color\":\"${if (dark) "#3e5370" else "#ece4d5"}\"," +
+                "\"fill-outline-color\":\"${if (dark) "#6883a8" else "#b9ac96"}\"}}",
         )
-        // 16. building-contact-shadow
+        // 22. building-contact-shadow
         addLayer(
             "building-contact-shadow", "fill",
             "{\"source\":\"buildings\",\"paint\":{" +
-                "\"fill-color\":\"${if (dark) "#080c14" else "#6b7285"}\"," +
-                "\"fill-opacity\":${if (dark) "0.28" else "0.11"}," +
-                "\"fill-translate\":[1.5,2]}}",
+                "\"fill-color\":\"${if (dark) "#050a12" else "#6b7285"}\"," +
+                "\"fill-opacity\":${if (dark) "0.34" else "0.12"}," +
+                "\"fill-translate\":[1.6,2.2]}}",
         )
-        // 17. building-selected-halo
+        // 23. building-selected-halo
         addLayer(
             "building-selected-halo", "line",
             "{\"source\":\"buildings\",\"filter\":[\"==\",[\"get\",\"id\"],\"__none__\"]," +
@@ -187,7 +267,7 @@ object CampusMapStyle {
                 "\"paint\":{\"line-color\":\"${if (dark) "#9a92ff" else "#5548d9"}\"," +
                 "\"line-width\":4.5,\"line-opacity\":0.35}}",
         )
-        // 18. building-selected-outline
+        // 24. building-selected-outline
         addLayer(
             "building-selected-outline", "line",
             "{\"source\":\"buildings\",\"filter\":[\"==\",[\"get\",\"id\"],\"__none__\"]," +
@@ -195,19 +275,29 @@ object CampusMapStyle {
                 "\"paint\":{\"line-color\":\"${if (dark) "#d2ceff" else "#ffffff"}\"," +
                 "\"line-width\":1.8,\"line-opacity\":0.95}}",
         )
-        // 19. buildings-3d
+        // 25. buildings-3d（排除 gongjiao-corridor —— 它由 elevated-3d 以悬空连廊渲染）
         addLayer(
             "buildings-3d", "fill-extrusion",
-            "{\"source\":\"buildings\",\"paint\":{" +
+            "{\"source\":\"buildings\",\"filter\":[\"!=\",[\"get\",\"id\"],\"gongjiao-corridor\"]," +
+                "\"paint\":{" +
                 "\"fill-extrusion-color\":${buildingColor(dark, contextFill, dormFill, selectedWall)}," +
                 "\"fill-extrusion-height\":[\"number\",[\"get\",\"height\"]]," +
                 "\"fill-extrusion-vertical-gradient\":true}}",
         )
-        // 20. building-roofs
+        // 26. building-roofs
         addLayer(
             "building-roofs", "fill-extrusion",
             "{\"source\":\"roofs\",\"paint\":{" +
                 "\"fill-extrusion-color\":${roofColor(dark, selectedRoof)}," +
+                "\"fill-extrusion-base\":[\"number\",[\"get\",\"base\"]]," +
+                "\"fill-extrusion-height\":[\"number\",[\"get\",\"height\"]]," +
+                "\"fill-extrusion-vertical-gradient\":true}}",
+        )
+        // 27. elevated-3d（西苑天桥、开元湖上桥梁与公教连廊）
+        addLayer(
+            "elevated-3d", "fill-extrusion",
+            "{\"source\":\"elevated\",\"paint\":{" +
+                "\"fill-extrusion-color\":${elevatedColor(dark)}," +
                 "\"fill-extrusion-base\":[\"number\",[\"get\",\"base\"]]," +
                 "\"fill-extrusion-height\":[\"number\",[\"get\",\"height\"]]," +
                 "\"fill-extrusion-vertical-gradient\":true}}",
@@ -225,6 +315,8 @@ object CampusMapStyle {
         return sb.toString()
     }
 
+    private const val EMPTY_COLLECTION = "{\"type\":\"FeatureCollection\",\"features\":[]}"
+
     private class Layer(val id: String, val type: String, val json: String)
 
     /** 数字格式化：整数不带 `.0`（MapLibre 表达式里 1 和 1.0 等价，但输出更短）。 */
@@ -232,27 +324,21 @@ object CampusMapStyle {
         if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString()
 
     /** `['match', ['get','kind'], 'parking', …, 'residential', …, fallback]` */
-    private fun matchKind(
-        dark: Boolean,
-        parkingDark: String,
-        fallbackDark: String,
-        parkingLight: String,
-        fallbackLight: String,
-    ): String = "[\"match\",[\"get\",\"kind\"]," +
-        "\"parking\",\"${if (dark) parkingDark else parkingLight}\"," +
-        "\"residential\",\"${if (dark) "#1e2534" else "#eaedf2"}\"," +
-        "\"${if (dark) fallbackDark else fallbackLight}\"]"
+    private fun matchKind(dark: Boolean): String = "[\"match\",[\"get\",\"kind\"]," +
+        "\"parking\",\"${if (dark) "#203044" else "#e4e8ee"}\"," +
+        "\"residential\",\"${if (dark) "#1b2839" else "#eaedf2"}\"," +
+        "\"${if (dark) "#223146" else "#e9e6df"}\"]"
 
-    /** `KaiyuanMap.tsx:139-146` 的 green 配色（跑道红 / 球场绿 / 看台灰 / 岛绿）。 */
+    /** `KaiyuanMap.tsx:174-183` 的 green 配色（跑道红 / 球场绿 / 看台灰 / 岛绿）。 */
     private fun greenColor(dark: Boolean): String = "[\"match\",[\"get\",\"kind\"]," +
-        "\"track\",\"${if (dark) "#4d3340" else "#e2aba0"}\"," +
-        "\"pitch\",\"${if (dark) "#244c42" else "#b2dec4"}\"," +
-        "\"stadium\",\"${if (dark) "#254246" else "#c8e6d5"}\"," +
-        "\"bleachers\",\"${if (dark) "#34404e" else "#e2e5ea"}\"," +
-        "\"island\",\"${if (dark) "#24453c" else "#c2e3ba"}\"," +
-        "\"${if (dark) "#203834" else "#d2ebd6"}\"]"
+        "\"track\",\"${if (dark) "#3d2f3a" else "#df9f92"}\"," +
+        "\"pitch\",\"${if (dark) "#1b474d" else "#9ed8b8"}\"," +
+        "\"stadium\",\"${if (dark) "#362e3a" else "#d7e3dc"}\"," +
+        "\"bleachers\",\"${if (dark) "#2c3d52" else "#dfe4ec"}\"," +
+        "\"island\",\"${if (dark) "#16453c" else "#bce0b6"}\"," +
+        "\"${if (dark) "#113c34" else "#ccead4"}\"]"
 
-    /** `KaiyuanMap.tsx:65-81` 的 `buildingColor`（含选中态与 context 态）。 */
+    /** `KaiyuanMap.tsx:70-84` 的 `buildingColor`（含选中态与 context 态）。 */
     private fun buildingColor(
         dark: Boolean,
         contextFill: String,
@@ -262,24 +348,35 @@ object CampusMapStyle {
         "[\"boolean\",[\"feature-state\",\"selected\"],false],\"$selectedWall\"," +
         "[\"boolean\",[\"get\",\"context\"],false],\"$contextFill\"," +
         "[\"match\",[\"get\",\"category\"]," +
-        "\"teaching\",\"${if (dark) "#33415e" else "#dce4fa"}\"," +
-        "\"lab\",\"${if (dark) "#3e3558" else "#e7dff6"}\"," +
-        "\"library\",\"${if (dark) "#294763" else "#cfe7fa"}\"," +
-        "\"dining\",\"${if (dark) "#4d4033" else "#fae6cb"}\"," +
-        "\"sports\",\"${if (dark) "#274842" else "#d2ede1"}\"," +
-        "\"bath\",\"${if (dark) "#27464f" else "#d2f0f2"}\"," +
+        "\"teaching\",\"${if (dark) "#314463" else "#dce4fa"}\"," +
+        "\"lab\",\"${if (dark) "#3e365c" else "#e7dff6"}\"," +
+        "\"library\",\"${if (dark) "#264969" else "#cfe7fa"}\"," +
+        "\"dining\",\"${if (dark) "#4d3f32" else "#fae6cb"}\"," +
+        "\"sports\",\"${if (dark) "#244a44" else "#d2ede1"}\"," +
+        "\"bath\",\"${if (dark) "#244854" else "#d2f0f2"}\"," +
         "\"dorm\",\"$dormFill\"," +
         "\"$contextFill\"]]"
 
-    /** `KaiyuanMap.tsx:60-74` 的 `roofColor`。 */
+    /** `KaiyuanMap.tsx:64-74` 的 `roofColor`。 */
     private fun roofColor(dark: Boolean, selectedRoof: String): String = "[\"case\"," +
         "[\"boolean\",[\"feature-state\",\"selected\"],false],\"$selectedRoof\"," +
         "[\"match\",[\"get\",\"category\"]," +
-        "\"teaching\",\"${if (dark) "#3c4c70" else "#cad6f6"}\"," +
-        "\"lab\",\"${if (dark) "#493d68" else "#dcd1f2"}\"," +
-        "\"library\",\"${if (dark) "#2d5578" else "#bce0fa"}\"," +
-        "\"dining\",\"${if (dark) "#5c4b39" else "#f4d9b5"}\"," +
-        "\"sports\",\"${if (dark) "#2c544b" else "#c4e6d8"}\"," +
-        "\"bath\",\"${if (dark) "#2b525c" else "#bfe8ec"}\"," +
-        "\"${if (dark) "#384158" else "#e6e4de"}\"]]"
+        "\"teaching\",\"${if (dark) "#3b5073" else "#cad6f6"}\"," +
+        "\"lab\",\"${if (dark) "#4a4070" else "#dcd1f2"}\"," +
+        "\"library\",\"${if (dark) "#2c5a80" else "#bce0fa"}\"," +
+        "\"dining\",\"${if (dark) "#5e4c3a" else "#f4d9b5"}\"," +
+        "\"sports\",\"${if (dark) "#2c5a50" else "#c4e6d8"}\"," +
+        "\"bath\",\"${if (dark) "#2b5663" else "#bfe8ec"}\"," +
+        "\"${if (dark) "#34445c" else "#e6e4de"}\"]]"
+
+    /** `KaiyuanMap.tsx:300-315` 的 `elevated-3d` 配色。 */
+    private fun elevatedColor(dark: Boolean): String = "[\"match\",[\"get\",\"kind\"]," +
+        "\"overpass-deck\",\"${if (dark) "#4d678a" else "#d9e2ef"}\"," +
+        "\"overpass-rail\",\"${if (dark) "#79a8d6" else "#94b3d8"}\"," +
+        "\"overpass-pier\",\"${if (dark) "#32455e" else "#aeb9c7"}\"," +
+        "\"overpass-stair\",\"${if (dark) "#445c7c" else "#ced8e6"}\"," +
+        "\"bridge-deck\",\"${if (dark) "#425978" else "#e8dfd0"}\"," +
+        "\"bridge-rail\",\"${if (dark) "#6e8bb0" else "#c7baa4"}\"," +
+        "\"corridor\",\"${if (dark) "#475c82" else "#cfd9f2"}\"," +
+        "\"${if (dark) "#445a78" else "#d5dee8"}\"]"
 }

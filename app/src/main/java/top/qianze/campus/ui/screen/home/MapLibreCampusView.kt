@@ -88,6 +88,12 @@ fun MapLibreCampusView(
     locateSeq: Int,
     paused: Boolean,
     modifier: Modifier = Modifier,
+    /** 当前校区（`kaiyuan` / `xiyuan`）；切换时相机与可拖拽范围一起换 */
+    campusId: String = CampusLayers.CAMPUS_KAIYUAN,
+    /** 当前校区的边界与中心（由 `CampusLayers` 提供，避免硬编码开元） */
+    bounds: CampusGeoBounds = CampusGeoBounds.kaiyuan,
+    /** 离线中文路名锚点（放大到 15.1 / 16.0 后显示，不拦截点击） */
+    roadLabels: List<RoadLabelAnchor> = emptyList(),
     onSelect: (MapPlace) -> Unit = {},
     onTapEmpty: () -> Unit = {},
     /** 「地图找桩」页的充电站点图钉（首页不传） */
@@ -147,7 +153,7 @@ fun MapLibreCampusView(
                     // `minZoom: 14.2, maxZoom: 18.8, maxBounds: bounds ± 0.004`（:352-359）
                     m.setMinZoomPreference(MIN_ZOOM)
                     m.setMaxZoomPreference(MAX_ZOOM)
-                    m.setLatLngBoundsForCameraTarget(MAX_BOUNDS)
+                    m.setLatLngBoundsForCameraTarget(maxBoundsOf(bounds))
                     h.overlay.bindMap(m)
                     m.addOnCameraMoveListener { h.overlay.onCameraChanged() }
                     m.addOnCameraIdleListener { h.overlay.onCameraChanged() }
@@ -204,13 +210,15 @@ fun MapLibreCampusView(
         }
     }
 
-    // style 加载（dark 切换时重建）
+    // style 加载（dark 或校区切换时重建）
     LaunchedEffect(styleJson, map) {
         val m = map ?: return@LaunchedEffect
         val json = styleJson ?: return@LaunchedEffect
         styleLoaded = false
         m.setStyle(Style.Builder().fromJson(json)) { style ->
             styleLoaded = true
+            // 校区切换：可拖拽范围也要跟着换（开元 bounds ≠ 西苑 bounds）
+            runCatching { m.setLatLngBoundsForCameraTarget(maxBoundsOf(bounds)) }
             // style 重建后必须重新应用选中态（参考站 `styledata` 后 reapply）
             applySelection(style, prevId = null, nextId = latestSelectedId)
             host?.overlay?.invalidate()
@@ -231,6 +239,10 @@ fun MapLibreCampusView(
     LaunchedEffect(pins, selectedPinKey, host) {
         host?.overlay?.setPins(pins, selectedPinKey) { latestPin(it) }
     }
+    // 离线中文路名（`KaiyuanMap.tsx:783-820` 的 `cm-road-label` marker）
+    LaunchedEffect(roadLabels, dark, host) {
+        host?.overlay?.setRoadLabels(roadLabels, dark)
+    }
 
     // 选中高亮（feature state + halo/outline filter），在 style 就绪后应用
     var lastSelectedId by remember { mutableStateOf<String?>(null) }
@@ -244,12 +256,14 @@ fun MapLibreCampusView(
     // 视角模式：只改 tilt/bearing，保持 center/zoom（`easeTo({pitch,bearing,duration:400})`）
     val currentMode by rememberUpdatedState(viewMode)
     var lastMode by remember { mutableStateOf<HomeMapViewMode?>(null) }
+    var lastCampus by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(styleLoaded, currentMode, readySeq) {
         if (!styleLoaded) return@LaunchedEffect
         val m = map ?: return@LaunchedEffect
         if (lastMode == null) {
             lastMode = currentMode
-            resetToOverview(m, currentMode, bottomInsetDp, density, animated = false)
+            lastCampus = campusId
+            resetToOverview(m, currentMode, bottomInsetDp, density, campusId, bounds, animated = false)
             return@LaunchedEffect
         }
         if (lastMode == currentMode) return@LaunchedEffect
@@ -275,11 +289,17 @@ fun MapLibreCampusView(
         )
     }
 
-    // 复位总览（resetSeq 变化时）
-    LaunchedEffect(styleLoaded, resetSeq, readySeq) {
-        if (!styleLoaded || resetSeq == 0) return@LaunchedEffect
+    // 复位总览（resetSeq 或校区变化时）
+    //
+    // `KaiyuanMap.tsx:575-590`：`setStyle(buildOfflineStyle(dark, campusId))` 后
+    // 若校区变了就 `setMaxBounds` + `jumpTo(overviewCamera)`，否则保持当前视角。
+    LaunchedEffect(styleLoaded, resetSeq, campusId, readySeq) {
+        if (!styleLoaded) return@LaunchedEffect
         val m = map ?: return@LaunchedEffect
-        resetToOverview(m, currentMode, bottomInsetDp, density, animated = true)
+        if (resetSeq == 0 && lastCampus == campusId) return@LaunchedEffect
+        val animated = resetSeq != 0
+        lastCampus = campusId
+        resetToOverview(m, currentMode, bottomInsetDp, density, campusId, bounds, animated)
     }
 
     // 选中 → flyTo（`KaiyuanMap.tsx:528-542`）
@@ -376,8 +396,9 @@ private fun safePadBottom(pad: Float, map: MapLibreMap, factor: Float): Double {
 }
 
 /**
- * 总览相机（`KaiyuanMap.tsx:34-50`）：
+ * 总览相机（`KaiyuanMap.tsx:34-50` 的 `overviewCamera`）：
  * `getCameraForLatLngBounds(bounds, padding=[14,56,14,safe+36], bearing, tilt)`，
+ * `maxZoom` 西苑 16.3 / 开元 15.9；`fallback zoom` 西苑 15.7 / 开元 15.2；
  * zoom `+0.12`（非 2D），最终 `padding=[0,44,0,safe+24]`。
  */
 private fun resetToOverview(
@@ -385,6 +406,8 @@ private fun resetToOverview(
     mode: HomeMapViewMode,
     bottomInsetDp: Int,
     density: Float,
+    campusId: String,
+    bounds: CampusGeoBounds,
     animated: Boolean,
 ) {
     val cam = cameraOf(mode)
@@ -397,11 +420,13 @@ private fun resetToOverview(
         (safe + 36f * density).toInt(),
     )
     val fit = runCatching {
-        map.getCameraForLatLngBounds(MAX_BOUNDS_FIT, fitPadding, cam.bearing, cam.pitch)
+        map.getCameraForLatLngBounds(fitBoundsOf(bounds), fitPadding, cam.bearing, cam.pitch)
     }.getOrNull()
-    val zoom = (fit?.zoom ?: 15.2) + if (mode != HomeMapViewMode.D2) 0.12 else 0.0
+    val xiyuan = CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN
+    val fallbackZoom = if (xiyuan) 15.7 else 15.2
+    val zoom = (fit?.zoom ?: fallbackZoom) + if (mode != HomeMapViewMode.D2) 0.12 else 0.0
     val position = CameraPosition.Builder()
-        .target(fit?.target ?: LatLng(CampusMapBounds.centerLat, CampusMapBounds.centerLng))
+        .target(fit?.target ?: LatLng(bounds.centerLat, bounds.centerLng))
         .zoom(zoom)
         .tilt(cam.pitch)
         .bearing(cam.bearing)
@@ -413,6 +438,18 @@ private fun resetToOverview(
         map.moveCamera(CameraUpdateFactory.newCameraPosition(position))
     }
 }
+
+/** 校区 bounds → MapLibre [LatLngBounds]。 */
+private fun fitBoundsOf(b: CampusGeoBounds): LatLngBounds = LatLngBounds.Builder()
+    .include(LatLng(b.swLat, b.swLng))
+    .include(LatLng(b.neLat, b.neLng))
+    .build()
+
+/** 可拖拽范围 = bounds ± 0.004。 */
+private fun maxBoundsOf(b: CampusGeoBounds): LatLngBounds = LatLngBounds.Builder()
+    .include(LatLng(b.maxSwLat, b.maxSwLng))
+    .include(LatLng(b.maxNeLat, b.maxNeLng))
+    .build()
 
 /**
  * 选中高亮（`KaiyuanMap.tsx:314-327`）：
@@ -509,16 +546,14 @@ private class HostHolder {
 }
 
 /**
- * 校园 bounds 常量（避免每次相机复位都重新读 asset）。
+ * 校园 bounds 常量 —— 仅供已废弃的 [CampusMapBounds] 兼容保留；新代码用 [CampusGeoBounds]。
  *
- * 数值取自 `kaiyuan-campus.json` 的 `bounds`（与 `campus-map.ts:262` 的开元区域一致）。
- * 之所以硬编码而不是运行时解析：相机复位要在 style 加载完成的回调里立即执行，
- * 那时再读 asset 会引入一次 IO 抖动。
+ * 数值取自 `kaiyuan-campus.json` 的 `bounds` 与 `center`（已核对）：
+ *   center: [112.4152, 34.6032]
+ *   bounds: [[112.403676, 34.593211], [112.426244, 34.612247]]
  */
+@Deprecated("用 CampusGeoBounds.of(campusId) 取代")
 object CampusMapBounds {
-    // 直接取自 assets/kaiyuan-campus.json 的 `bounds` 与 `center`（已核对）：
-    //   center: [112.4152, 34.6032]
-    //   bounds: [[112.403676, 34.593211], [112.426244, 34.612247]]
     const val swLng = 112.403676
     const val swLat = 34.593211
     const val neLng = 112.426244
@@ -540,18 +575,6 @@ private val SELECTION_SOURCES = listOf("buildings", "roofs")
 
 /** 两个选中修饰图层（参考站 `building-selected-halo/outline`）。 */
 private val SELECTION_LAYERS = listOf("building-selected-halo", "building-selected-outline")
-
-/** 相机 fit 用的校园 bounds（不扩张，与参考站 `cameraForBounds(KAIYUAN_CAMPUS.bounds)` 一致）。 */
-private val MAX_BOUNDS_FIT: LatLngBounds = LatLngBounds.Builder()
-    .include(LatLng(CampusMapBounds.swLat, CampusMapBounds.swLng))
-    .include(LatLng(CampusMapBounds.neLat, CampusMapBounds.neLng))
-    .build()
-
-/** 可拖拽范围 = bounds ± 0.004。 */
-private val MAX_BOUNDS: LatLngBounds = LatLngBounds.Builder()
-    .include(LatLng(CampusMapBounds.swLat - CampusMapBounds.pad, CampusMapBounds.swLng - CampusMapBounds.pad))
-    .include(LatLng(CampusMapBounds.neLat + CampusMapBounds.pad, CampusMapBounds.neLng + CampusMapBounds.pad))
-    .build()
 
 /** 防止 `FrameLayout` 子 View 被裁剪掉阴影。 */
 @Suppress("unused")

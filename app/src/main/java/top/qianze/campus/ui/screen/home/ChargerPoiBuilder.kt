@@ -46,22 +46,42 @@ data class ChargerPoi(
 
 object ChargerPoiBuilder {
 
-    /** 参考站兜底：无数据时展示的三个片区（`Home.tsx:127-160`）。 */
+    /** 参考站兜底：无数据时展示的三个片区（`Home.tsx:127-160`，仅开元）。 */
     val PLACEHOLDER_AREAS = listOf("嘉园", "菁园", "乾园")
 
     /**
      * 把站点列表映射成首页胶囊里的 chip。
      *
+     * v0.3.4 起按校区过滤（`Home.tsx:146-180` 的 `buildChargerPois`）：
+     * - 西苑：只保留名称命中「西苑 / 南院 / 北院」的站点
+     * - 开元：排除名称命中西苑的站点（后端目前全部是开元站）
+     *
      * @param sites 已经 `groupByStation` 过的站点（每个 key 一个聚合站）
-     * @param buildings 地图建筑库，用于「楼栋名 → 坐标」兜底；
+     * @param buildings **当前离线校区**的建筑库，用于「楼栋名 → 坐标」兜底；
      *   为空时只走实测坐标与园区中心，仍然可用
-     * @return 每个站点一条；为空时返回占位（badge=null，不编数字）
+     * @param campusId `kaiyuan` / `xiyuan`
+     * @return 每个站点一条；开元无数据时返回 3 个「待同步」占位（badge=null，不编数字），
+     *   西苑无数据返回空表（参考站 `if (campusId !== 'kaiyuan') return []`）
      */
     fun build(
         sites: List<Station>,
         buildings: List<CampusMapData.Building> = emptyList(),
+        campusId: String = CampusMapPois.CAMPUS_KAIYUAN,
     ): List<ChargerPoi> {
-        if (sites.isEmpty()) {
+        val id = CampusLayers.normalize(campusId)
+        // 按校区过滤：西苑只留西苑站，开元排除西苑站
+        val filtered = sites.filter { s ->
+            val detected = CampusMapPois.detectCampusFromText(s.name)
+            if (id == CampusMapPois.CAMPUS_XIYUAN) {
+                detected == CampusMapPois.CAMPUS_XIYUAN
+            } else {
+                detected != CampusMapPois.CAMPUS_XIYUAN
+            }
+        }
+        if (filtered.isEmpty()) {
+            // 只有开元有「待同步」占位 —— 西苑没有已知的智惠充电点位
+            if (id != CampusMapPois.CAMPUS_KAIYUAN) return emptyList()
+            val centers = CampusMapPois.areaCenters(id)
             return PLACEHOLDER_AREAS.mapIndexed { idx, area ->
                 ChargerPoi(
                     id = "poi-charger-placeholder-$idx",
@@ -70,19 +90,19 @@ object ChargerPoiBuilder {
                     badge = null,
                     provider = "",
                     stationId = "",
-                    center = CampusMapPois.AREA_CENTERS[area],
+                    center = centers[area],
                     desc = "${area}各宿舍楼下电动自行车充电点，点下方「全部 ›」查看实时空闲数。",
                 )
             }
         }
         // 同坐标去重偏移的计数表（参考站 `usedCoords`）
         val usedCoords = HashMap<String, Int>()
-        return sites.mapIndexed { idx, s ->
+        return filtered.mapIndexed { idx, s ->
             val label = trimSuffix(s.name)
-            val center = resolveCenter(s, label, buildings, usedCoords)
+            val center = resolveCenter(s, label, buildings, usedCoords, id)
             val badge = if (s.totalPorts > 0) "${s.freePorts}/${s.totalPorts}" else null
             ChargerPoi(
-                id = "poi-charger-$idx-${s.id}",
+                id = "poi-charger-$id-$idx-${s.id}",
                 stationKey = s.key,
                 label = label,
                 // 站级「空闲/总数」；两个都为 0 时不显示徽标（避免「0/0」这种噪音）
@@ -114,6 +134,7 @@ object ChargerPoiBuilder {
         label: String,
         buildings: List<CampusMapData.Building>,
         usedCoords: MutableMap<String, Int>,
+        campusId: String,
     ): Pair<Double, Double> {
         val lat = station.latitude
         val lon = station.longitude
@@ -123,12 +144,16 @@ object ChargerPoiBuilder {
         }
 
         val normalized = CampusMapPois.normalizeStationName(label)
-        CampusMapPois.measuredChargerCenter(normalized)?.let { return offsetIfDuplicate(it, usedCoords) }
+        CampusMapPois.measuredChargerCenter(normalized, campusId)
+            ?.let { return offsetIfDuplicate(it, usedCoords) }
 
+        val centers = CampusMapPois.areaCenters(campusId)
+        val fallback = centers[if (campusId == CampusMapPois.CAMPUS_XIYUAN) "西苑" else "开元"]
+            ?: (112.415295 to 34.602624)
         val matched = matchBuilding(normalized, buildings)
-        var base: Pair<Double, Double> = matched?.center ?: CampusMapPois.AREA_CENTERS.getValue("开元")
+        var base: Pair<Double, Double> = matched?.center ?: fallback
         if (matched == null) {
-            for ((area, coords) in CampusMapPois.AREA_CENTERS) {
+            for ((area, coords) in centers) {
                 if (normalized.contains(area)) {
                     base = coords
                     break

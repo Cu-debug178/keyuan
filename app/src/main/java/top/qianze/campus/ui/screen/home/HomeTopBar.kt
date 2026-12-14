@@ -905,7 +905,10 @@ private fun HomeMapActions(
     onLocate: (() -> Unit)?,
     animateContent: Boolean,
     modifier: Modifier = Modifier,
+    campusLabel: String? = null,
+    onCycleCampus: (() -> Unit)? = null,
 ) {
+    val dark = LocalIsDark.current
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(MapActionsGap),
@@ -922,6 +925,34 @@ private fun HomeMapActions(
                 // `.spin svg { animation: rotate .8s linear infinite }`
                 iconModifier = if (refreshing) Modifier.rotate(angle) else Modifier,
             )
+        }
+        // 校区切换圆钮（`Home.tsx:906-912`）：内容就是校区短名
+        if (campusLabel != null && onCycleCampus != null) {
+            Box(
+                modifier = Modifier
+                    .size(IconBtnSize)
+                    .then(
+                        if (dark) Modifier
+                        else Modifier.shadow(
+                            elevation = CCShadow.ControlElevation,
+                            shape = CircleShape,
+                            ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.ControlAlpha),
+                            spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.ControlAlpha),
+                        )
+                    )
+                    .clip(CircleShape)
+                    .background(if (dark) CCDarkColor.Card else CCColor.Card)
+                    .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE, onClick = onCycleCampus),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = campusLabel,
+                    color = if (dark) CCDarkColor.Iris else CCColor.Iris,
+                    fontSize = CCFontSize.Micro,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                )
+            }
         }
         if (viewModeLabel != null && onCycleViewMode != null) {
             HomeViewModeButton(label = viewModeLabel, onClick = onCycleViewMode)
@@ -1093,6 +1124,9 @@ fun HomeTopBar(
     onCycleViewMode: (() -> Unit)? = null,
     locating: Boolean = false,
     onLocate: (() -> Unit)? = null,
+    /** 当前校区短名（「开元」/「西苑」）；非 null 且给了回调时渲染切换圆钮 */
+    campusLabel: String? = null,
+    onCycleCampus: (() -> Unit)? = null,
     pushed: Boolean = false,
     animate: Boolean = true,
 ) {
@@ -1184,6 +1218,8 @@ fun HomeTopBar(
                         onCycleViewMode = onCycleViewMode,
                         onLocate = onLocate,
                         animateContent = animate,
+                        campusLabel = campusLabel,
+                        onCycleCampus = onCycleCampus,
                     )
                 }
             }

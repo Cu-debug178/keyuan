@@ -156,6 +156,46 @@ class ChargerPoiBuilderTest {
         val ids = ChargerPoiBuilder.build(sites).map { it.id }
         assertEquals(ids.size, ids.toSet().size)
     }
+
+    // ── v0.3.4 按校区过滤（`Home.tsx:146-180`）───────────────────────────
+
+    @Test
+    fun `kaiyuan excludes xiyuan stations`() {
+        val sites = listOf(
+            station("s1", "河科大开元校区乾园8充电桩", 7, 10),
+            station("s2", "西苑北院充电桩", 3, 6),
+        )
+        val pois = ChargerPoiBuilder.build(sites, campusId = "kaiyuan")
+        assertEquals(1, pois.size)
+        assertEquals("乾园8号楼", pois.single().label)
+        // id 带校区前缀
+        assertTrue(pois.single().id.startsWith("poi-charger-kaiyuan-"))
+    }
+
+    @Test
+    fun `xiyuan keeps only xiyuan stations`() {
+        val sites = listOf(
+            station("s1", "河科大开元校区乾园8充电桩", 7, 10),
+            station("s2", "西苑北院充电桩", 3, 6),
+        )
+        val pois = ChargerPoiBuilder.build(sites, campusId = "xiyuan")
+        assertEquals(1, pois.size)
+        assertEquals("西苑北院", pois.single().label)
+        assertTrue(pois.single().id.startsWith("poi-charger-xiyuan-"))
+    }
+
+    @Test
+    fun `xiyuan empty feed yields no placeholders`() {
+        // 参考站 `if (campusId !== 'kaiyuan') return []` —— 西苑没有已知智惠点位
+        assertTrue(ChargerPoiBuilder.build(emptyList(), campusId = "xiyuan").isEmpty())
+    }
+
+    @Test
+    fun `kaiyuan empty feed still yields three placeholders`() {
+        val pois = ChargerPoiBuilder.build(emptyList(), campusId = "kaiyuan")
+        assertEquals(ChargerPoiBuilder.PLACEHOLDER_AREAS, pois.map { it.label })
+        assertTrue(pois.all { it.badge == null })
+    }
 }
 
 /**

@@ -32,14 +32,25 @@ class CampusMapLabelsTest {
     // ── 常量 ──────────────────────────────────────────────────────────────
 
     @Test
-    fun `key landmark order matches the reference 21 entries`() {
-        // KaiyuanMap.tsx:21-28 —— 顺序即优先级，不能改
-        assertEquals(21, CampusMapLabels.KEY_LANDMARK_ORDER.size)
+    fun `key landmark order matches the reference 41 entries`() {
+        // KaiyuanMap.tsx:24-36（v0.3.4）—— 顺序即优先级，不能改
+        assertEquals(41, CampusMapLabels.KEY_LANDMARK_ORDER.size)
         assertEquals("图书馆", CampusMapLabels.KEY_LANDMARK_ORDER.first())
-        assertEquals("开元校区西门", CampusMapLabels.KEY_LANDMARK_ORDER.last())
-        // 三座校门在名单里（它们是 POI 不是建筑）
+        // 开元核心地标段以三座校门收尾
+        assertEquals("开元校区西门", CampusMapLabels.KEY_LANDMARK_ORDER[24])
+        // 西苑段以「西苑南院南门」收尾
+        assertEquals("西苑南院南门", CampusMapLabels.KEY_LANDMARK_ORDER.last())
+        // 三座开元校门在名单里（它们是 POI 不是建筑）
         assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("开元校区北门"))
         assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("开元校区小北门"))
+        // v0.3.4 新增的开元地标
+        assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("新体育馆"))
+        assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("龙门实验室"))
+        assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("嘉园17号楼"))
+        // 西苑核心地标
+        assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("10号楼"))
+        assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("南九音乐厅"))
+        assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("中国轴承陈列馆"))
         assertEquals(16.2, CampusMapLabels.DETAIL_ZOOM, 0.0001)
     }
 

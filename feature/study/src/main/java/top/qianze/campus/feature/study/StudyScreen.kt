@@ -87,6 +87,8 @@ fun StudyScreen(
     cookieJar: CampusCookieJar,
     prefs: AppPrefs,
     initialTab: StudyTab = StudyTab.SCHEDULE,
+    /** 从首页「查空教室」进入时带上的校区名（「开元」/「西苑」），空串则用默认 */
+    initialCampus: String = "",
 ) {
     val state by repository.state.collectAsState()
     val userPrefs by prefs.preferences.collectAsState(initial = UserPreferences())
@@ -100,6 +102,15 @@ fun StudyScreen(
 
     LaunchedEffect(Unit) {
         repository.loadCache()
+    }
+
+    // 从首页「查空教室」带校区进入：若当前字典不是该校区，按目标校区重新加载（`App.tsx:2311-2313`）
+    LaunchedEffect(initialCampus) {
+        if (initialCampus.isBlank()) return@LaunchedEffect
+        val meta = repository.state.value.classroomMeta
+        if (meta == null || !meta.campus.contains(initialCampus)) {
+            repository.loadClassroomMeta(initialCampus)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -178,6 +189,7 @@ fun StudyScreen(
             StudyTab.CLASSROOMS -> ClassroomsTabContent(
                 state = state,
                 repository = repository,
+                initialCampus = initialCampus,
                 onLogin = { authDialog = CampusAuthTarget.CLASSROOM },
             )
             StudyTab.CHAOXING -> ChaoxingTabContent(
@@ -560,6 +572,7 @@ private fun ClassroomsTabContent(
     state: StudyUiState,
     repository: StudyRepository,
     onLogin: () -> Unit,
+    initialCampus: String = "",
 ) {
     val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
@@ -568,6 +581,16 @@ private fun ClassroomsTabContent(
     var selectedSlot by remember { mutableIntStateOf(ClassroomParser.getDefaultSlotIndex()) }
     var selectedBuilding by remember(state.classroomMeta) {
         mutableStateOf(state.classroomMeta?.buildings?.firstOrNull().orEmpty())
+    }
+    // 从首页「查空教室」带校区进入：优先选中该校区（`App.tsx:2311-2313` 的 classroomInitCampus）
+    LaunchedEffect(state.classroomMeta, initialCampus) {
+        val meta = state.classroomMeta ?: return@LaunchedEffect
+        if (initialCampus.isBlank()) return@LaunchedEffect
+        if (meta.campus.contains(initialCampus)) {
+            val preferred = meta.buildings.firstOrNull { it.contains(initialCampus) }
+                ?: meta.buildings.firstOrNull()
+            if (preferred != null) selectedBuilding = preferred
+        }
     }
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink

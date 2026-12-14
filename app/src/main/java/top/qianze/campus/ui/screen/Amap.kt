@@ -29,17 +29,24 @@ import com.amap.api.maps.*
 import com.amap.api.maps.model.*
 
 val amapRenderer:CampusMapRenderer = object:CampusMapRenderer {
-    @Composable override fun Render(sites:List<Station>,selected:String?,onSelect:(String)->Unit,fail:()->Unit) {
+    @Composable override fun Render(sites:List<Station>,selected:String?,onSelect:(String)->Unit,fail:()->Unit,campusId:String) {
         val context=LocalContext.current
         val owner=LocalLifecycleOwner.current
         var loaded by remember { mutableStateOf(false) }
+        // 高德相机：开元 / 西苑各自的校区中心与缩放（`CampusGeoBounds.of`）
+        val geo = top.qianze.campus.ui.screen.home.CampusGeoBounds.of(campusId)
         val view=remember {
             runCatching {
                 MapsInitializer.updatePrivacyShow(context,true,true)
                 MapsInitializer.updatePrivacyAgree(context,true)
                 TextureMapView(context).apply {
                     onCreate(null)
-                    map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(34.6025,112.4215),15f))
+                    map.moveCamera(
+                        CameraUpdateFactory.newLatLngZoom(
+                            LatLng(geo.centerLat, geo.centerLng),
+                            if (campusId == "xiyuan") 16.4f else 15f,
+                        ),
+                    )
                     map.setOnMapLoadedListener { loaded=true }
                     map.setOnMarkerClickListener { onSelect(it.snippet); true }
                     if(context.checkSelfPermission("android.permission.ACCESS_FINE_LOCATION")==0) map.isMyLocationEnabled=true
