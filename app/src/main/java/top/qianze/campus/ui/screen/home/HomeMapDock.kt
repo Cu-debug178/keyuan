@@ -72,10 +72,18 @@ fun HomeMapDock(
     todayClassesAtSelected: List<HomeClassChip>,
     poiExpanded: HomePoiFilter?,
     poisByFilter: Map<HomePoiFilter, List<HomePoi>>,
+    /**
+     * 充电桩胶囊折叠态右侧的大数字 —— **全局空闲口求和**。
+     * 对照 `Home.tsx:957` 的 `badge: chargers ? String(chargers.free) : undefined`。
+     * null = 还没有数据（不渲染徽标，也不编造 0）。
+     */
+    chargerBadge: String? = null,
     onCloseSelected: () -> Unit,
     onExpandPoi: (HomePoiFilter) -> Unit,
     onCollapsePoi: () -> Unit,
     onSelectPoi: (HomePoi) -> Unit,
+    /** 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`）。null 时不渲染该按钮。 */
+    onOpenChargerList: (() -> Unit)? = null,
     onNavigateAmap: (HomeMapPlace) -> Unit,
     onNavigateBaidu: (HomeMapPlace) -> Unit,
     onOpenSchedule: () -> Unit,
@@ -110,7 +118,7 @@ fun HomeMapDock(
                 label = "快递",
                 icon = CCIcons.Pin,
                 tone = PoiTone.Apricot,
-                items = poisByFilter[HomePoiFilter.EXPRESS].orEmpty(),
+                poiItems = poisByFilter[HomePoiFilter.EXPRESS].orEmpty(),
                 badge = null,
                 expanded = poiExpanded == HomePoiFilter.EXPRESS,
                 collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.EXPRESS,
@@ -123,7 +131,7 @@ fun HomeMapDock(
                 label = "澡堂",
                 icon = CCIcons.Sun,
                 tone = PoiTone.Cyan,
-                items = poisByFilter[HomePoiFilter.BATH].orEmpty(),
+                poiItems = poisByFilter[HomePoiFilter.BATH].orEmpty(),
                 badge = null,
                 expanded = poiExpanded == HomePoiFilter.BATH,
                 collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.BATH,
@@ -136,14 +144,21 @@ fun HomeMapDock(
                 label = "充电桩",
                 icon = CCIcons.Bolt,
                 tone = PoiTone.Teal,
-                items = poisByFilter[HomePoiFilter.CHARGER].orEmpty(),
-                // 徽标显示充电桩空闲数（`Home.tsx:957`）
-                badge = poisByFilter[HomePoiFilter.CHARGER]?.firstOrNull()?.badge,
+                poiItems = poisByFilter[HomePoiFilter.CHARGER].orEmpty(),
+                // ⚠️ 徽标 = **全局空闲口求和**（`Home.tsx:957` 的 `chargers.free`）。
+                // 上一版取的是 `firstOrNull()?.badge`（单个站点的「空闲/总数」），
+                // 那是展开后每个 chip 的徽标口径，两者不是一回事：
+                //   胶囊大数字 = 整个校园还有多少空闲口（如 17）
+                //   chip 徽标   = 这个站点空闲/总数（如 7/100）
+                badge = chargerBadge,
                 expanded = poiExpanded == HomePoiFilter.CHARGER,
                 collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.CHARGER,
                 onExpand = { onExpandPoi(HomePoiFilter.CHARGER) },
                 onCollapse = onCollapsePoi,
                 onSelect = onSelectPoi,
+                // 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`，仅充电桩有）
+                moreLabel = onOpenChargerList?.let { "全部 ›" },
+                onMore = onOpenChargerList,
             )
 
             // 上滑手柄：拖起打开抽屉（`Home.tsx:1060-1065`）
@@ -355,13 +370,16 @@ private fun PoiCapsule(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     tone: PoiTone,
-    items: List<HomePoi>,
+    poiItems: List<HomePoi>,
     badge: String?,
     expanded: Boolean,
     collapsedAway: Boolean,
     onExpand: () -> Unit,
     onCollapse: () -> Unit,
     onSelect: (HomePoi) -> Unit,
+    /** 展开列表末尾的「全部 ›」文案；null = 不渲染（快递/澡堂没有） */
+    moreLabel: String? = null,
+    onMore: (() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
     val (toneBg, toneFg) = toneColors(tone, dark)
@@ -424,38 +442,65 @@ private fun PoiCapsule(
                         modifier = Modifier.size(16.dp),
                     )
                 }
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                // ⚠️ Compose 里 `weight(1f)` + `horizontalScroll` / `LazyRow` 组合
+                // 会在「父容器高度固定、宽度由 weight 决定」时把内容测量成 0 宽
+                // （实测：胶囊展开后只剩返回箭头，chip 全部不可见）。
+                // 这里用最稳的写法：外层 Box 吃 weight 确定宽度，
+                // 内层 Row 用 `horizontalScroll` 让内容可以超出。
+                // 关键点：内层 Row 必须**先 fillMaxWidth 再 horizontalScroll**，
+                // 且不能在同一 modifier 链上被 weight 二次约束。
+                Box(
+                    modifier = Modifier.weight(1f),
                 ) {
-                    items.forEach { poi ->
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(CCRadius.Full))
-                                .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
-                                .clickablePressable(onClick = { onSelect(poi) })
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Text(
-                                // `Home.tsx:1014`：展示时去掉「快递点」「充电桩」后缀
-                                text = poi.name
-                                    .removeSuffix("充电桩")
-                                    .removeSuffix("快递点"),
-                                color = ink,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                            if (poi.badge.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        poiItems.forEach { poi ->
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(CCRadius.Full))
+                                    .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
+                                    .clickablePressable(onClick = { onSelect(poi) })
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
                                 Text(
-                                    text = poi.badge,
+                                    text = poi.name
+                                        .removeSuffix("充电桩")
+                                        .removeSuffix("快递点"),
+                                    color = ink,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                                if (poi.badge.isNotBlank()) {
+                                    Text(
+                                        text = poi.badge,
+                                        color = toneFg,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        if (moreLabel != null && onMore != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(CCRadius.Full))
+                                    .clickablePressable(onClick = onMore)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = moreLabel,
                                     color = toneFg,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                 )
                             }

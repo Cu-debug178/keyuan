@@ -27,3 +27,9 @@ Thumbs.db
 /_audit_*.png
 /_ref_crop_*.png
 /_tmp_*.png
+
+# 现场调试截图（Stage 验证时临时拉取的 PNG，不入库）
+# 历史交付截图已跟踪，不受此规则影响；这里只拦新增的 s*-*.png
+/docs/screenshots/s*-*.png
+/docs/screenshots/*-probe*.png
+/docs/ui.xml

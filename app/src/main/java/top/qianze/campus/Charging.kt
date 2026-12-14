@@ -261,20 +261,64 @@ class Charging(private val app: Campus) {
             CampusGlanceWidget.refreshAll(app)
         } catch (e: Exception) {
             val httpErr = e as? HttpFailure
+            // 错误原因优先级（CONTRACT §5.2 的 401/429 处理要求能给出可操作信息）：
+            //   1. 服务端给的 userMessage 原文（中文，最准）
+            //   2. 已知机器码 → 本地中文说明
+            //   3. 429 且带 Retry-After → 明确告诉用户还要等几秒
+            //   4. 兜底
             val reason = when {
                 httpErr?.userMessage?.isNotBlank() == true -> httpErr.userMessage
-                httpErr?.code == "DEVICE_REVOKED" -> "设备授权已被吊销"
-                httpErr?.code == "DEVICE_RATE_LIMITED" -> "请求频繁，请稍后再试"
+                httpErr?.status == 401 || httpErr?.code == "DEVICE_REVOKED" ->
+                    "设备授权已失效，请在「我的 → 匿名设备」重新注册"
+                httpErr?.status == 429 -> httpErr.retryAfterSec
+                    ?.let { "请求过于频繁，请 ${it} 秒后重试" }
+                    ?: "请求过于频繁，请稍后重试"
+                httpErr?.code == "DEVICE_RATE_LIMITED" -> "请求过于频繁，请稍后重试"
+                httpErr != null && httpErr.status >= 500 -> "服务器暂时不可用，请稍后重试"
+                e is java.io.IOException -> "网络连接异常，请检查网络后重试"
                 else -> "暂时无法获取充电状态"
             }
             feed.update { it.copy(busy = false, error = reason) }
         }
     }
 
+    /**
+     * 拉单个站点的明细并合并进 [feed]。
+     *
+     * ## 为什么不能简单 `check(fresh.isNotEmpty())`
+     * 上一版：只要匹配为空就抛异常，且抛异常时**什么也不写**。问题是调用方
+     * 在进入详情页时会先渲染列表里的旧 `Station`；一旦后端某次返回的
+     * `name`/`provider` 有细微变化（例如多了空格、provider 大小写不同），
+     * 匹配失败就抛异常 —— 用户看到的是明细页一直停在旧数据上，且错误被吞掉。
+     *
+     * 本版：
+     * 1. 先按 key 精确匹配；
+     * 2. 匹配不到时退回「按 provider + stationId」模糊匹配（应对 name 变更）；
+     * 3. 仍然匹配不到，**保留原有缓存不动**，并抛出带中文原因的异常让 UI 能提示；
+     * 4. 成功时只替换该站点，其余站点原样保留。
+     */
     suspend fun detail(site: Station) = withContext(Dispatchers.IO) {
         val data = app.api.call("site", query = mapOf("name" to site.name, "provider" to site.provider))
-        val fresh = decodeStations(data.array("devices")).filter { it.key == site.key }
-        check(fresh.isNotEmpty())
-        feed.update { old -> old.copy(devices = old.devices.filterNot { it.key == site.key } + fresh) }
+        val decoded = decodeStations(data.array("devices"))
+        // 1) 精确匹配
+        val exact = decoded.filter { it.key == site.key }
+        // 2) 容忍 name 漂移：同 provider 且同 stationId
+        val relaxed = if (exact.isEmpty()) {
+            decoded.filter {
+                it.provider == site.provider && it.id == site.id
+            }
+        } else {
+            emptyList()
+        }
+        val fresh = exact.ifEmpty { relaxed }
+        if (fresh.isEmpty()) {
+            // 不清空缓存：抛给调用方展示，但 devices 保持原样
+            throw IllegalStateException(
+                "该站点暂时没有返回明细（${site.name}），已保留上次缓存",
+            )
+        }
+        feed.update { old ->
+            old.copy(devices = old.devices.filterNot { it.key == site.key } + fresh)
+        }
     }
 }

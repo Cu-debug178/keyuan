@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -128,6 +129,22 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         campus = withContext(Dispatchers.IO) { JsonCampusSource.load(context) }
     }
+
+    // ── 充电桩实时数据（首页底部「充电桩」胶囊要用真实空闲数）──────────────
+    // 对应 `Home.tsx:957` 的 `badge: chargers ? String(chargers.free) : undefined`
+    // 与 `Home.tsx:998` 的 `items: chargerPois`。
+    //
+    // 注意 Compose 规则：`collectAsState()` 是 @Composable，不能塞进 `?.` 链里
+    // （条件调用会破坏 slot table）。这里先拿到 Flow，再无条件调用；
+    // 拿不到 Charging（预览/非 Campus Application）时用一个常量空 Flow。
+    val charging = (context.applicationContext as? top.qianze.campus.Campus)?.charge
+    val chargeFlow = remember(charging) {
+        charging?.feed ?: kotlinx.coroutines.flow.MutableStateFlow(top.qianze.campus.Feed())
+    }
+    val chargeFeed by chargeFlow.collectAsState()
+    val chargeSites = chargeFeed.sites
+    val chargerPois = remember(chargeSites) { ChargerPoiBuilder.build(chargeSites) }
+    val chargerTotalFree = remember(chargeSites) { ChargerPoiBuilder.totalFree(chargeSites) }
 
     // ── 两态 ────────────────────────────────────────────────────────────
     // 首屏默认**抽屉展开**（负责人要求；参考站源码初值是 false，差异见类注释 D-05）
@@ -247,12 +264,6 @@ fun HomeScreen(
                 .graphicsLayer {
                     alpha = HomeSheetGeometry.dockAlpha(sheetProgress)
                     translationY = HomeSheetGeometry.dockTranslationY(sheetProgress)
-                }
-                // 底卡向上拖 → 打开抽屉（Home.tsx:468 的 beginDrag(e,'dock')）
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures { _, dragAmount ->
-                        if (dragAmount < -40f) sheetOpen = true
-                    }
                 },
         ) {
             HomeMapDock(
@@ -263,18 +274,46 @@ fun HomeScreen(
                 }.orEmpty(),
                 poiExpanded = expandedPoi,
                 poisByFilter = mapOf(
-                    HomePoiFilter.EXPRESS to buildings.filter { it.category=="express" }.map { HomePoi(it.id,it.name,"","快递") },
-                    HomePoiFilter.BATH to buildings.filter { it.category=="bath" }.map { HomePoi(it.id,it.name,"","浴池") },
-                    HomePoiFilter.CHARGER to listOf(HomePoi("chargers","地图找桩","查看实时空闲口","充电")),
+                    // ⚠️ 快递/澡堂来自 `HomeMapAdapter.LifePois` 常量（照搬 `campus-map.ts:63-145`），
+                    // **不能**从 `buildings` 按 category 过滤：GeoJSON 的 buildings 图层里
+                    // 没有 express/bath 这些生活 POI，过滤结果恒为空（实测 size=0）。
+                    HomePoiFilter.EXPRESS to HomeMapAdapter.LifePois.EXPRESS.map {
+                        HomePoi(it.id, it.name, it.desc, it.badge)
+                    },
+                    HomePoiFilter.BATH to HomeMapAdapter.LifePois.BATH.map {
+                        HomePoi(it.id, it.name, it.desc, it.badge)
+                    },
+                    // ⚠️ 不再写死单条「地图找桩」。
+                    // 对照 `Home.tsx:998` 的 `items: chargerPois`：展开后横向列出
+                    // **真实校园充电站点**（每个 chip 带站级「空闲/总数」徽标），
+                    // 末尾由 HomeMapDock 追加「全部 ›」。
+                    HomePoiFilter.CHARGER to chargerPois.mapIndexed { idx, p ->
+                        HomePoi(
+                            id = p.id,
+                            name = p.label,
+                            desc = if (p.badge != null) "空闲 ${p.badge}" else "待同步",
+                            badge = p.badge.orEmpty(),
+                        )
+                    },
                 ),
+                // 胶囊折叠态右侧大数字 = 全局空闲口求和（`Home.tsx:957`）
+                chargerBadge = chargerTotalFree?.toString(),
                 onCloseSelected = { selectedPlace = null },
                 onExpandPoi = { expandedPoi = it },
                 onCollapsePoi = { expandedPoi = null },
                 onSelectPoi = { poi ->
-                    if (poi.id=="chargers") onOpenMap()
-                    val place = HomeMapAdapter.findPlace(buildings,poi.id)
-                    if (place != null) selectedPlace = place
+                    // 点充电站点 chip → 选中该站点对应的地图地点（若建筑库里有）
+                    // 并额外把站点 key 交给外层，便于后续跳详情。
+                    val place = HomeMapAdapter.findPlace(buildings, poi.id)
+                    if (place != null) {
+                        selectedPlace = place
+                    } else {
+                        // 建筑库里没有该站点：退回到「打开充电列表」，避免点了没反应
+                        onOpenChargers()
+                    }
                 },
+                // 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`）
+                onOpenChargerList = onOpenChargers,
                 onNavigateAmap = {
                     val p = selectedPlace
                     val c = p?.center

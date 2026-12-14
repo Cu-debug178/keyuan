@@ -85,13 +85,66 @@ object HomeMapAdapter {
             .toList()
     }
 
-    /** 按 id 取完整地点；找不到返回 null。 */
+    /**
+     * 按 id 取完整地点；找不到返回 null。
+     *
+     * 查找顺序：地图建筑 → 生活 POI 常量（快递/浴池）。
+     * 生活 POI 不在 GeoJSON 里，必须单独查，否则点快递/澡堂 chip 会静默无响应。
+     */
     fun findPlace(buildings: List<CampusMapData.Building>, id: String): HomeMapPlace? =
         buildings.firstOrNull { it.id == id }?.let(::toPlace)
+            ?: LifePois.EXPRESS.firstOrNull { it.id == id }
+            ?: LifePois.BATH.firstOrNull { it.id == id }
 
     /** 默认选中「图书馆」——首页首次进入时的推荐焦点（与 gallery 里地图居中的地标一致）。 */
     fun defaultFocus(buildings: List<CampusMapData.Building>): CampusMapData.Building? =
         buildings.firstOrNull { it.name == "图书馆" }
             ?: buildings.firstOrNull { it.name in CampusMapData.KEY_LANDMARKS }
             ?: buildings.firstOrNull()
+
+    /**
+     * 生活服务 POI（快递点 / 浴池）—— 逐条照搬 `campus-map.ts:63-145` 的 `KAIYUAN_POIS`。
+     *
+     * ## 为什么必须是常量而不是从地图数据里过滤
+     * 上一版首页用 `buildings.filter { it.category=="express" }` 取快递点，
+     * 但 `kaiyuan-campus.json` 的 `buildings` 图层**只有真实建筑**，没有这些生活 POI
+     * （它们是 `campus-map.ts` 里手写的独立常量，不属于 GeoJSON）。
+     * 结果：快递胶囊展开后是空的（实测 `POI group=EXPRESS size=0`）。
+     *
+     * 本对象是那些常量的 Kotlin 翻译，坐标保持 `[经度, 纬度]`（GCJ-02）。
+     */
+    object LifePois {
+
+        /** 快递点（对照 `campus-map.ts:96-140` 的 5 条）。 */
+        val EXPRESS: List<HomeMapPlace> = listOf(
+            place("poi-express-jiayuan", "嘉园快递点", HomePlaceCategory.EXPRESS, "极兔", 112.41085, 34.60418),
+            place("poi-express-jingyuan6", "菁园6号楼快递点", HomePlaceCategory.EXPRESS, "申通", 112.41297, 34.59718),
+            place("poi-express-jingyuan11", "菁园11号楼快递点", HomePlaceCategory.EXPRESS, "京东/顺丰", 112.414053, 34.596929),
+            place("poi-express-qianyuan-street", "乾园商业街快递点", HomePlaceCategory.EXPRESS, "圆通/中通等", 112.42270, 34.60305),
+            place("poi-express-qianyuan-cabin", "乾园小木屋快递点", HomePlaceCategory.EXPRESS, "申通", 112.42365, 34.60312),
+        )
+
+        /** 浴池（对照 `campus-map.ts:64-94` 的 3 条）。 */
+        val BATH: List<HomeMapPlace> = listOf(
+            place("poi-bath-qianyuan", "乾园浴池", HomePlaceCategory.BATH, "10:00-21:00", 112.423986, 34.602348),
+            place("poi-bath-jiayuan", "嘉园浴池", HomePlaceCategory.BATH, "10:00-21:00", 112.40935, 34.60488),
+            place("poi-bath-jingyuan", "菁园楼内浴室", HomePlaceCategory.BATH, "大白U帮", 112.4130, 34.5975),
+        )
+
+        private fun place(
+            id: String,
+            name: String,
+            category: HomePlaceCategory,
+            badge: String,
+            lng: Double,
+            lat: Double,
+        ) = HomeMapPlace(
+            id = id,
+            name = name,
+            category = category,
+            desc = "",
+            badge = badge,
+            center = lng to lat,
+        )
+    }
 }

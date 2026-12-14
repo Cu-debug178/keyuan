@@ -101,12 +101,108 @@ fun navigateBaidu(context: Context, lat: Double, lon: Double, label: String) {
 fun navigate(context: Context, lat: Double, lon: Double, label: String) =
     navigateAmap(context, lat, lon, label)
 
+/**
+ * 拉起微信「扫一扫」。
+ *
+ * 用途：`isfdz`（大功率）这类只返回站级汇总、没有单口明细的平台，
+ * 用户必须到现场扫桩上的二维码才能开充。这里直接跳到微信扫一扫，
+ * 省掉「打开微信 → 发现 → 扫一扫」三步。
+ *
+ * 兜底：没装微信 / 跳转被拒时，退回系统相机扫码 Intent（多数 ROM 支持），
+ * 再失败则提示用户手动打开微信。
+ */
+fun scanChargerQr(context: Context) {
+    val wechat = Intent().apply {
+        setClassName("com.tencent.mm", "com.tencent.mm.ui.LauncherUI")
+        putExtra("LauncherUI.From.Scaner.Shortcut", true)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(wechat) }
+        .recoverCatching {
+            // 部分 ROM 不认 LauncherUI 的扫码 extra，改用微信的扫一扫 deeplink
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("weixin://scanqrcode"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+        .onFailure {
+            Toast.makeText(context, "未安装微信，请手动打开微信扫一扫", Toast.LENGTH_SHORT).show()
+        }
+}
+
 fun statusName(s: PortStatus): String = when (s) {
     PortStatus.AVAILABLE -> "空闲"
     PortStatus.CHARGING -> "充电中"
     PortStatus.OFFLINE -> "离线"
     PortStatus.FAULT -> "故障"
     else -> "未知"
+}
+
+/**
+ * 设备级汇总面板 —— 平台只给 `freePorts` / `totalPorts` / `chargingPorts`、
+ * 不给 `connectors` 时使用。
+ *
+ * 这是 isfdz（大功率 / 爱闪充）这类平台的真实形态：整站能算出空闲数，
+ * 但拆不到单口。用户需要看到的是「这个设备还有几个空位」，而不是一句空提示。
+ */
+@Composable
+private fun AggregatePanel(free: Int, total: Int, charging: Int) {
+    val toneBg = if (free > 0) CCColor.AvailableBg else CCColor.ChargingBg
+    val toneFg = if (free > 0) CCColor.AvailableText else CCColor.ChargingText
+    Surface(
+        color = toneBg,
+        shape = RoundedCornerShape(CCRadius.Thumb),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "该设备空闲 $free / 共 $total" +
+                    if (charging > 0) "（$charging 个充电中）" else "",
+                color = toneFg,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "该平台暂不返回单口明细，请按现场指示灯扫码充电",
+                color = toneFg,
+                fontSize = 12.sp,
+            )
+        }
+    }
+}
+
+/**
+ * 「没有单口可点」时的兜底操作：步行导航 + 微信扫码。
+ *
+ * 两种汇总面板（设备级 / 站点级）都复用这一段，避免重复代码。
+ * 没有坐标时只显示扫码按钮。
+ */
+@Composable
+private fun ChargerFallbackActions(
+    context: Context,
+    name: String,
+    lat: Double?,
+    lon: Double?,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (lat != null && lon != null) {
+            TextButton(onClick = { navigateAmap(context, lat, lon, name) }) {
+                Icon(
+                    Icons.Filled.Navigation,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(4.dp))
+                Text("步行导航到该站")
+            }
+        }
+        TextButton(onClick = { scanChargerQr(context) }) {
+            Text("微信扫码")
+        }
+    }
 }
 
 @Composable
@@ -155,7 +251,9 @@ fun StationDetailScreen(
                                 Hint(
                                     listOfNotNull(
                                         operator(selected),
-                                        selected.zone.takeIf(String::isNotBlank),
+                                        // ⚠️ 必须走 zoneLabel()：后端 zone 是英文键（north/south/...），
+                                        // 直接拼会漏出「north」这种原始键（上一版的缺陷）。
+                                        zoneLabel(selected.zone).takeIf(String::isNotBlank),
                                         "${members.size} 台设备",
                                     ).joinToString(" · "),
                                 )
@@ -203,7 +301,9 @@ fun StationDetailScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = listOf(s.name, s.zone).filter(String::isNotBlank).joinToString(" "),
+                                text = listOf(s.name, zoneLabel(s.zone))
+                                    .filter(String::isNotBlank)
+                                    .joinToString(" "),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
                                 color = ink,
@@ -213,7 +313,65 @@ fun StationDetailScreen(
                         Hint("${s.freePorts}/${s.totalPorts} 空闲")
                     }
                     if (s.connectors.isEmpty()) {
-                        Hint("该设备暂无插口明细")
+                        // ── 站级汇总型平台（isfdz / 大功率）──────────────────────
+                        // 实测生产数据：`isfdz` 的设备级字段全是 0（`freePorts=0`、
+                        // `totalPorts=0`、`connectors=[]`），**只有站点聚合层**
+                        // （顶部那张卡的 7/10）有真实数字。
+                        // 上一版因此每台设备都显示「0/0 空闲 + 暂无插口明细」，
+                        // 与页面顶部的「7 / 10 空闲」自相矛盾，用户完全无法理解。
+                        //
+                        // 本版：
+                        // 1. 设备级有汇总（freePorts/totalPorts 任一 > 0）→ 展示设备汇总
+                        // 2. 设备级全 0 但站点级有数 → 明确说明「该平台只提供整站汇总」，
+                        //    把用户注意力引回顶部站级数字 + 引导扫码/导航
+                        // 3. 两者都没有 → 才说「可能是离线或未接入」
+                        val deviceHasAggregate =
+                            s.freePorts > 0 || s.totalPorts > 0 || s.chargingPorts > 0
+                        // ⚠️ 必须用 `members` 求和，不能用 `selected`：
+                        // `selected` 是**单台设备**（feed.devices.find {...}），
+                        // isfdz 的设备级字段全是 0，只有整站聚合（members）才有 7/10。
+                        val siteFreeSum = members.sumOf { it.freePorts }
+                        val siteTotalSum = members.sumOf { it.totalPorts }
+                        val siteHasAggregate = siteTotalSum > 0 || siteFreeSum > 0
+                        when {
+                            deviceHasAggregate -> {
+                                AggregatePanel(
+                                    free = s.freePorts,
+                                    total = s.totalPorts,
+                                    charging = s.chargingPorts,
+                                )
+                                ChargerFallbackActions(context, s.name, s.latitude, s.longitude)
+                            }
+                            siteHasAggregate -> {
+                                // 该平台不给设备级明细 —— 显示整站汇总并解释
+                                Surface(
+                                    color = CCColor.AvailableBg,
+                                    shape = RoundedCornerShape(CCRadius.Thumb),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = "该平台只提供整站汇总：空闲 $siteFreeSum / 共 $siteTotalSum",
+                                            color = CCColor.AvailableText,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = "不支持单台设备/单口明细，请按现场指示灯扫码充电",
+                                            color = CCColor.AvailableText,
+                                            fontSize = 12.sp,
+                                        )
+                                    }
+                                }
+                                ChargerFallbackActions(context, s.name, s.latitude, s.longitude)
+                            }
+                            else -> {
+                                Hint("该设备暂无插口明细，也没有返回站级空闲数，可能是离线或未接入。")
+                            }
+                        }
                     } else {
                         s.connectors.chunked(3).forEach { row ->
                             Row(
@@ -304,7 +462,7 @@ fun PortDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Heading(listOf(s.name, s.zone).filter(String::isNotBlank).joinToString(" "))
+                        Heading(listOf(s.name, zoneLabel(s.zone)).filter(String::isNotBlank).joinToString(" "))
                         Hint("${operator(s)} · 设备号 ${s.id}")
                     }
                     Surface(color = bg, shape = RoundedCornerShape(CCRadius.Full)) {
@@ -398,7 +556,7 @@ fun PortDetailScreen(
                 }
                 OutlinedButton(
                     onClick = {
-                        val text = "${s.name} ${s.zone} · ${operator(s)} 设备 ${s.id} · ${portLabel(connectorId)} 号口".trim()
+                        val text = "${s.name} ${zoneLabel(s.zone)} · ${operator(s)} 设备 ${s.id} · ${portLabel(connectorId)} 号口".trim()
                         context.getSystemService(ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText("充电站点", text))
                         Toast.makeText(context, "已复制楼栋、设备号与插口号", Toast.LENGTH_SHORT).show()

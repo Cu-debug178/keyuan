@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -153,6 +154,17 @@ fun ChargerListScreen(
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val track = if (dark) CCDarkColor.Chip else CCColor.Chip
+
+    // ── 进入页面自动拉一次 ──────────────────────────────────────────────
+    // 根因：上一版只在用户手点「刷新」时才请求，冷启动进到本页会停在
+    // `Feed(devices=emptyList, busy=true, timestamp=0)` 的空壳上，
+    // 表现为「点进充电桩没信息」的白页。
+    // 这里只在「真的没数据且不在请求中」时触发一次，避免与正在进行的请求打重复。
+    LaunchedEffect(Unit) {
+        if (feed.devices.isEmpty() && !feed.busy) {
+            charging.refresh()
+        }
+    }
 
     val sites = remember(feed.sites, only, freeOnly, sortByFree, providerFilter, search) {
         val q = search.trim()
