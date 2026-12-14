@@ -25,5 +25,6 @@ android {
 dependencies {
     api(libs.kotlinx.coroutines.android)
     api(libs.androidx.datastore.preferences)
+    api(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)
 }
