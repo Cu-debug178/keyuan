@@ -38,13 +38,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        (application as Campus).foreground = true
+        val app = application as Campus
+        app.foreground = true
+        app.foregroundFlow.value = true
     }
 
     override fun onStop() {
-        (application as Campus).foreground = false
-        // 切后台时把埋点队列补发一次（参考端 `charge-track.ts` 的 visibilitychange → flush）
         val app = application as Campus
+        app.foreground = false
+        app.foregroundFlow.value = false
+        // 切后台时把埋点队列补发一次（参考端 `charge-track.ts` 的 visibilitychange → flush）
         app.appScope.launch { runCatching { app.chargeTrack.flushOnBackground() } }
         super.onStop()
     }

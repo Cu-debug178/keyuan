@@ -195,7 +195,7 @@ data class Feed(
                 works = study.chaoxing.works,
                 exams = study.chaoxing.exams,
                 ignoredCourses = prefs.ignoredChaoxingCourses,
-            ).count { it.key !in prefs.manualDoneTodos }
+            ).count { it.key !in prefs.manualDoneTodos.keys }
         } else {
             null
         }

@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -151,6 +152,27 @@ fun CampusChargeApp() {
     var chargerOpenKey by remember { mutableStateOf<String?>(null) }
     var showUpdate by remember { mutableStateOf(false) }
     var studyTabRequestKey by remember { mutableIntStateOf(0) }
+    // 联网恢复判断（配合上面的 LaunchedEffect）
+    var wasOffline by remember { mutableStateOf(false) }
+
+    // D11：联网状态监听（ConnectivityManager 回调 → Campus.networkAvailableFlow）
+    val mainContext = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val app = mainContext.applicationContext as? top.qianze.campus.Campus
+        val cm = mainContext.getSystemService(android.net.ConnectivityManager::class.java)
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                app?.networkAvailableFlow?.value = true
+            }
+
+            override fun onLost(network: android.net.Network) {
+                wasOffline = true
+                app?.networkAvailableFlow?.value = false
+            }
+        }
+        runCatching { cm?.registerDefaultNetworkCallback(callback) }
+        onDispose { runCatching { cm?.unregisterNetworkCallback(callback) } }
+    }
 
     // ── 共享实时定位（`App.tsx:534-535`）─────────────────────────────────
     var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
@@ -223,6 +245,18 @@ fun CampusChargeApp() {
         // 推送排程：引导结束 + 课表/学习通就绪后重建一次（`App.tsx:781-787` 600ms debounce 的等价）
         delay(600)
         runCatching { PushCenter.sync(application, userPrefs.pushPrefs, userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday) }
+    }
+
+    // D11：切回前台 / 联网恢复时静默刷新学习通（`App.tsx:1414-1457`）
+    val foregroundFlow = (application as? top.qianze.campus.Campus)?.foregroundFlow
+    val isForeground by (foregroundFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
+    val networkAvailable by (application as? top.qianze.campus.Campus)?.networkAvailableFlow
+        ?.collectAsState() ?: remember { mutableStateOf(true) }
+    LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen) {
+        if (!onboardingInitialized || onboardingOpen) return@LaunchedEffect
+        if (!isForeground || !networkAvailable) return@LaunchedEffect
+        runCatching { application.study.refreshChaoxingOnResume(fromOnline = !wasOffline) }
+        wasOffline = false
     }
 
     // 课表 / 考试 / 学习通变化后自动重建推送排程
@@ -406,6 +440,12 @@ fun CampusChargeApp() {
                     },
                     study = {
                         studyInitialTab = StudyTab.SCHEDULE
+                        studyTabRequestKey += 1
+                        switchTab(Routes.STUDY)
+                    },
+                    // D13：首页考试胶囊与考试倒计时卡都到「考试」列表（`App.tsx:2756`）
+                    onOpenExam = {
+                        studyInitialTab = StudyTab.EXAMS
                         studyTabRequestKey += 1
                         switchTab(Routes.STUDY)
                     },

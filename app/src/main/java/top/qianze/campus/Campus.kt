@@ -27,6 +27,10 @@ class Campus : Application() {
     @Volatile
     var foreground = false
 
+    /** D11：切回前台 / 联网恢复信号（`CampusChargeApp` 监听后做静默刷新）。 */
+    val foregroundFlow = MutableStateFlow(false)
+    val networkAvailableFlow = MutableStateFlow(true)
+
     /**
      * 通知点击待消费的路由（#12）：`MainActivity.onCreate/onNewIntent` 写入，
      * `CampusChargeApp` 消费后导航并清空。取值见 `PushSchedule.ROUTE_*`。

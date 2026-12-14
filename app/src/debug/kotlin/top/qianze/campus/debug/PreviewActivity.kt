@@ -5,20 +5,31 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import top.qianze.campus.Feed
+import top.qianze.campus.core.datastore.ChaoxingDownloadRecord
 import top.qianze.campus.core.datastore.UserPreferences
+import top.qianze.campus.core.network.CampusCookieJar
 import top.qianze.campus.core.design.component.ScreenHeader
 import top.qianze.campus.core.design.theme.CampusChargeTheme
 import top.qianze.campus.core.design.theme.LocalIsDark
@@ -26,6 +37,20 @@ import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
 import top.qianze.campus.core.design.token.CCSpace
 import top.qianze.campus.feature.study.BellSchedule
+import top.qianze.campus.feature.study.ChaoxingActivitiesResult
+import top.qianze.campus.feature.study.ChaoxingActivity
+import top.qianze.campus.feature.study.ChaoxingCourse
+import top.qianze.campus.feature.study.ChaoxingCourseProgress
+import top.qianze.campus.feature.study.ChaoxingDashboardData
+import top.qianze.campus.feature.study.ChaoxingExam
+import top.qianze.campus.feature.study.ChaoxingParser
+import top.qianze.campus.feature.study.ChaoxingProgressResult
+import top.qianze.campus.feature.study.ChaoxingWork
+import top.qianze.campus.feature.study.DashSection
+import top.qianze.campus.feature.study.DashTodoFilter
+import top.qianze.campus.feature.study.DashboardPanel
+import top.qianze.campus.feature.study.ExamsTabContent
+import top.qianze.campus.feature.study.chaoxingSubtitle
 import top.qianze.campus.feature.study.ClassroomDayResult
 import top.qianze.campus.feature.study.ClassroomMeta
 import top.qianze.campus.feature.study.ClassroomParser
@@ -35,6 +60,8 @@ import top.qianze.campus.feature.study.ClassroomsPanel
 import top.qianze.campus.feature.study.CourseItem
 import top.qianze.campus.feature.study.CourseSlot
 import top.qianze.campus.feature.study.CourseTableData
+import top.qianze.campus.feature.study.ExamItem
+import top.qianze.campus.feature.study.ExamTableData
 import top.qianze.campus.feature.study.ScheduleTabContent
 import top.qianze.campus.feature.study.StudyUiState
 import top.qianze.campus.ui.screen.home.HomeScreen
@@ -61,9 +88,10 @@ class PreviewActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val initialMode = intent.getStringExtra("mode").orEmpty().ifBlank { "classrooms" }
         val initialView = intent.getStringExtra("view").orEmpty().ifBlank { "day" }
+        val initialPanel = intent.getStringExtra("panel").orEmpty()
         setContent {
             CampusChargeTheme(darkTheme = false) {
-                PreviewContent(initialMode, initialView)
+                PreviewContent(initialMode, initialView, initialPanel)
             }
         }
     }
@@ -112,6 +140,143 @@ private fun previewRooms(): List<ClassroomSlotItem> {
  * - 有固定节次的实验（周三 5–6）与无固定节次的集中实践（S4）
  * - 周六有课 → 「5 天/7 天」切换与提示点（S9）
  */
+private fun previewChaoxingState(now: Long): StudyUiState {
+    val courses = listOf(
+        ChaoxingCourse("100", "300", "操作系统", "操作系统A", "99", "李老师", enc = "E1", pEnc = "P1"),
+        ChaoxingCourse("101", "301", "数据结构与算法", "数据结构与算法", "99", "王老师"),
+        ChaoxingCourse("102", "302", "大学物理", "大学物理", "99", "赵老师"),
+        ChaoxingCourse("103", "303", "马克思主义基本原理", "马克思主义基本原理", "99", "陈老师"),
+    )
+    val minute = 60_000L
+    val dash = ChaoxingDashboardData(
+        loggedIn = true,
+        works = listOf(
+            ChaoxingWork(
+                title = "第三次实验报告：进程调度",
+                courseId = "100", workId = "w1", clazzId = "300",
+                url = "https://mooc1-api.chaoxing.com/work/doHomeWorkNew?courseId=100&workId=w1",
+                status = "待提交", uncommitted = true, expired = false,
+                course = "操作系统", leftTime = "剩余 5 小时 30 分",
+            ),
+            ChaoxingWork(
+                title = "第二章课后习题",
+                courseId = "101", workId = "w2", clazzId = "301",
+                url = "https://mooc1-api.chaoxing.com/work/doHomeWorkNew?courseId=101&workId=w2",
+                status = "待提交", uncommitted = true, expired = false,
+                course = "数据结构与算法", leftTime = "剩余 2 天 3 小时",
+            ),
+            ChaoxingWork(
+                title = "已过期作业：线性表练习",
+                courseId = "101", workId = "w3", clazzId = "301",
+                url = "https://mooc1-api.chaoxing.com/work/doHomeWorkNew?courseId=101&workId=w3",
+                status = "已过期", uncommitted = true, expired = true,
+                course = "数据结构与算法", leftTime = "已过期",
+            ),
+            ChaoxingWork(
+                title = "已提交作业：绪论",
+                courseId = "100", workId = "w4", clazzId = "300",
+                url = "https://mooc1-api.chaoxing.com/work/doHomeWorkNew?courseId=100&workId=w4",
+                status = "已提交", uncommitted = false, expired = false,
+                course = "操作系统", leftTime = "",
+            ),
+        ),
+        exams = listOf(
+            ChaoxingExam(
+                title = "操作系统期末考试",
+                courseId = "100", examId = "e1", classId = "300",
+                url = "https://mooc1.chaoxing.com/exam-ans/exam/test/reVersionTestStartNew?examId=e1",
+                status = "进行中", finished = false, expired = false,
+                course = "操作系统", timeLeft = "剩余 90 分钟",
+            ),
+            ChaoxingExam(
+                title = "大学物理期末考试",
+                courseId = "102", examId = "e2", classId = "302",
+                url = "https://mooc1.chaoxing.com/exam-ans/exam/test/reVersionTestStartNew?examId=e2",
+                status = "未开始", finished = false, expired = false,
+                course = "大学物理", timeLeft = "2026-12-20 09:00~11:00",
+            ),
+            ChaoxingExam(
+                title = "已结束考试：近代史纲要",
+                courseId = "103", examId = "e3", classId = "303",
+                url = "https://mooc1.chaoxing.com/exam-ans/exam/test/reVersionTestStartNew?examId=e3",
+                status = "已完成", finished = true, expired = true,
+                course = "马克思主义基本原理", timeLeft = "",
+            ),
+        ),
+        courses = courses,
+        fetchedAt = now,
+    )
+    val activities = ChaoxingActivitiesResult(
+        loggedIn = true,
+        courses = courses,
+        activities = listOf(
+            ChaoxingActivity(
+                activeId = "a1", activeType = "42", title = "随堂测验：页面置换算法",
+                type = "随堂测验", status = "进行中", courseName = "操作系统",
+                courseId = "100", clazzId = "300", ongoing = true, finished = false,
+                endTime = ((now + 25 * minute) / 1000).toString(),
+                url = "https://mobilelearn.chaoxing.com/widget/pcpick/stu/index?courseId=100&jclassId=300",
+            ),
+            ChaoxingActivity(
+                activeId = "a2", activeType = "2", title = "课堂签到",
+                type = "签到", status = "进行中", courseName = "数据结构与算法",
+                courseId = "101", clazzId = "301", ongoing = true, finished = false,
+                endTime = "",
+                url = "https://mobilelearn.chaoxing.com/widget/sign/pcStuSignController/preSign?activeId=a2",
+            ),
+            ChaoxingActivity(
+                activeId = "a3", activeType = "35", title = "分组任务：课程设计选题",
+                type = "分组任务", status = "进行中", courseName = "数据结构与算法",
+                courseId = "101", clazzId = "301", ongoing = true, finished = false,
+                endTime = ((now + 3 * 24 * 60 * minute) / 1000).toString(),
+                url = "https://mobilelearn.chaoxing.com/widget/pcpick/stu/index?courseId=101&jclassId=301",
+            ),
+            ChaoxingActivity(
+                activeId = "a4", activeType = "42", title = "已结束随堂测验",
+                type = "随堂测验", status = "已结束", courseName = "操作系统",
+                courseId = "100", clazzId = "300", ongoing = false, finished = true,
+                endTime = "", url = "",
+            ),
+        ),
+        fetchedAt = now,
+    )
+    val progress = ChaoxingProgressResult(
+        loggedIn = true,
+        courses = courses,
+        progress = listOf(
+            ChaoxingCourseProgress("100", "300", "操作系统", "李老师", 12, 20, 60, "https://stat2-ans.chaoxing.com/study-data/index?courseid=100"),
+            ChaoxingCourseProgress("101", "301", "数据结构与算法", "王老师", 18, 20, 90, "https://stat2-ans.chaoxing.com/study-data/index?courseid=101"),
+            ChaoxingCourseProgress("102", "302", "大学物理", "赵老师", 0, 0, null, "https://stat2-ans.chaoxing.com/study-data/index?courseid=102"),
+            ChaoxingCourseProgress("103", "303", "马克思主义基本原理", "陈老师", 20, 20, 100, "https://stat2-ans.chaoxing.com/study-data/index?courseid=103"),
+        ),
+        fetchedAt = now,
+    )
+    return StudyUiState(
+        courses = previewCourseTable(16, now),
+        chaoxing = dash,
+        chaoxingActivities = activities,
+        chaoxingProgress = progress,
+    )
+}
+
+private fun previewDownloadHistory(now: Long): List<ChaoxingDownloadRecord> = listOf(
+    ChaoxingDownloadRecord(
+        id = "d1", fileName = "第5章 虚拟内存.pdf", courseName = "操作系统", size = 1_887_436,
+        uri = "content://downloads/1", mimeType = "application/pdf",
+        path = "Download/科小喵/操作系统/第5章 虚拟内存.pdf", savedAt = now - 3 * 60_000L,
+    ),
+    ChaoxingDownloadRecord(
+        id = "d2", fileName = "实验指导书.docx", courseName = "数据结构与算法", size = 428_032,
+        uri = "content://downloads/2", mimeType = "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        path = "Download/科小喵/数据结构与算法/实验指导书.docx", savedAt = now - 2 * 3600_000L,
+    ),
+    ChaoxingDownloadRecord(
+        id = "d3", fileName = "课程大纲.pptx", courseName = "大学物理", size = 3_145_728,
+        uri = "content://downloads/3", mimeType = "application/vnd.ms-powerpoint",
+        path = "Download/科小喵/大学物理/课程大纲.pptx", savedAt = now - 26 * 3600_000L,
+    ),
+)
+
 private fun previewCourseTable(currentWeek: Int, fetchedAt: Long): CourseTableData = CourseTableData(
     term = "2026-2027学年 1 学期",
     currentWeek = currentWeek,
@@ -182,7 +347,7 @@ private fun previewCourseTable(currentWeek: Int, fetchedAt: Long): CourseTableDa
 )
 
 @Composable
-private fun PreviewContent(mode: String, initialView: String) {
+private fun PreviewContent(mode: String, initialView: String, initialPanel: String = "") {
     val dark = LocalIsDark.current
     val today = remember { LocalDate.of(2026, 12, 15) } // 周二
     val meta = remember { previewMeta(today) }
@@ -194,8 +359,213 @@ private fun PreviewContent(mode: String, initialView: String) {
             },
         )
     }
-    var showHome by remember { mutableStateOf(mode == "home-focus") }
+    var showHome by remember { mutableStateOf(mode == "home-focus" || mode == "home-exam") }
+    var showExam by remember { mutableStateOf(false) }
     when {
+        mode == "webview" -> {
+            // D3：验证「应用内 WebView」而非外跳浏览器（学习通登录页真实渲染）
+            val cookieJar = remember { CampusCookieJar() }
+            var open by remember { mutableStateOf(true) }
+            Box(Modifier.fillMaxSize().background(if (dark) CCDarkColor.Ground else CCColor.Ground)) {
+                if (!open) {
+                    Text("预览结束", modifier = Modifier.padding(24.dp))
+                }
+            }
+            if (open) {
+                top.qianze.campus.feature.study.ChaoxingWebViewDialog(
+                    url = "https://passport2.chaoxing.com/login?fid=&newversion=true&refer=https%3A%2F%2Fi.chaoxing.com",
+                    title = "学习通任务",
+                    downloadSubDir = "操作系统",
+                    cookieJar = cookieJar,
+                    onDismiss = { open = false },
+                    onDownloadSaved = {},
+                )
+            }
+        }
+        mode == "home-exam" && !showExam -> {
+            // D13：合成一场 3 天后的考试，验证首页「考试胶囊 + 考试倒计时卡」两个入口
+            val examState = remember {
+                val now = today.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                Feed().home(
+                    study = StudyUiState(
+                        courses = previewCourseTable(16, now),
+                        exams = ExamTableData(
+                            term = "2026-2027学年 1 学期",
+                            exams = listOf(
+                                ExamItem(
+                                    batch = "期末", code = "MA101", name = "高等数学",
+                                    type = "闭卷", date = "2026-12-18", time = "09:00-11:00",
+                                    room = "开元公教1-101", seat = "18", status = "正常",
+                                ),
+                            ),
+                            fetchedAt = now,
+                        ),
+                    ),
+                )
+            }
+            HomeScreen(
+                onOpenChargers = {},
+                onOpenMap = {},
+                state = examState,
+                refresh = {},
+                study = {},
+                onOpenExam = { showExam = true },
+                notices = {},
+            )
+        }
+        showExam -> {
+            Box(Modifier.fillMaxSize().background(if (dark) CCDarkColor.Ground else CCColor.Ground)) {
+                Column(Modifier.fillMaxSize().padding(horizontal = CCSpace.Side, vertical = 12.dp)) {
+                    ScreenHeader(title = "考试", subtitle = "2026-2027学年 1 学期")
+                    ExamsTabContent(
+                        state = StudyUiState(
+                            exams = ExamTableData(
+                                term = "2026-2027学年 1 学期",
+                                exams = listOf(
+                                    ExamItem(
+                                        batch = "期末", code = "MA101", name = "高等数学",
+                                        type = "闭卷", date = "2026-12-18", time = "09:00-11:00",
+                                        room = "开元公教1-101", seat = "18", status = "正常",
+                                    ),
+                                    ExamItem(
+                                        batch = "期末", code = "CS101", name = "数据结构与算法",
+                                        type = "闭卷", date = "2026-12-20", time = "14:00-16:00",
+                                        room = "开元公教2-201", seat = "05", status = "正常",
+                                    ),
+                                ),
+                                fetchedAt = 1L,
+                            ),
+                        ),
+                        onLogin = {},
+                        onRefresh = {},
+                    )
+                }
+            }
+        }
+        mode.startsWith("dashboard") -> {
+            val now = remember { System.currentTimeMillis() }
+            val baseState = remember {
+                if (mode == "dashboard-clear") {
+                    val full = previewChaoxingState(now)
+                    full.copy(
+                        chaoxing = full.chaoxing.copy(works = emptyList(), exams = emptyList()),
+                        chaoxingActivities = full.chaoxingActivities?.copy(activities = emptyList()),
+                    )
+                } else {
+                    previewChaoxingState(now)
+                }
+            }
+            val downloads = remember { previewDownloadHistory(now) }
+            var prefs by remember {
+                mutableStateOf(
+                    UserPreferences(
+                        chaoxingDownloadHistory = downloads,
+                        ignoredChaoxingCourses = if (mode == "dashboard-ignored" || initialPanel == "settings") setOf("大学物理") else emptySet(),
+                        manualDoneTodos = if (mode == "dashboard-manual") mapOf("work:101:w2" to now) else emptyMap(),
+                        chaoxingExamSafeMode = mode == "dashboard-exam-safe",
+                    ),
+                )
+            }
+            var settingsOpen by remember { mutableStateOf(mode == "dashboard-settings" || initialPanel == "settings") }
+            var state by remember { mutableStateOf(baseState) }
+            val section = when (initialPanel) {
+                "materials" -> DashSection.MATERIALS
+                "progress" -> DashSection.PROGRESS
+                else -> DashSection.TODO
+            }
+            val todoFilter = when (initialPanel) {
+                "activity" -> DashTodoFilter.ACTIVITY
+                "work" -> DashTodoFilter.WORK
+                "exam" -> DashTodoFilter.EXAM
+                else -> DashTodoFilter.ALL
+            }
+            val undo = if (initialPanel == "undo" || mode == "dashboard-undo") {
+                "work:100:w1" to "第三次实验报告：进程调度"
+            } else {
+                null
+            }
+            Box(Modifier.fillMaxSize().background(if (dark) CCDarkColor.Ground else CCColor.Ground)) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .padding(horizontal = CCSpace.Side, vertical = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ScreenHeader(title = "学习", subtitle = chaoxingSubtitle(state, prefs, now), modifier = Modifier.weight(1f))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            val ignoredCount = prefs.ignoredChaoxingCourses.size
+                            androidx.compose.material3.Surface(
+                                onClick = { settingsOpen = true },
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                color = CCColor.IrisTint,
+                            ) {
+                                Text(
+                                    text = if (ignoredCount > 0) "设置($ignoredCount)" else "设置",
+                                    fontSize = 13.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                    color = CCColor.Iris,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
+                            androidx.compose.material3.Surface(
+                                onClick = {},
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+                                color = CCColor.IrisTint,
+                            ) {
+                                Text(
+                                    text = "学习通",
+                                    fontSize = 13.sp,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                    color = CCColor.Iris,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    DashboardPanel(
+                        state = state,
+                        userPrefs = prefs,
+                        loading = false,
+                        settingsOpen = settingsOpen,
+                        onSettingsOpenChange = { settingsOpen = it },
+                        onLogin = {},
+                        onRefresh = {},
+                        onOpenItem = { _, _, _ -> },
+                        onLaunchApp = {},
+                        onToggleExamSafeMode = { prefs = prefs.copy(chaoxingExamSafeMode = it) },
+                        onToggleManualDone = { key -> prefs = prefs.copy(manualDoneTodos = prefs.manualDoneTodos + (key to now)) },
+                        onRemoveManualDone = { key -> prefs = prefs.copy(manualDoneTodos = prefs.manualDoneTodos - key) },
+                        onSettingsChanged = { next ->
+                            prefs = prefs.copy(
+                                ignoredChaoxingCourses = next.ignoredCourses,
+                                chaoxingAutoLoadActivities = next.autoLoadActivities,
+                                chaoxingAutoLoadProgress = next.autoLoadProgress,
+                                chaoxingHideNonTaskActivities = next.hideNonTaskActivities,
+                            )
+                            state = state
+                        },
+                        onRemoveDownload = { id ->
+                            prefs = prefs.copy(chaoxingDownloadHistory = prefs.chaoxingDownloadHistory.filterNot { it.id == id })
+                        },
+                        onClearDownloads = { prefs = prefs.copy(chaoxingDownloadHistory = emptyList()) },
+                        onOpenDownload = {},
+                        onLogout = {},
+                        initialSection = section,
+                        initialTodoFilter = todoFilter,
+                        initialUndoToast = undo,
+                    )
+                }
+            }
+        }
         showHome -> {
             HomeScreen(
                 onOpenChargers = {},

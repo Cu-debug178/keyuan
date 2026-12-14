@@ -175,6 +175,7 @@ fun StudyScreen(
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val appContext = LocalContext.current
 
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var authDialog by remember { mutableStateOf<CampusAuthTarget?>(null) }
@@ -187,9 +188,18 @@ fun StudyScreen(
     var scheduleViewMode by remember(userPrefs.scheduleViewMode) {
         mutableStateOf(userPrefs.scheduleViewMode)
     }
+    // 学习 Dashboard（D9）：设置弹层由页头按钮打开
+    var chaoxingSettingsOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         repository.loadCache()
+    }
+
+    // D11：进入「学习」页自动刷新（60 秒节流；考试安全模式内仓库直接跳过）
+    LaunchedEffect(activeTab) {
+        if (activeTab == StudyTab.CHAOXING) {
+            repository.refreshChaoxingIfStale()
+        }
     }
 
     // 从首页「查空教室」带校区进入：若当前字典不是该校区，按目标校区重新加载（`App.tsx:2311-2313`）
@@ -209,6 +219,7 @@ fun StudyScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ScreenHeader(
+                    modifier = Modifier.weight(1f),
                     title = when (activeTab) {
                         StudyTab.CLASSROOMS -> "空闲教室"
                         StudyTab.SCHEDULE -> "课表"
@@ -219,9 +230,45 @@ fun StudyScreen(
                         StudyTab.SCHEDULE -> scheduleSubtitle.ifBlank {
                             state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } }
                         }
+                        StudyTab.CHAOXING -> chaoxingSubtitle(state, userPrefs)
                         else -> state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } }
                     },
                 )
+                // D9：学习页头两个按钮「设置(N)」「学习通」（`Dashboard.tsx:742-755`）
+                if (activeTab == StudyTab.CHAOXING) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val ignoredCount = userPrefs.ignoredChaoxingCourses.size
+                        Surface(
+                            onClick = { chaoxingSettingsOpen = true },
+                            shape = RoundedCornerShape(14.dp),
+                            color = CCColor.IrisTint,
+                        ) {
+                            Text(
+                                text = if (ignoredCount > 0) "设置($ignoredCount)" else "设置",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CCColor.Iris,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            )
+                        }
+                        Surface(
+                            onClick = { launchChaoxingApp(appContext) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = CCColor.IrisTint,
+                        ) {
+                            Text(
+                                text = "学习通",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CCColor.Iris,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            )
+                        }
+                    }
+                }
                 IconButton(
                     onClick = {
                         if (activeTab == StudyTab.CLASSROOMS) {
@@ -313,8 +360,12 @@ fun StudyScreen(
                 state = state,
                 prefs = prefs,
                 userPrefs = userPrefs,
+                cookieJar = cookieJar,
+                settingsOpen = chaoxingSettingsOpen,
+                onSettingsOpenChange = { chaoxingSettingsOpen = it },
                 onLogin = { authDialog = CampusAuthTarget.CHAOXING },
                 onRefresh = { scope.launch { repository.refreshChaoxing() } },
+                repository = repository,
             )
         }
     }
@@ -1737,7 +1788,7 @@ private fun ConflictDialog(
     )
 }
 @Composable
-private fun ExamsTabContent(
+fun ExamsTabContent(
     state: StudyUiState,
     onLogin: () -> Unit,
     onRefresh: () -> Unit,
@@ -2495,194 +2546,110 @@ private fun ChaoxingTabContent(
     state: StudyUiState,
     prefs: AppPrefs,
     userPrefs: UserPreferences,
+    cookieJar: CampusCookieJar,
+    settingsOpen: Boolean,
+    onSettingsOpenChange: (Boolean) -> Unit,
     onLogin: () -> Unit,
     onRefresh: () -> Unit,
+    repository: StudyRepository,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val dark = LocalIsDark.current
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    var webRequest by remember { mutableStateOf<ChaoxingWebPayload?>(null) }
 
-    val todos = remember(state.chaoxing, userPrefs.ignoredChaoxingCourses) {
-        ChaoxingParser.buildTodos(
-            works = state.chaoxing.works,
-            exams = state.chaoxing.exams,
-            ignoredCourses = userPrefs.ignoredChaoxingCourses,
+    DashboardPanel(
+        state = state,
+        userPrefs = userPrefs,
+        loading = state.chaoxingBusy,
+        settingsOpen = settingsOpen,
+        onSettingsOpenChange = onSettingsOpenChange,
+        onLogin = onLogin,
+        onRefresh = onRefresh,
+        onOpenItem = { url, title, downloadSubDir ->
+            // D3 + 考试安全模式拦截（`App.tsx:1916-1929`）
+            when {
+                url.isBlank() -> Unit
+                userPrefs.chaoxingExamSafeMode -> {
+                    android.widget.Toast.makeText(
+                        context,
+                        "考试安全模式已开启，请先关闭或点击右上角打开学习通 App",
+                        android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                else -> webRequest = ChaoxingWebPayload(url, title.ifBlank { "学习通任务" }, downloadSubDir)
+            }
+        },
+        onLaunchApp = { launchChaoxingApp(context) },
+        onToggleExamSafeMode = { enabled ->
+            scope.launch {
+                repository.setExamSafeMode(enabled)
+                android.widget.Toast.makeText(
+                    context,
+                    if (enabled) "已开启考试安全模式，学习通同步与无感续登已暂停" else "已关闭考试安全模式，恢复学习通同步",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        },
+        onToggleManualDone = { key -> scope.launch { prefs.toggleManualDoneTodo(key) } },
+        onRemoveManualDone = { key -> scope.launch { prefs.removeManualDoneTodo(key) } },
+        onSettingsChanged = { next ->
+            scope.launch {
+                prefs.setIgnoredChaoxingCourses(next.ignoredCourses)
+                prefs.setChaoxingAutoLoadActivities(next.autoLoadActivities)
+                prefs.setChaoxingAutoLoadProgress(next.autoLoadProgress)
+                prefs.setChaoxingHideNonTaskActivities(next.hideNonTaskActivities)
+                // 忽略清单或开关变化后，按需重拉一次活动/进度
+                if (next.autoLoadActivities) repository.refreshChaoxingActivities(force = true)
+                if (next.autoLoadProgress && !next.ignoredCourses.isEmpty()) repository.refreshChaoxingProgress(force = true)
+            }
+        },
+        onRemoveDownload = { id -> scope.launch { repository.removeChaoxingDownloadRecord(id) } },
+        onClearDownloads = { scope.launch { repository.clearChaoxingDownloadHistory() } },
+        onOpenDownload = { record ->
+            val opened = runCatching {
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(Uri.parse(record.uri), record.mimeType.ifBlank { "*/*" })
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(intent)
+            }.isSuccess
+            if (!opened) {
+                android.widget.Toast.makeText(context, "未找到可打开该文件的应用", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        },
+        onLogout = { scope.launch { repository.logoutChaoxing() } },
+        onLoadCourses = { scope.launch { repository.loadChaoxingCourses() } },
+        onLoadActivities = { force -> scope.launch { repository.refreshChaoxingActivities(force) } },
+        onLoadProgress = { force -> scope.launch { repository.refreshChaoxingProgress(force) } },
+    )
+
+    webRequest?.let { payload ->
+        ChaoxingWebViewDialog(
+            url = payload.url,
+            title = payload.title,
+            downloadSubDir = payload.downloadSubDir,
+            cookieJar = cookieJar,
+            onDismiss = { webRequest = null },
+            onDownloadSaved = { record ->
+                scope.launch { repository.addChaoxingDownloadRecord(record) }
+            },
         )
     }
+}
 
-    LazyColumn(
-        contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (state.chaoxingError != null) {
-            item {
-                AuthBannerCard(
-                    message = state.chaoxingError,
-                    buttonLabel = if (state.chaoxingAuthRequired) "去登录学习通" else "重试",
-                    onAction = if (state.chaoxingAuthRequired) onLogin else onRefresh,
-                )
-            }
-        }
+private data class ChaoxingWebPayload(
+    val url: String,
+    val title: String,
+    val downloadSubDir: String?,
+)
 
-        if (!state.chaoxing.loggedIn && todos.isEmpty() && state.chaoxing.courses.isEmpty()) {
-            item {
-                SolidCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("连接超星学习通", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ink)
-                        Text(
-                            "登录后本地自动抓取待交作业、在线考试与在修课程，凭据与会话仅保存在本机 Keystore。",
-                            fontSize = 13.sp,
-                            color = grey,
-                            lineHeight = 19.sp,
-                        )
-                        Button(
-                            onClick = onLogin,
-                            shape = RoundedCornerShape(CCRadius.Tile),
-                            colors = ButtonDefaults.buttonColors(containerColor = CCColor.Iris),
-                        ) {
-                            Text("登录学习通")
-                        }
-                    }
-                }
-            }
-        } else {
-            item {
-                val activeCount = todos.count { it.key !in userPrefs.manualDoneTodos }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "待办作业与考试（$activeCount）",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = grey,
-                    )
-                    TextButton(onClick = onRefresh, enabled = !state.chaoxingBusy) {
-                        Text(if (state.chaoxingBusy) "同步中…" else "同步最新")
-                    }
-                }
-            }
-
-            if (todos.isEmpty()) {
-                item {
-                    SolidCard(modifier = Modifier.fillMaxWidth()) {
-                        Box(Modifier.padding(20.dp)) {
-                            Text("当前没有待提交的学习通作业或考试", color = grey, fontSize = 14.sp)
-                        }
-                    }
-                }
-            } else {
-                items(todos, key = { it.key }) { todo ->
-                    val done = todo.key in userPrefs.manualDoneTodos
-                    SolidCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                runCatching {
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(todo.url)))
-                                }
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(
-                                onClick = { scope.launch { prefs.toggleManualDoneTodo(todo.key) } },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (done) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                                    contentDescription = "标记完成",
-                                    tint = if (done) CCColor.Available else grey,
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(
-                                    text = todo.title,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 15.sp,
-                                    color = if (done) grey else ink,
-                                    textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
-                                )
-                                Text(
-                                    text = listOfNotNull(
-                                        if (todo.kind == "exam") "考试" else "作业",
-                                        todo.course.takeIf(String::isNotBlank),
-                                        todo.status.takeIf(String::isNotBlank),
-                                    ).joinToString(" · "),
-                                    fontSize = 12.5.sp,
-                                    color = grey,
-                                )
-                            }
-                            if (todo.timeText.isNotBlank()) {
-                                Surface(
-                                    color = if (todo.urgent && !done) CCColor.RoseTint else CCColor.Chip,
-                                    shape = RoundedCornerShape(CCRadius.Full),
-                                ) {
-                                    Text(
-                                        text = todo.timeText,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (todo.urgent && !done) CCColor.RoseInk else grey,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (state.chaoxing.courses.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "在修课程（${state.chaoxing.courses.size}）",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = grey,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-                items(state.chaoxing.courses, key = { "${it.courseId}_${it.clazzId}" }) { course ->
-                    val ignored = course.courseName in userPrefs.ignoredChaoxingCourses
-                    SolidCard(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(course.courseName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = ink)
-                                if (course.teacherName.isNotBlank()) {
-                                    Text(course.teacherName, fontSize = 12.5.sp, color = grey)
-                                }
-                            }
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        val next = userPrefs.ignoredChaoxingCourses.toMutableSet()
-                                        if (!next.add(course.courseName)) next.remove(course.courseName)
-                                        prefs.setIgnoredChaoxingCourses(next)
-                                    }
-                                },
-                            ) {
-                                Text(if (ignored) "已屏蔽待办" else "屏蔽待办")
-                            }
-                        }
-                    }
-                }
-            }
-        }
+/** 打开学习通 App（`App.tsx:1931-1936` 的 `launchApp('com.chaoxing.mobile')`）。 */
+private fun launchChaoxingApp(context: android.content.Context) {
+    val intent = context.packageManager.getLaunchIntentForPackage("com.chaoxing.mobile")
+    if (intent == null) {
+        android.widget.Toast.makeText(context, "未检测到「学习通」App，请先安装后再试", android.widget.Toast.LENGTH_SHORT).show()
+    } else {
+        runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }
 

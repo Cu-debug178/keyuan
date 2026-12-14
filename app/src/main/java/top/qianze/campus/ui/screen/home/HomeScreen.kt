@@ -119,6 +119,12 @@ fun HomeScreen(
     state: HomeUiState,
     refresh: () -> Unit,
     study: () -> Unit,
+    /**
+     * D13：首页两个考试入口（左上考试胶囊 `Home.tsx:915-932` + 考试倒计时卡 `Home.tsx:1440-1462`）
+     * 都进入考试页（`App.tsx:2756` 的 `onExam={() => setSub('exam')}`）。
+     * null = 不渲染胶囊，考试卡回退到 [study]。
+     */
+    onOpenExam: (() -> Unit)? = null,
     /** (教学楼名?, 校区 id)。默认忽略两个参数直接进学习页（`Home.tsx:2311` 的 `onOpenClassrooms`） */
     onOpenClassrooms: (String?, String) -> Unit = { _, _ -> study() },
     notices: () -> Unit,
@@ -548,6 +554,8 @@ fun HomeScreen(
                 onFocusClass = { sheetOpen = true },
                 onOpenNotices = notices,
                 onOpenDashboard = study,
+                exam = state.exam,
+                onOpenExam = onOpenExam,
                 // 参考站 `Home.tsx:821-847` 右上角工具列三颗圆钮
                 refreshing = chargeFeed.busy,
                 onRefresh = refresh,
@@ -785,7 +793,7 @@ fun HomeScreen(
 
                 // 6. 考试倒计时（Home.tsx:1237-1261）
                 state.exam?.let { exam ->
-                    HomeExamCard(exam = exam, onClick = study)
+                    HomeExamCard(exam = exam, onClick = onOpenExam ?: study)
                 }
 
                 // 7. 通知卡（Home.tsx:1262-1299）
