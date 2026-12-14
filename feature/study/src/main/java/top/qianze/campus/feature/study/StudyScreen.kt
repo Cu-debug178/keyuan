@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import top.qianze.campus.core.datastore.AppPrefs
 import top.qianze.campus.core.datastore.UserPreferences
+import top.qianze.campus.core.design.component.CCSegmentSize
+import top.qianze.campus.core.design.component.CCSegmented
 import top.qianze.campus.core.design.component.ScreenHeader
 import top.qianze.campus.core.design.component.SolidCard
 import top.qianze.campus.core.design.theme.LocalIsDark
@@ -289,10 +291,13 @@ private fun ScheduleTabContent(
                                     },
                                 ) { Text("设为本周") }
                             }
-                            FilterChip(
-                                selected = weekMode,
-                                onClick = { weekMode = !weekMode },
-                                label = { Text(if (weekMode) "周视图" else "日视图") },
+                            // 课表视图：日 / 周（参考端 `Schedule.tsx:281` 的 LiquidSegmented，size=sm）
+                            CCSegmented(
+                                options = listOf("day" to "日", "week" to "周"),
+                                selected = if (weekMode) "week" else "day",
+                                onSelect = { weekMode = it == "week" },
+                                modifier = Modifier.width(96.dp),
+                                size = CCSegmentSize.Sm,
                             )
                         }
                     }
@@ -654,13 +659,14 @@ private fun ClassroomsTabContent(
                 SolidCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf(0 to "今天", 1 to "明天", 2 to "后天").forEach { (off, lbl) ->
-                                FilterChip(
-                                    selected = dateOffset == off,
-                                    onClick = { dateOffset = off },
-                                    label = { Text(lbl) },
-                                )
-                            }
+                            // 日期选择：今天 / 明天 / 后天（参考端 `Classrooms.tsx:297` 的 LiquidSegmented，size=sm）
+                            CCSegmented(
+                                options = listOf(0 to "今天", 1 to "明天", 2 to "后天"),
+                                selected = dateOffset,
+                                onSelect = { dateOffset = it },
+                                modifier = Modifier.width(196.dp),
+                                size = CCSegmentSize.Sm,
+                            )
                         }
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),

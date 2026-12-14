@@ -29,7 +29,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -69,6 +68,8 @@ import top.qianze.campus.core.design.component.CCIconButton
 import top.qianze.campus.core.design.component.CCEmpty
 import top.qianze.campus.core.design.component.CCPageHeader
 import top.qianze.campus.core.design.component.CCPrimaryButton
+import top.qianze.campus.core.design.component.CCSegmentSize
+import top.qianze.campus.core.design.component.CCSegmented
 import top.qianze.campus.core.design.component.SolidCard
 import top.qianze.campus.core.design.component.clickableNoRipple
 import top.qianze.campus.core.design.icon.CCIcons
@@ -622,9 +623,18 @@ fun ChargerListScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("排序", fontSize = 12.sp, color = grey)
-                        SortChip("距离", sort == ChargeCore.SortMode.DISTANCE) { sort = ChargeCore.SortMode.DISTANCE }
-                        SortChip("空闲数", sort == ChargeCore.SortMode.FREE) { sort = ChargeCore.SortMode.FREE }
-                        SortChip("已充时长", sort == ChargeCore.SortMode.ELAPSED) { sort = ChargeCore.SortMode.ELAPSED }
+                        // 排序方式：参考端 `ChargersPage.tsx:1678` 的 LiquidSegmented（size=sm）
+                        CCSegmented(
+                            options = listOf(
+                                ChargeCore.SortMode.DISTANCE to "距离",
+                                ChargeCore.SortMode.FREE to "空闲数",
+                                ChargeCore.SortMode.ELAPSED to "已充时长",
+                            ),
+                            selected = sort,
+                            onSelect = { sort = it },
+                            modifier = Modifier.width(204.dp),
+                            size = CCSegmentSize.Sm,
+                        )
                         // 「定位测距」按钮（`ChargersPage.tsx:1685-1698`）：调用方未提供时整块不渲染
                         if (onLocate != null) {
                             FilterChip(
@@ -1047,11 +1057,18 @@ private fun StationDetailScreenV2(
                 }
                 if (dual) {
                     item {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ZoneChip("全部区域", zoneTab == "all") { zoneTab = "all" }
-                            ZoneChip("北侧区", zoneTab == "north") { zoneTab = "north" }
-                            ZoneChip("南侧区", zoneTab == "south") { zoneTab = "south" }
-                        }
+                        // 方位筛选：参考端 `ChargersPage.tsx:892` 的 LiquidSegmented（size=sm）
+                        CCSegmented(
+                            options = listOf(
+                                "all" to "全部区域",
+                                "north" to "北侧区",
+                                "south" to "南侧区",
+                            ),
+                            selected = zoneTab,
+                            onSelect = { zoneTab = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            size = CCSegmentSize.Sm,
+                        )
                     }
                 }
                 items(visible, key = { "${it.stationId}:${it.connectors.firstOrNull()?.connectorId ?: ""}" }) { device ->
@@ -1719,21 +1736,6 @@ private fun LegendDot(color: Color, text: String) {
         Box(Modifier.size(6.dp).clip(CircleShape).background(color))
         Text(text, fontSize = 10.5.sp, color = if (dark) CCDarkColor.Slate else CCColor.Slate)
     }
-}
-
-@Composable
-private fun ZoneChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(selected = selected, onClick = onClick, label = { Text(label, fontSize = 12.sp) })
-}
-
-@Composable
-private fun SortChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label, fontSize = 12.sp) },
-        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = CCColor.IrisTint),
-    )
 }
 
 @Composable

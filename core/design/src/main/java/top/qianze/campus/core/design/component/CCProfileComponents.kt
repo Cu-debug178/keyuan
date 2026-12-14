@@ -26,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -36,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import top.qianze.campus.core.design.icon.CCIcons
+import top.qianze.campus.core.design.theme.GlassVisuals
+import top.qianze.campus.core.design.theme.LocalGlassMode
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
@@ -146,11 +149,14 @@ fun <T> CCActionSheet(
 ) {
     if (!open) return
     val dark = LocalIsDark.current
+    val glassMode = LocalGlassMode.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val card = if (dark) Color(0xF0241A26) else Color(0xEBFFFFFF)
+    val card = GlassVisuals.sheetBackground(glassMode, dark)
     val activeBg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint
     val activeFg = if (dark) CCDarkColor.Iris else CCColor.Iris
+    val refraction = GlassVisuals.drawsGlow(glassMode)
+    val sheetShape = RoundedCornerShape(28.dp)
 
     Dialog(
         onDismissRequest = onClose,
@@ -162,15 +168,26 @@ fun <T> CCActionSheet(
                 .padding(horizontal = 12.dp, vertical = 24.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 460.dp)
-                    .clip(RoundedCornerShape(28.dp))
-                    .background(card)
-                    .border(1.dp, if (dark) Color(0x1FFFFFFF) else Color(0x140F172A), RoundedCornerShape(28.dp))
-                    .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
-            ) {
+            Box {
+                // 折射档：抽屉背后叠一层模糊光晕（sheet 的「液态折射」近似），lite 档不画
+                if (refraction) {
+                    Box(
+                        modifier = Modifier
+                            .matchParentSize()
+                            .blur(14.dp)
+                            .clip(sheetShape)
+                            .background(if (dark) Color(0x66FFFFFF) else Color(0x99FFFFFF)),
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 460.dp)
+                        .clip(sheetShape)
+                        .background(card)
+                        .border(1.dp, if (dark) Color(0x1FFFFFFF) else Color(0x140F172A), sheetShape)
+                        .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
+                ) {
                 Box(
                     Modifier
                         .padding(bottom = 10.dp)
@@ -246,6 +263,7 @@ fun <T> CCActionSheet(
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -260,19 +278,46 @@ fun CCFloatingCta(
     enabled: Boolean = true,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
+    val glassMode = LocalGlassMode.current
+    val shape = RoundedCornerShape(CCRadius.Full)
+    val refraction = GlassVisuals.ctaGlows(glassMode)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
-            .clip(RoundedCornerShape(CCRadius.Full))
+            .then(
+                if (enabled && refraction) {
+                    Modifier.androidxShadow(CCShadow.IrisElevation, shape, CCShadow.IrisFloatColor)
+                } else if (enabled) {
+                    Modifier.androidxShadow(4.dp, shape, CCShadow.IrisFloatColor)
+                } else Modifier
+            )
+            .clip(shape)
             .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
             .then(
-                if (enabled) Modifier.androidxShadow(CCShadow.IrisElevation, RoundedCornerShape(CCRadius.Full), CCShadow.IrisFloatColor)
-                else Modifier,
+                // 折射档：顶部叠一层模糊高光（「湿润」反光），lite 档为纯品牌渐变
+                if (refraction) {
+                    Modifier.border(
+                        1.dp,
+                        Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color.Transparent)),
+                        shape,
+                    )
+                } else Modifier
             )
             .clickableNoRipple(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
+        if (refraction) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .padding(horizontal = 28.dp)
+                    .blur(8.dp)
+                    .background(Color(0x33FFFFFF), shape),
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
                 Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))

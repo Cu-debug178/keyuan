@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -34,6 +35,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.qianze.campus.core.design.theme.GlassVisuals
+import top.qianze.campus.core.design.theme.LocalGlassMode
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
@@ -89,6 +92,7 @@ fun GlassTabBar(
     modifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
+    val glassMode = LocalGlassMode.current
     val shape = RoundedCornerShape(CCRadius.Full)
 
     // 底栏可用宽度 = min(屏幕宽 - 2×16dp, 440dp)
@@ -104,9 +108,10 @@ fun GlassTabBar(
         label = "tab-indicator",
     )
 
-    val bg = if (dark) CCDarkColor.BackdropNav else CCGlass.Background
-    val borderColor = if (dark) CCDarkColor.BackdropNavBorder else CCGlass.Border
+    val bg = GlassVisuals.tabBarBackground(glassMode, dark)
+    val borderColor = GlassVisuals.tabBarBorder(glassMode, dark)
     val shadowColor = if (dark) CCDarkColor.BackdropNavShadow else CCGlass.ShadowColor
+    val refraction = GlassVisuals.drawsGlow(glassMode)
 
     Box(
         modifier = modifier
@@ -122,24 +127,44 @@ fun GlassTabBar(
             .border(width = 1.dp, color = borderColor, shape = shape)
             .padding(CCGlass.Padding),
     ) {
+        // ---- 折射档：底栏下层叠一层模糊光晕（glassMode 生效路径之一）----
+        // 放在最底层，不遮挡滑块与按钮的可点击区域；lite 档整段不渲染。
+        if (refraction) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .blur(10.dp)
+                    .clip(shape)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                if (dark) CCDarkColor.TabPillTop else CCGlass.InnerHighlight,
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+        }
+
         // ---- 选中滑块（在按钮下层）----
+        val indicatorBrush = when {
+            !GlassVisuals.tabIndicatorIsGradient(glassMode) ->
+                // lite 档：实心白（或深色实心），不加渐变折射
+                androidx.compose.ui.graphics.SolidColor(if (dark) CCDarkColor.TabPillTop else Color(0xFFF8F9FE))
+            dark -> Brush.verticalGradient(
+                listOf(CCDarkColor.TabPillTop, CCDarkColor.TabPillBottom),
+            )
+            else -> Brush.verticalGradient(
+                listOf(CCColor.TabPillTop, CCColor.TabPillBottom),
+            )
+        }
         Box(
             modifier = Modifier
                 .offset(x = indicatorOffset)
                 .width(slotWidth)
                 .height(CCGlass.ButtonHeight)
                 .clip(shape)
-                .background(
-                    if (dark) {
-                        Brush.verticalGradient(
-                            listOf(CCDarkColor.TabPillTop, CCDarkColor.TabPillBottom),
-                        )
-                    } else {
-                        Brush.verticalGradient(
-                            listOf(CCColor.TabPillTop, CCColor.TabPillBottom),
-                        )
-                    }
-                )
+                .background(indicatorBrush)
                 .border(
                     width = 1.dp,
                     color = if (dark) CCDarkColor.TabPillBorder else CCColor.TabPillBorder,
@@ -147,19 +172,21 @@ fun GlassTabBar(
                 ),
         )
 
-        // ---- 顶部内高光：inset 0 1.5px 1px rgba(255,255,255,.96) ----
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 22.dp)
-                .height(1.5.dp)
-                .background(
-                    Brush.horizontalGradient(
-                        listOf(Color.Transparent, CCGlass.InnerHighlight, Color.Transparent),
+        // ---- 顶部内高光：inset 0 1.5px 1px rgba(255,255,255,.96)（仅折射档）----
+        if (GlassVisuals.drawsInnerHighlight(glassMode)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp)
+                    .height(1.5.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color.Transparent, CCGlass.InnerHighlight, Color.Transparent),
+                        ),
                     ),
-                ),
-        )
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),

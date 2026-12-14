@@ -127,12 +127,40 @@ val LocalCapability = staticCompositionLocalOf<Any?> { null }
 /** 当前是否深色 —— 供需要按主题取色的组件（如玻璃底栏）读取，避免各自调 isSystemInDarkTheme。 */
 val LocalIsDark = staticCompositionLocalOf { false }
 
+/**
+ * 液态玻璃质感两档 —— 对应参考端 `glass-mode.ts` 的 `GlassMode`
+ * （`refraction` / `lite`）。
+ *
+ * - `REFRACTION`：折射档。玻璃组件用半透明白底 + 顶部内高光 + 选中胶囊渐变/
+ *   模糊光晕，观感更「湿」；
+ * - `LITE`：轻量档。同一批组件改为近乎实心的纯色（不加模糊、不加高光），
+ *   省电且低配机更稳。
+ *
+ * 为什么枚举定义在 `:core:design` 而不是复用 `:core:datastore.GlassMode`：
+ * 设计模块不依赖 datastore（依赖方向只能是 app → core）。两个枚举的 wire 值
+ * 一一对应，由 `MainActivity` 在注入时做映射。
+ */
+enum class GlassMode { REFRACTION, LITE }
+
+/**
+ * 当前玻璃质感档位。
+ *
+ * 这是让「外观与主题 → 液态玻璃质感」真正生效的唯一入口：所有玻璃组件
+ * （底栏 / 分段控件 / 底部抽屉 / 悬浮 CTA / 弹窗）都读它决定渲染分支。
+ * 默认折射档，与参考端 `glass-mode.ts` 的 DEFAULT_MODE 一致。
+ */
+val LocalGlassMode = staticCompositionLocalOf { GlassMode.REFRACTION }
+
 @Composable
 fun CampusChargeTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    glassMode: GlassMode = GlassMode.REFRACTION,
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(LocalIsDark provides darkTheme) {
+    CompositionLocalProvider(
+        LocalIsDark provides darkTheme,
+        LocalGlassMode provides glassMode,
+    ) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColors else LightColors,
             typography = CCTypography,

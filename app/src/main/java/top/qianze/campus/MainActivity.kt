@@ -9,14 +9,17 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import top.qianze.campus.core.datastore.GlassMode as PrefGlassMode
 import top.qianze.campus.core.datastore.ThemeMode
 import top.qianze.campus.core.datastore.UserPreferences
 import top.qianze.campus.core.design.theme.CampusChargeTheme
+import top.qianze.campus.core.design.theme.GlassMode
 import top.qianze.campus.ui.CampusChargeApp
 import java.lang.ref.WeakReference
 import kotlin.coroutines.resume
@@ -47,6 +50,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // SplashScreen 必须在 super.onCreate 之前安装，消费 Theme.CampusCharge.Launch
+        installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as Campus
@@ -60,7 +65,12 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            CampusChargeTheme(darkTheme = darkTheme) {
+            // DS-01：把持久化的玻璃质感档位注入 CompositionLocal，玻璃组件据此切换渲染分支
+            val glassMode = when (prefs.glassMode) {
+                PrefGlassMode.REFRACTION -> GlassMode.REFRACTION
+                PrefGlassMode.LITE -> GlassMode.LITE
+            }
+            CampusChargeTheme(darkTheme = darkTheme, glassMode = glassMode) {
                 CampusChargeApp()
             }
         }

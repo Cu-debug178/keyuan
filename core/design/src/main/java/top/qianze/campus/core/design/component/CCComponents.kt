@@ -1,10 +1,13 @@
 package top.qianze.campus.core.design.component
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,9 +23,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -32,10 +38,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.qianze.campus.core.design.icon.CCIcons
+import top.qianze.campus.core.design.theme.GlassMode
+import top.qianze.campus.core.design.theme.GlassVisuals
+import top.qianze.campus.core.design.theme.LocalGlassMode
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
 import top.qianze.campus.core.design.token.CCFontSize
+import top.qianze.campus.core.design.token.CCGlass
 import top.qianze.campus.core.design.token.CCMotion
 import top.qianze.campus.core.design.token.CCRadius
 import top.qianze.campus.core.design.token.CCShadow
@@ -316,11 +326,12 @@ fun CCSectionRow(
 }
 
 /**
- * 分段控件 —— 对应 `LiquidSegmented.tsx` 的 **lite 分支**（`lg-lite-seg`）。
+ * 分段控件 —— 对应参考端 `LiquidSegmented.tsx`，按 `LocalGlassMode` 走两条分支：
  *
- * > `LiquidSegmented` 有两条分支：`glassMode === 'refraction'` 走 WebGL 玻璃透镜，
- * > 否则走纯 CSS 的 `.lg-lite-seg`。Android 没有 WebGL 透镜引擎，
- * > 按 CONTRACT §7.3 的降级规则实现 lite 分支（这也是小程序端的做法）。
+ * - **REFRACTION（折射档）**：半透明白玻璃轨道 + 白→浅靛渐变选中胶囊 +
+ *   模糊光晕（`Modifier.blur`，低版本自动忽略）+ 顶部内高光，指示器 340ms 滑动；
+ * - **LITE（轻量档）**：`.lg-lite-seg` 原样 —— `rgba(15,23,42,.06)` 薄轨、
+ *   实心白胶囊 + 2dp 投影，指示器 160ms 滑动。
  *
  * ```css
  * .lg-lite-seg { display:inline-flex; align-items:center; gap:4px; width:100%;
@@ -346,8 +357,10 @@ fun <T> CCSegmented(
     size: CCSegmentSize = CCSegmentSize.Md,
 ) {
     val dark = LocalIsDark.current
-    val trackBg = if (dark) CCDarkColor.SegTrack else CCColor.SegTrack
-    val borderColor = if (dark) CCDarkColor.Hairline else CCColor.SegBorder
+    val glassMode = LocalGlassMode.current
+    val refraction = glassMode == GlassMode.REFRACTION
+    val trackBg = GlassVisuals.segmentedTrack(glassMode, dark)
+    val borderColor = GlassVisuals.segmentedBorder(glassMode, dark)
     val activeBg = if (dark) CCDarkColor.Card else CCColor.Card
     val activeFg = if (dark) CCDarkColor.Ink else CCColor.Ink
     val inactiveFg = if (dark) CCDarkColor.Grey else CCColor.Grey
@@ -361,26 +374,76 @@ fun <T> CCSegmented(
         CCSegmentSize.Md -> CCFontSize.SegMd
         CCSegmentSize.Lg -> CCFontSize.SegLg
     }
+    val trackShape = RoundedCornerShape(CCRadius.Full)
+    val index = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
+    val itemGap = 4.dp
 
-    Row(
+    BoxWithConstraints(
         modifier = modifier
-            .fillMaxWidth()
-            // 轨道 999px 胶囊；padding 4 后内胶囊自然是 999 的收缩形
-            .clip(RoundedCornerShape(CCRadius.Full))
+            .clip(trackShape)
             .background(trackBg)
-            .border(1.dp, borderColor, RoundedCornerShape(CCRadius.Full))
+            .border(1.dp, borderColor, trackShape)
             .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        options.forEach { (value, label) ->
-            val active = value == selected
+        val count = options.size.coerceAtLeast(1)
+        val innerWidth = maxWidth
+        val slotWidth = if (count == 1) innerWidth else (innerWidth - itemGap * (count - 1)) / count
+        val indicatorOffset by animateDpAsState(
+            targetValue = (slotWidth + itemGap) * index,
+            animationSpec = tween(durationMillis = GlassVisuals.segmentedAnimationMs(glassMode)),
+            label = "seg-indicator",
+        )
+
+        // 选中指示器：折射档用白→浅靛渐变 + 模糊光晕（玻璃透镜近似），轻量档是实心白胶囊
+        if (index in options.indices) {
+            if (refraction) {
+                // 光晕层：同形状渐变 + blur，低版本 blur 自动忽略，不影响布局
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorOffset)
+                        .width(slotWidth)
+                        .height(buttonHeight)
+                        .blur(if (dark) 10.dp else 8.dp)
+                        .clip(trackShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    if (dark) CCDarkColor.TabPillTop else CCColor.TabPillTop,
+                                    if (dark) CCDarkColor.TabPillBottom else CCColor.TabPillBottom,
+                                ),
+                            ),
+                        ),
+                )
+            }
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .offset(x = indicatorOffset)
+                    .width(slotWidth)
                     .height(buttonHeight)
-                    .clip(RoundedCornerShape(CCRadius.Full))
                     .then(
-                        if (active) {
+                        if (refraction) {
+                            Modifier
+                                .shadow(
+                                    elevation = 3.dp,
+                                    shape = trackShape,
+                                    ambientColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
+                                    spotColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
+                                )
+                                .clip(trackShape)
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            if (dark) CCDarkColor.TabPillTop else CCColor.TabPillTop,
+                                            if (dark) CCDarkColor.TabPillBottom else CCColor.TabPillBottom,
+                                        ),
+                                    ),
+                                )
+                                .border(
+                                    1.dp,
+                                    if (dark) CCDarkColor.TabPillBorder else CCColor.TabPillBorder,
+                                    trackShape,
+                                )
+                        } else {
                             // `.lg-lite-seg button.is-active { background: var(--surface);
                             //   color: var(--text); box-shadow: 0 2px 8px rgba(15,23,42,.08) }`
                             // 源码里 --surface 未定义（浏览器回退为 transparent，
@@ -389,22 +452,54 @@ fun <T> CCSegmented(
                             Modifier
                                 .shadow(
                                     elevation = 2.dp,
-                                    shape = RoundedCornerShape(CCRadius.Full),
+                                    shape = trackShape,
                                     ambientColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
                                     spotColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
                                 )
                                 .background(activeBg)
-                        } else Modifier
+                        },
+                    ),
+            )
+        }
+
+        // 折射档顶部内高光（refraction 专属，lite 不画）
+        if (GlassVisuals.drawsInnerHighlight(glassMode)) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp)
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color.Transparent, CCGlass.InnerHighlight, Color.Transparent),
+                        ),
+                    ),
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(itemGap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            options.forEach { (value, label) ->
+                val active = value == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(buttonHeight)
+                        .clip(trackShape)
+                        .clickablePressable(onClick = { if (!active) onSelect(value) }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        color = if (active) activeFg else inactiveFg,
+                        fontSize = fontSize,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                     )
-                    .clickablePressable(onClick = { if (!active) onSelect(value) }),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    color = if (active) activeFg else inactiveFg,
-                    fontSize = fontSize,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                )
+                }
             }
         }
     }

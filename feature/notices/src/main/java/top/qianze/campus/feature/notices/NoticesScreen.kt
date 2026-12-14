@@ -62,6 +62,8 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import top.qianze.campus.core.datastore.AppPrefs
 import top.qianze.campus.core.datastore.UserPreferences
+import top.qianze.campus.core.design.component.CCSegmentSize
+import top.qianze.campus.core.design.component.CCSegmented
 import top.qianze.campus.core.design.component.ScreenHeader
 import top.qianze.campus.core.design.component.SolidCard
 import top.qianze.campus.core.design.theme.LocalIsDark
@@ -161,38 +163,48 @@ fun NoticesScreen(
 
             Spacer(Modifier.height(8.dp))
 
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val baseChips = listOf(
-                    "all" to "全部",
-                    "unread" to if (unreadCount > 0) "未读 ($unreadCount)" else "未读",
-                    "school" to "全校通知",
-                    "jwc" to "教务处",
-                    "news" to "校园新闻",
-                )
-                baseChips.forEach { (id, label) ->
-                    FilterChip(
-                        selected = filter == id,
-                        onClick = { filter = id },
-                        label = { Text(label) },
-                    )
+            // 通知来源分组：参考端 `Subs.tsx` 的 notice-channels，用 LiquidSegmented 承载
+            // 核心来源（全部 / 未读 / 教务处 / 全校 / 新闻）；订阅学院动态较多，保留 chip 行。
+            val coreChannels = listOf(
+                "all" to "全部",
+                "unread" to if (unreadCount > 0) "未读 $unreadCount" else "未读",
+                "jwc" to "教务处",
+                "school" to "全校",
+                "news" to "新闻",
+            )
+            val activeChannel = if (coreChannels.any { it.first == filter }) filter else "all"
+            CCSegmented(
+                options = coreChannels,
+                selected = activeChannel,
+                onSelect = { filter = it },
+                modifier = Modifier.fillMaxWidth(),
+                size = CCSegmentSize.Sm,
+            )
+
+            if (subscribedColleges.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    subscribedColleges.forEach { col ->
+                        FilterChip(
+                            selected = filter == col.id,
+                            onClick = { filter = col.id },
+                            label = { Text(col.shortName) },
+                        )
+                    }
                 }
-                subscribedColleges.forEach { col ->
-                    FilterChip(
-                        selected = filter == col.id,
-                        onClick = { filter = col.id },
-                        label = { Text(col.shortName) },
-                    )
+            }
+
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { showCollegePicker = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("订阅学院 (${subscribedColleges.size}/5)")
                 }
-                FilterChip(
-                    selected = false,
-                    onClick = { showCollegePicker = true },
-                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    label = { Text("订阅学院 (${subscribedColleges.size}/5)") },
-                )
             }
         }
 
