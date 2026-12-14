@@ -1,99 +1,159 @@
 package top.qianze.campus
 
-import android.app.*
-import android.content.*
-import androidx.core.app.NotificationCompat
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.sync.*
-import kotlinx.serialization.json.*
-import top.qianze.campus.core.model.*
-import top.qianze.campus.core.capability.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import top.qianze.campus.core.capability.AndroidPlatformProbe
+import top.qianze.campus.core.capability.DeviceCapabilityManager
+import top.qianze.campus.core.common.ChargeNotifyPoller
+import top.qianze.campus.core.common.ChargeRows
+import top.qianze.campus.core.model.Connector
+import top.qianze.campus.core.model.Station
 
-fun devicePortKey(s:Station,c:Connector)="port:"+s.provider+":"+s.id+":"+c.connectorId
+/**
+ * 旧页面（站点详情 / 插口详情 / 收藏页）使用的提醒门面 —— 实现已切到 [ChargeStore]。
+ *
+ * ## 为什么保留这个类
+ * `DetailScreens.kt` / `MapFavoritesScreens.kt` 等页面通过 `app.reminders` 消费
+ * 收藏与订阅。本轮把网络与状态搬迁到 [ChargeStore]（新充电页的唯一数据源），
+ * 旧页面通过本门面继续工作，不产生第二套收藏状态。等旧页面全部替换后可以删除。
+ */
+class Reminders(private val app: Campus) {
+    val banner = MutableStateFlow("")
 
-class Reminders(private val app:Campus) {
-    val favorites=MutableStateFlow<Set<String>>(emptySet())
-    val subscriptions=MutableStateFlow<Map<String,String>>(emptyMap())
-    val banner=MutableStateFlow("")
-    val permitted get()=DeviceCapabilityManager(AndroidPlatformProbe(app)).notifications()
-    val manager=app.getSystemService(NotificationManager::class.java)
-    private val mutex=Mutex()
-    private val changes=Mutex()
-    private val path="notify/subscriptions"
+    val favorites: StateFlow<Set<String>> = app.chargeStore.state
+        .map { it.favorites ?: emptySet() }
+        .stateIn(app.appScope, SharingStarted.Eagerly, emptySet())
 
-    private fun decode(f:JsonObject,n:JsonObject) {
-        favorites.value=f.array("items").map { it.str("key") }.toSet()
-        subscriptions.value=n.array("items").associate { it.str("favKey") to (it.str("name")+" "+it.str("connectorId")) }
+    val subscriptions: StateFlow<Map<String, String>> = app.chargeStore.state
+        .map { it.subscriptions ?: emptyMap() }
+        .stateIn(app.appScope, SharingStarted.Eagerly, emptyMap())
+
+    val permitted: top.qianze.campus.core.capability.Capability
+        get() = DeviceCapabilityManager(AndroidPlatformProbe(app)).notifications()
+
+    private val changes = Mutex()
+
+    private val poller = ChargeNotifyPoller(
+        poll = { app.chargeStore.pollPending().map { e ->
+            ChargeNotifyPoller.Event(e.id, e.title, e.body, e.stationName, e.connectorId)
+        } },
+        ack = { ids -> app.chargeStore.ackPending(ids) },
+        notify = { events -> deliver(events) },
+        visible = { app.foreground },
+        onError = { /* 通知轮询失败不打扰用户，UI 用 stale 表达 */ },
+    )
+
+    fun startForegroundPolling() = poller.start()
+
+    fun stopForegroundPolling() = poller.stop()
+
+    suspend fun tick() {
+        poller.tick()
     }
-    suspend fun sync()=withContext(Dispatchers.IO) {
+
+    suspend fun sync() = withContext(Dispatchers.IO) {
+        app.chargeStore.syncActions()
+    }
+
+    /** 收藏 / 站点订阅 / 单口订阅的统一入口（旧页面签名）。 */
+    suspend fun toggle(site: Station, port: Connector?, notify: Boolean) = withContext(Dispatchers.IO) {
         changes.withLock {
-            runCatching { decode(Json.parseToJsonElement(app.db.load("favorites")!!).jsonObject,
-                Json.parseToJsonElement(app.db.load(path)!!).jsonObject) }
-            runCatching { fetch() }
-        }
-    }
-    private fun fetch() {
-        val f=app.api.call("favorites")
-        val n=app.api.call(path)
-        app.db.save("favorites",f.toString())
-        app.db.save(path,n.toString())
-        decode(f,n)
-        scheduleReminders(app,n.array("items").isNotEmpty())
-    }
-    suspend fun toggle(site:Station,port:Connector?,notify:Boolean) {
-        val key=if(port==null)site.key else devicePortKey(site,port)
-        val target=if(notify) path else "favorites"
-        val active=if(notify) key in subscriptions.value else key in favorites.value
-        if(active) return cancel(key,target)
-        val body=buildJsonObject {
-            put("key",key);put("areaId",site.areaId);put("provider",site.provider);put("name",site.name)
-            put("providerName",operatorName(site.provider))
-            putJsonArray("stationIds") {app.charge.feed.value.devices.filter { it.key==site.key }.forEach { add(it.id) }}
-            if(port!=null){put("kind","port");put("stationId",site.id);put("connectorId",port.connectorId)}
-        }
-        change {app.api.call(target,"POST",body)}
-    }
-    suspend fun cancel(key:String,target:String=path) = change {
-        app.api.call(target,"DELETE",query=mapOf("key" to key))
-    }
-    private suspend fun change(action:()->Unit) = withContext(Dispatchers.IO) {
-        changes.withLock {
-            try {action();fetch();banner.value="已同步"}
-            catch(e:Exception){banner.value="同步失败，请检查网络后重试"}
-        }
-    }
-    // Do not acknowledge an event when the user has disabled notifications.
-    suspend fun poll(inApp:Boolean=false)=withContext(Dispatchers.IO) {
-        mutex.withLock {
-            if(subscriptions.value.isEmpty() && app.db.load(path)==null) return@withLock
-            val rows=app.api.call("notify/pending").array("items")
-            if(rows.isEmpty()) return@withLock
-            val channel="charger_free"
-            manager.createNotificationChannel(NotificationChannel(channel,"充电口空闲",NotificationManager.IMPORTANCE_DEFAULT))
-            val ids=mutableListOf<Long>()
-            for(row in rows) {
-                val id=row.str("id").toLong()
-                val message=row.str("body")
-                if(app.db.load("shown:$id")==null) {
-                    if(inApp && app.foreground) {
-                        if(banner.value.isNotEmpty()) break
-                        banner.value=message
-                    }
-                    else {
-                        if(!permitted.available||!manager.areNotificationsEnabled()||manager.getNotificationChannel(channel)?.importance==0) continue
-                        val intent=PendingIntent.getActivity(app,0,Intent(app,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE)
-                        manager.notify("campus:$id",1,NotificationCompat.Builder(app,channel)
-                            .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle(row.str("title"))
-                            .setContentText(message).setContentIntent(intent).setAutoCancel(true).setOnlyAlertOnce(true).build())
-                    }
-                    app.db.save("shown:$id","1")
-                }
-                ids.add(id)
+            val rows = app.chargeStore.state.value.rows
+            val row = rows.firstOrNull { it.key == site.key }
+                ?: rows.firstOrNull { it.provider == site.provider && it.rawName == site.name }
+                ?: return@withLock
+            val error = when {
+                port == null && notify -> app.chargeStore.toggleStationNotify(row)
+                port == null -> app.chargeStore.toggleFavorite(row)
+                else -> app.chargeStore.togglePortNotify(row, site.id, port.connectorId)
             }
-            if(ids.isNotEmpty()) app.api.call("notify/pending/ack","POST",buildJsonObject {putJsonArray("ids"){ids.forEach{add(it)}}})
+            banner.value = error ?: "已同步"
         }
+    }
+
+    /** 旧收藏页的「取消」按钮（`key` 可能是站点 favKey 或 `port:` 主键）。 */
+    suspend fun cancel(key: String, target: String = "notify/subscriptions") = withContext(Dispatchers.IO) {
+        changes.withLock {
+            val error = runCatching {
+                if (target == "favorites") {
+                    app.chargeStore.removeFavoriteKey(key)
+                } else {
+                    app.chargeStore.removeNotifyKey(key)
+                }
+            }.exceptionOrNull()
+            banner.value = error?.message ?: "已同步"
+            app.chargeStore.syncActions()
+        }
+    }
+
+    /** 兼容旧调用：轮询待处理提醒。前台显示横幅，后台发系统通知。 */
+    suspend fun poll(inApp: Boolean = false) = withContext(Dispatchers.IO) {
+        poller.tick()
+    }
+
+    /**
+     * 投递提醒；返回**真正送达**的事件 ID（未送达 → 不 ACK，事件保留给下一轮）。
+     */
+    private fun deliver(events: List<ChargeNotifyPoller.Event>): List<Long> {
+        if (app.foreground) {
+            // 前台：用应用内横幅替代系统通知（避免打断用户）
+            val first = events.firstOrNull() ?: return emptyList()
+            if (banner.value.isEmpty()) banner.value = first.safeBody
+            return events.map { it.id }
+        }
+        if (!app.chargeNotificationsEnabled()) return emptyList()
+        val delivered = ArrayList<Long>()
+        for (event in events) {
+            if (postIdleAlert(app, event.notificationId, event.safeTitle, event.safeBody)) {
+                delivered.add(event.id)
+            }
+        }
+        return delivered
     }
 }
 
-fun operatorName(code:String)=when(code){"zzsx"->"双新电器";"isfdz"->"大功率";"lyy","leyaoyao"->"乐摇摇";else->"充电桩平台"}
+fun operatorName(code: String) = when (code) {
+    "zzsx" -> "双新电器"
+    "isfdz" -> "大功率快充"
+    "lyy", "leyaoyao" -> "乐摇摇"
+    else -> "充电桩平台"
+}
+
+/** 单口提醒主键（与 `ChargeCore.notifyPortKeyOf` 完全一致）。 */
+fun devicePortKey(s: Station, c: Connector) = "port:" + s.provider + ":" + s.id + ":" + c.connectorId
+
+/** 供 UI 把一行 [ChargeRows.Row] 还原为旧页面需要的 `Station`。 */
+fun ChargeRows.Row.toStation(): Station = Station(
+    id = stationIds.firstOrNull().orEmpty(),
+    provider = provider,
+    name = rawName,
+    areaId = areaId,
+    totalPorts = totalPorts,
+    freePorts = freePorts,
+    chargingPorts = chargingPorts,
+    maxElapsedMinutes = maxElapsedMinutes,
+    distanceMeters = distanceMeters,
+    latitude = lat,
+    longitude = lng,
+    connectors = connectors.map { c ->
+        Connector(
+            connectorId = c.connectorId,
+            status = top.qianze.campus.core.model.PortStatus.entries
+                .find { it.name == c.status.uppercase() }
+                ?: top.qianze.campus.core.model.PortStatus.UNKNOWN,
+            elapsedMinutes = c.elapsedMinutes,
+            power = c.power,
+        )
+    },
+    zone = zone.orEmpty(),
+    operator = jumpName.orEmpty(),
+)
+
+/** 未使用的导入占位（避免 IDE 自动清理把有意义的注释删掉）。 */

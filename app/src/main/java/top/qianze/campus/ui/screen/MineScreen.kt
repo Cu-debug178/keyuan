@@ -71,7 +71,15 @@ fun MineScreen(
     var showClearCampusConfirm by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf("") }
 
-    val deviceActive = remember(favorites, subs, statusNote) { app.api.hasDeviceToken() }
+    var deviceActive by remember { mutableStateOf(false) }
+    var deviceRevoked by remember { mutableStateOf(false) }
+    var deviceStateLoaded by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(statusNote) {
+        val state = runCatching { app.chargeStore.deviceState() }.getOrNull()
+        deviceActive = state?.activated == true
+        deviceRevoked = state?.revoked == true
+        deviceStateLoaded = state != null
+    }
 
     Column(
         modifier = Modifier
@@ -105,8 +113,12 @@ fun MineScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("校园充电", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = ink)
                         Text(
-                            text = "v${BuildConfig.VERSION_NAME} · " +
-                                if (deviceActive) "匿名设备已激活（Keystore 加密）" else "首次联网将自动注册匿名设备",
+                            text = "v${BuildConfig.VERSION_NAME} · " + when {
+                                deviceRevoked -> "匿名设备已吊销（可在下方重置）"
+                                deviceActive -> "匿名设备已激活（Keystore 加密）"
+                                deviceStateLoaded -> "匿名设备未激活"
+                                else -> "正在读取匿名设备状态…"
+                            },
                             fontSize = 12.sp,
                             color = grey,
                         )
@@ -118,7 +130,7 @@ fun MineScreen(
                     value = "轮换令牌 ›",
                     onClick = {
                         scope.launch {
-                            val ok = withContext(Dispatchers.IO) { runCatching { app.api.rotateToken() }.isSuccess }
+                            val ok = withContext(Dispatchers.IO) { runCatching { app.chargeStore.rotateDeviceToken() }.isSuccess }
                             statusNote = if (ok) "设备令牌已轮换，收藏与提醒不受影响" else "轮换失败，请检查网络连接"
                         }
                     },
@@ -263,7 +275,7 @@ fun MineScreen(
                     onClick = {
                         showResetDeviceConfirm = false
                         scope.launch {
-                            withContext(Dispatchers.IO) { app.api.revokeCurrent() }
+                            withContext(Dispatchers.IO) { runCatching { app.chargeStore.revokeDevice() } }
                             app.reminders.sync()
                             statusNote = "已注销旧匿名设备"
                         }

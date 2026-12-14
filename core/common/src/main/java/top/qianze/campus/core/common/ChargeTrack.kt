@@ -77,13 +77,26 @@ object ChargeTrack {
         val props: Map<String, Any>? = null,
     )
 
-    /** 批量上报体（`device` 只允许 android / ios / harmony，见 CONTRACT §9.1）。 */
+    /**
+     * 把 `Payload` 序列化为 `/api/v1/events` 请求体。
+     *
+     * 放在 companion 是因为 [eventJson] 是 private 顶层方法，外部只需要通过
+     * [Payload.toJson] 取 JSON。
+     */
     data class Payload(
         val deviceId: String,
         val device: String,
         val source: String,
         val events: List<Event>,
-    )
+    ) {
+        /** 序列化为 `/api/v1/events` 的请求体。 */
+        fun toJson(): JsonObject = buildJsonObject {
+            put("deviceId", deviceId)
+            put("device", device)
+            put("source", source)
+            put("events", buildJsonArray { events.forEach { add(eventJson(it)) } })
+        }
+    }
 
     /** 事件构造选项。 */
     data class Opts(
@@ -192,8 +205,7 @@ object ChargeTrack {
         }
     }
 
-    private fun eventJson(e: Event): JsonObject = buildJsonObject {
-        put("id", e.id)
+    private fun eventJson(e: Event): JsonObject = buildJsonObject {        put("id", e.id)
         put("name", e.name)
         put("at", e.at)
         e.page?.let { put("page", it) }

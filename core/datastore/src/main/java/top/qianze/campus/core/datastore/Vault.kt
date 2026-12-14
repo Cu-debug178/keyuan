@@ -92,6 +92,13 @@ class Vault(context: Context) {
     companion object {
         const val KEY_DEVICE_TOKEN = "device"
         const val KEY_DEVICE_UID = "device_uid"
+        /**
+         * 完整的匿名设备凭据 JSON（`{token,uid,userId,expiresAt}` 或 `{"revoked":true}`）。
+         *
+         * 旧的两把键（[KEY_DEVICE_TOKEN] / [KEY_DEVICE_UID]）只保留作迁移来源：
+         * 吊销终态必须与令牌一起原子持久化，拆成两把键会出现「令牌已清、终态没写」的窗口。
+         */
+        const val KEY_DEVICE_CREDENTIAL = "device_credential"
         const val KEY_EAMS_USER = "eams_user"
         const val KEY_EAMS_PASS = "eams_pass"
         const val KEY_CX_USER = "cx_user"

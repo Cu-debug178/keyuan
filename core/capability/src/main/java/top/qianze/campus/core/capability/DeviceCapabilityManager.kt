@@ -79,6 +79,15 @@ class AndroidPlatformProbe(private val context: Context) : PlatformProbe {
  */
 class DeviceCapabilityManager(private val probe: PlatformProbe) {
 
+    /**
+     * 当前 API level —— **唯一允许向业务层暴露版本号的地方**。
+     *
+     * 业务层只在「向原生插件传状态」这类必须带数值的场合使用它
+     * （例如 `ChargeLiveIsland.Status.sdkInt`），**不得**据此写 `if (sdkInt >= 36)` 分支：
+     * 能力判断必须走本类的具体能力方法。
+     */
+    fun sdkInt(): Int = probe.sdkInt
+
     companion object {
         // 系统 API 的引入版本。这些常量本身就是「版本存在性」的唯一事实源。
         private const val API_DYNAMIC_COLOR = 31

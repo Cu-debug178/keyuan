@@ -1,24 +1,20 @@
 package top.qianze.campus
 
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.coroutines.Dispatchers
+import top.qianze.campus.core.common.ChargeRows
 import top.qianze.campus.core.common.campusPoint
-import top.qianze.campus.core.common.distanceMeters
+import top.qianze.campus.core.common.distanceMeters as haversineMeters
 import top.qianze.campus.core.datastore.UserPreferences
 import top.qianze.campus.core.model.Connector
 import top.qianze.campus.core.model.PortStatus
 import top.qianze.campus.core.model.Station
 import top.qianze.campus.core.model.favKey
-import top.qianze.campus.core.network.HttpFailure
 import top.qianze.campus.feature.notices.NoticesUiState
 import top.qianze.campus.feature.study.BellSchedule
 import top.qianze.campus.feature.study.ChaoxingParser
@@ -37,35 +33,37 @@ import top.qianze.campus.widget.CampusGlanceWidget
 import java.time.LocalDate
 import java.time.LocalTime
 
-fun JsonObject.str(k: String) = this[k]?.jsonPrimitive?.contentOrNull.orEmpty()
-fun JsonObject.array(k: String) = (this[k] as? JsonArray).orEmpty().map { it.jsonObject }
 val Station.key get() = favKey(provider, name.ifEmpty { id }, areaId)
 
-fun decodeStations(items: List<JsonObject>) = items.map { s ->
-    val id = s.str("stationId")
-    require(id.isNotBlank())
-    Station(
-        id = id,
-        provider = s.str("provider"),
-        name = s.str("name").ifBlank { id },
-        areaId = s.str("areaId"),
-        totalPorts = s.str("totalPorts").toIntOrNull() ?: 0,
-        freePorts = s.str("freePorts").toIntOrNull() ?: 0,
-        chargingPorts = s.str("chargingPorts").toIntOrNull() ?: 0,
-        maxElapsedMinutes = s.str("maxElapsedMinutes").toIntOrNull(),
-        distanceMeters = s.str("distanceMeters").toDoubleOrNull(),
-        latitude = s.str("lat").toDoubleOrNull(),
-        longitude = s.str("lng").toDoubleOrNull(),
-        connectors = s.array("connectors").map { c ->
+fun ChargeRows.DeviceRow.toStation(userLocation: Pair<Double, Double>? = null): Station {
+    val statusOf = { s: String ->
+        PortStatus.entries.find { it.name == s.uppercase() } ?: PortStatus.UNKNOWN
+    }
+    val point = if (lat != null && lng != null) campusPoint(lng!!, lat!!) else null
+    return Station(
+        id = stationId,
+        provider = provider,
+        name = rawName.ifBlank { stationId },
+        areaId = areaId,
+        totalPorts = totalPorts ?: connectors.size,
+        freePorts = freePorts,
+        chargingPorts = chargingPorts,
+        maxElapsedMinutes = maxElapsedMinutes,
+        distanceMeters = distanceMeters ?: if (userLocation != null && point != null) {
+            haversineMeters(userLocation.first, userLocation.second, point.second, point.first)
+        } else null,
+        latitude = lat,
+        longitude = lng,
+        connectors = connectors.map { c ->
             Connector(
-                connectorId = c.str("connectorId"),
-                status = PortStatus.entries.find { it.name == c.str("status") } ?: PortStatus.UNKNOWN,
-                elapsedMinutes = c.str("elapsedMinutes").toIntOrNull(),
-                power = c.str("power").toDoubleOrNull(),
+                connectorId = c.connectorId,
+                status = statusOf(c.status),
+                elapsedMinutes = c.elapsedMinutes,
+                power = c.power,
             )
         },
-        zone = s.str("zone"),
-        operator = (s["jump"] as? JsonObject)?.str("name").orEmpty(),
+        zone = zone,
+        operator = jumpName.orEmpty(),
     )
 }
 
@@ -221,104 +219,39 @@ data class Feed(
     }
 }
 
+/**
+ * 旧页面（首页 / 地图 / 收藏）消费的 `Feed` 视图 —— **数据源已切到 [ChargeStore]**。
+ *
+ * 只是把 `ChargeStore.State` 翻译成旧的 `Feed` 形状，不再自己发网络请求。
+ * 新充电页直接读 [ChargeStore.state]，不走这层兼容视图。
+ */
 class Charging(private val app: Campus) {
-    val feed = MutableStateFlow(Feed())
+    private val location = MutableStateFlow<Pair<Double, Double>?>(null)
+
+    val feed: StateFlow<Feed> = combine(app.chargeStore.state, location) { state, loc ->
+        Feed(
+            devices = state.devices.map { it.toStation(loc) },
+            busy = state.loading,
+            error = state.error,
+            timestamp = state.updatedAt,
+        )
+    }.stateIn(app.appScope, SharingStarted.Eagerly, Feed())
 
     fun locate(lat: Double, lon: Double) {
-        feed.update { state ->
-            state.copy(
-                devices = state.devices.map { s ->
-                    if (s.latitude == null || s.longitude == null) {
-                        s
-                    } else {
-                        val point = campusPoint(s.longitude!!, s.latitude!!)
-                        s.copy(distanceMeters = distanceMeters(lat, lon, point.second, point.first))
-                    }
-                },
-            )
-        }
+        location.value = lat to lon
     }
 
-    suspend fun refresh() = withContext(Dispatchers.IO) {
-        if (feed.value.timestamp == 0L) {
-            runCatching {
-                val cache = Json.parseToJsonElement(app.db.load("stations") ?: return@runCatching).jsonObject
-                feed.value = Feed(
-                    devices = decodeStations(cache.array("items")),
-                    busy = true,
-                    error = "正在同步最新状态",
-                    timestamp = cache.str("saved").toLongOrNull() ?: 0L,
-                )
-            }
-        }
-        feed.update { it.copy(busy = true) }
-        try {
-            val raw = app.api.call("stations")
-            val time = System.currentTimeMillis()
-            val devices = decodeStations(raw.array("items"))
-            app.db.save("stations", JsonObject(raw + ("saved" to JsonPrimitive(time))).toString())
-            feed.value = Feed(devices, false, null, time)
-            CampusGlanceWidget.refreshAll(app)
-        } catch (e: Exception) {
-            val httpErr = e as? HttpFailure
-            // 错误原因优先级（CONTRACT §5.2 的 401/429 处理要求能给出可操作信息）：
-            //   1. 服务端给的 userMessage 原文（中文，最准）
-            //   2. 已知机器码 → 本地中文说明
-            //   3. 429 且带 Retry-After → 明确告诉用户还要等几秒
-            //   4. 兜底
-            val reason = when {
-                httpErr?.userMessage?.isNotBlank() == true -> httpErr.userMessage
-                httpErr?.status == 401 || httpErr?.code == "DEVICE_REVOKED" ->
-                    "设备授权已失效，请在「我的 → 匿名设备」重新注册"
-                httpErr?.status == 429 -> httpErr.retryAfterSec
-                    ?.let { "请求过于频繁，请 ${it} 秒后重试" }
-                    ?: "请求过于频繁，请稍后重试"
-                httpErr?.code == "DEVICE_RATE_LIMITED" -> "请求过于频繁，请稍后重试"
-                httpErr != null && httpErr.status >= 500 -> "服务器暂时不可用，请稍后重试"
-                e is java.io.IOException -> "网络连接异常，请检查网络后重试"
-                else -> "暂时无法获取充电状态"
-            }
-            feed.update { it.copy(busy = false, error = reason) }
-        }
+    suspend fun refresh() {
+        app.chargeStore.refresh()
+        CampusGlanceWidget.refreshAll(app)
     }
 
-    /**
-     * 拉单个站点的明细并合并进 [feed]。
-     *
-     * ## 为什么不能简单 `check(fresh.isNotEmpty())`
-     * 上一版：只要匹配为空就抛异常，且抛异常时**什么也不写**。问题是调用方
-     * 在进入详情页时会先渲染列表里的旧 `Station`；一旦后端某次返回的
-     * `name`/`provider` 有细微变化（例如多了空格、provider 大小写不同），
-     * 匹配失败就抛异常 —— 用户看到的是明细页一直停在旧数据上，且错误被吞掉。
-     *
-     * 本版：
-     * 1. 先按 key 精确匹配；
-     * 2. 匹配不到时退回「按 provider + stationId」模糊匹配（应对 name 变更）；
-     * 3. 仍然匹配不到，**保留原有缓存不动**，并抛出带中文原因的异常让 UI 能提示；
-     * 4. 成功时只替换该站点，其余站点原样保留。
-     */
     suspend fun detail(site: Station) = withContext(Dispatchers.IO) {
-        val data = app.api.call("site", query = mapOf("name" to site.name, "provider" to site.provider))
-        val decoded = decodeStations(data.array("devices"))
-        // 1) 精确匹配
-        val exact = decoded.filter { it.key == site.key }
-        // 2) 容忍 name 漂移：同 provider 且同 stationId
-        val relaxed = if (exact.isEmpty()) {
-            decoded.filter {
-                it.provider == site.provider && it.id == site.id
-            }
-        } else {
-            emptyList()
+        val data = app.chargeStore.fetchSiteDetail(site.name, site.provider)
+        val devices = ChargeJson.devices(data.devices)
+        if (devices.isEmpty()) {
+            throw IllegalStateException("该站点暂时没有返回明细（${site.name}），已保留上次缓存")
         }
-        val fresh = exact.ifEmpty { relaxed }
-        if (fresh.isEmpty()) {
-            // 不清空缓存：抛给调用方展示，但 devices 保持原样
-            throw IllegalStateException(
-                "该站点暂时没有返回明细（${site.name}），已保留上次缓存",
-            )
-        }
-        feed.update { old ->
-            old.copy(devices = old.devices.filterNot { it.key == site.key } + fresh)
-        }
+        app.chargeStore.mergeDevices(devices)
     }
 }
