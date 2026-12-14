@@ -58,6 +58,15 @@ class StudyRepository(
     private val _state = MutableStateFlow(StudyUiState())
     val state: StateFlow<StudyUiState> = _state.asStateFlow()
 
+    /** 教室查询代次：切楼栋/日期后旧请求晚到时不覆盖新结果（C6，对齐 `Classrooms.tsx:149/167` 的 reqIdRef）。 */
+    private var classroomReqSeq = 0L
+
+    /** 切换楼栋/日期前先清空当天列表，避免闪上一栋的教室（C6）。 */
+    fun clearClassroomDay() {
+        classroomReqSeq += 1
+        _state.update { it.copy(classroomDay = null, classroomBusy = false, classroomError = null) }
+    }
+
     suspend fun loadCache() = withContext(Dispatchers.IO) {
         val savedCookies = vault.read(Vault.KEY_CAMPUS_COOKIES)
         if (!savedCookies.isNullOrBlank()) {
@@ -280,7 +289,7 @@ class StudyRepository(
         }
     }
 
-    suspend fun queryFreeClassrooms(campus: String, building: String, dateIso: String) = withContext(Dispatchers.IO) {
+    suspend fun queryFreeClassrooms(campus: String, building: String, dateIso: String, force: Boolean = false) = withContext(Dispatchers.IO) {
         val meta = _state.value.classroomMeta ?: return@withContext
         val token = vault.read(Vault.KEY_CLASSROOM_TOKEN).orEmpty()
         if (token.isBlank()) {
@@ -288,50 +297,75 @@ class StudyRepository(
             return@withContext
         }
         val cacheKey = "classroom:day:$campus|$building|$dateIso"
-        snapshots.load(cacheKey)?.let(::decodeClassroomDay)?.let { cached ->
-            _state.update { it.copy(classroomDay = cached) }
+        if (!force) {
+            snapshots.load(cacheKey)?.let(::decodeClassroomDay)?.let { cached ->
+                _state.update { it.copy(classroomDay = cached) }
+            }
         }
         val weekTuple = ClassroomParser.findWeekForDate(meta.weeks, dateIso) ?: return@withContext
         val (weekObj, weekday, _) = weekTuple
+        val reqId = ++classroomReqSeq
         _state.update { it.copy(classroomBusy = true, classroomError = null) }
         try {
             val headers = mapOf("X-Id-Token" to token, "Accept" to "application/json")
             val slotLists = coroutineScope {
                 ClassroomParser.SLOTS.map { slot ->
                     async {
-                        val qs = listOf(
-                            "current=1",
-                            "size=200",
-                            "campus=${enc(campus)}",
-                            "building=${enc(building)}",
-                            "roomType=-2",
-                            "classroom=-2",
-                            "seatCode=-2",
-                            "weekOfSemester=${enc(weekObj.weekOfSemester)}",
-                            "weekday=$weekday",
-                            "startUnit=${slot.startUnit}",
-                            "endUnit=${slot.endUnit}",
-                            "startDateOfWeek=${enc(weekObj.startDay)}",
-                            "endDateOfWeek=${enc(weekObj.endDay)}",
-                        ).joinToString("&")
-                        val resp = http.get("${ClassroomParser.ORIGIN}/api/idleclassroom/detail?$qs", headers)
-                        val payload = ClassroomParser.unwrapPayload(resp.body)
-                        if (payload.authError || resp.status == 401 || resp.status == 403) {
-                            throw SecurityException("AUTH_EXPIRED")
+                        // C8：分页拉全量（`classrooms.ts:565-600` 的 fetchSlotRecordsFast）——
+                        // 先拉第 1 页拿 pages，上限 6 页，剩余页并发补齐。
+                        fun pageUrl(page: Int): String {
+                            val qs = listOf(
+                                "current=$page",
+                                "size=200",
+                                "campus=${enc(campus)}",
+                                "building=${enc(building)}",
+                                "roomType=-2",
+                                "classroom=-2",
+                                "seatCode=-2",
+                                "weekOfSemester=${enc(weekObj.weekOfSemester)}",
+                                "weekday=$weekday",
+                                "startUnit=${slot.startUnit}",
+                                "endUnit=${slot.endUnit}",
+                                "startDateOfWeek=${enc(weekObj.startDay)}",
+                                "endDateOfWeek=${enc(weekObj.endDay)}",
+                            ).joinToString("&")
+                            return "${ClassroomParser.ORIGIN}/api/idleclassroom/detail?$qs"
                         }
-                        val records = (payload.data as? JsonObject)?.get("records") as? JsonArray ?: JsonArray(emptyList())
-                        ClassroomParser.parseRecordsArray(records)
+                        suspend fun fetchPage(page: Int): Pair<Int, List<RawClassroomRecord>> {
+                            val resp = http.get(pageUrl(page), headers)
+                            val payload = ClassroomParser.unwrapPayload(resp.body)
+                            if (payload.authError || resp.status == 401 || resp.status == 403) {
+                                throw SecurityException("AUTH_EXPIRED")
+                            }
+                            val obj = payload.data as? JsonObject
+                            val records = ClassroomParser.parseRecordsArray(
+                                obj?.get("records") as? JsonArray ?: JsonArray(emptyList()),
+                            )
+                            val pages = (obj?.get("pages")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 1).coerceAtLeast(1)
+                            return pages to records
+                        }
+                        val (pages, firstRecords) = fetchPage(1)
+                        val totalPages = pages.coerceAtMost(6)
+                        val all = firstRecords.toMutableList()
+                        if (totalPages > 1) {
+                            val rest = (2..totalPages).map { p -> async { fetchPage(p).second } }.awaitAll()
+                            rest.forEach { all += it }
+                        }
+                        all
                     }
                 }.awaitAll()
             }
             val merged = ClassroomParser.mergeDaySlots(slotLists, campus, building)
             val result = ClassroomDayResult(campus, building, dateIso, merged, System.currentTimeMillis())
             snapshots.save(cacheKey, encodeClassroomDay(result))
+            if (reqId != classroomReqSeq) return@withContext
             _state.update { it.copy(classroomDay = result, classroomBusy = false, classroomError = null) }
         } catch (_: SecurityException) {
+            if (reqId != classroomReqSeq) return@withContext
             vault.write(Vault.KEY_CLASSROOM_TOKEN, null)
             _state.update { it.copy(classroomBusy = false, classroomAuthRequired = true, classroomError = "空闲教室令牌已过期，请重新认证") }
         } catch (e: Exception) {
+            if (reqId != classroomReqSeq) return@withContext
             _state.update { it.copy(classroomBusy = false, classroomError = "空闲教室查询失败：${e.message ?: "请检查网络"}") }
         }
     }

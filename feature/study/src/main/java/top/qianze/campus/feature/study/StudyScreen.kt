@@ -3,6 +3,7 @@ package top.qianze.campus.feature.study
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -14,14 +15,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -30,7 +34,6 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -52,7 +55,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -91,6 +96,10 @@ fun StudyScreen(
     initialTab: StudyTab = StudyTab.SCHEDULE,
     /** 从首页「查空教室」进入时带上的校区名（「开元」/「西苑」），空串则用默认 */
     initialCampus: String = "",
+    /** 从首页选中楼栋进入时带上的楼栋名（C5），空串表示不指定 */
+    initialBuilding: String = "",
+    /** 点教室行 → 回首页 3D 地图定位楼栋（C4；参数是「校区 楼栋 教室」文本） */
+    onLocateBuilding: ((String) -> Unit)? = null,
 ) {
     val state by repository.state.collectAsState()
     val userPrefs by prefs.preferences.collectAsState(initial = UserPreferences())
@@ -101,6 +110,8 @@ fun StudyScreen(
 
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var authDialog by remember { mutableStateOf<CampusAuthTarget?>(null) }
+    var classroomSubtitle by remember { mutableStateOf("自习空教室查询") }
+    var classroomRefreshTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(Unit) {
         repository.loadCache()
@@ -123,16 +134,24 @@ fun StudyScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ScreenHeader(
-                    title = "学习",
-                    subtitle = state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } },
+                    title = if (activeTab == StudyTab.CLASSROOMS) "空闲教室" else "学习",
+                    subtitle = if (activeTab == StudyTab.CLASSROOMS) classroomSubtitle
+                    else state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } },
                 )
                 IconButton(
                     onClick = {
-                        scope.launch {
-                            when (activeTab) {
-                                StudyTab.SCHEDULE, StudyTab.EXAMS -> repository.refreshEams()
-                                StudyTab.CLASSROOMS -> repository.loadClassroomMeta()
-                                StudyTab.CHAOXING -> repository.refreshChaoxing()
+                        if (activeTab == StudyTab.CLASSROOMS) {
+                            val meta = repository.state.value.classroomMeta
+                            // C7：有 meta 时只重拉当天教室，不重置楼栋（`Classrooms.tsx:254-257`）
+                            if (meta == null) scope.launch { repository.loadClassroomMeta(initialCampus) }
+                            else classroomRefreshTick += 1
+                        } else {
+                            scope.launch {
+                                when (activeTab) {
+                                    StudyTab.SCHEDULE, StudyTab.EXAMS -> repository.refreshEams()
+                                    StudyTab.CHAOXING -> repository.refreshChaoxing()
+                                    StudyTab.CLASSROOMS -> Unit
+                                }
                             }
                         }
                     },
@@ -192,7 +211,11 @@ fun StudyScreen(
                 state = state,
                 repository = repository,
                 initialCampus = initialCampus,
+                initialBuilding = initialBuilding,
                 onLogin = { authDialog = CampusAuthTarget.CLASSROOM },
+                onLocateBuilding = onLocateBuilding,
+                onSubtitleChange = { classroomSubtitle = it },
+                refreshTick = classroomRefreshTick,
             )
             StudyTab.CHAOXING -> ChaoxingTabContent(
                 state = state,
@@ -572,188 +595,365 @@ private fun ExamsTabContent(
     }
 }
 
+/**
+ * 空闲教室面板 —— 与 [StudyScreen] 解耦，便于调试预览以合成数据渲染同一套真实界面。
+ *
+ * 所有数据动作都通过回调注入：正式路径由 [ClassroomsTabContent] 绑到
+ * [StudyRepository]；调试预览绑到内存假数据。
+ */
 @Composable
-private fun ClassroomsTabContent(
+fun ClassroomsPanel(
     state: StudyUiState,
-    repository: StudyRepository,
+    onQuery: (campus: String, building: String, date: String, force: Boolean) -> Unit,
+    onClearDay: () -> Unit,
+    onLoadMeta: (String) -> Unit,
     onLogin: () -> Unit,
     initialCampus: String = "",
+    initialBuilding: String = "",
+    onLocateBuilding: ((String) -> Unit)? = null,
+    onSubtitleChange: (String) -> Unit = {},
+    refreshTick: Int = 0,
 ) {
-    val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
-    var dateOffset by remember { mutableIntStateOf(0) }
-    val selectedDate = remember(dateOffset) { today.plusDays(dateOffset.toLong()).toString() }
-    var selectedSlot by remember { mutableIntStateOf(ClassroomParser.getDefaultSlotIndex()) }
+    val dateChoices = remember(today) { ClassroomBrowser.buildDateChoices(today) }
+    var dateChoice by remember { mutableIntStateOf(0) }
+    val selectedDate = dateChoices.getOrElse(dateChoice) { dateChoices[0] }.date
+    // C1：多选节次（至少保留一个、新增后升序；`Classrooms.tsx:194-203`）
+    var selectedSlots by remember { mutableStateOf(listOf(ClassroomParser.getDefaultSlotIndex())) }
+    var onlyLongFree by remember { mutableStateOf(false) }
+    var pickerOpen by remember { mutableStateOf(false) }
     var selectedBuilding by remember(state.classroomMeta) {
         mutableStateOf(state.classroomMeta?.buildings?.firstOrNull().orEmpty())
     }
-    // 从首页「查空教室」带校区进入：优先选中该校区（`App.tsx:2311-2313` 的 classroomInitCampus）
-    LaunchedEffect(state.classroomMeta, initialCampus) {
-        val meta = state.classroomMeta ?: return@LaunchedEffect
-        if (initialCampus.isBlank()) return@LaunchedEffect
-        if (meta.campus.contains(initialCampus)) {
-            val preferred = meta.buildings.firstOrNull { it.contains(initialCampus) }
-                ?: meta.buildings.firstOrNull()
-            if (preferred != null) selectedBuilding = preferred
-        }
-    }
+    var buildingApplied by remember { mutableStateOf(false) }
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
 
-    LaunchedEffect(state.classroomMeta?.campus, selectedBuilding, selectedDate) {
+    // C5：首页选中教学楼进入时优先匹配该楼栋，且只应用一次（`Classrooms.tsx:94-101/127-134`）
+    LaunchedEffect(state.classroomMeta, initialCampus, initialBuilding) {
+        val meta = state.classroomMeta ?: return@LaunchedEffect
+        if (!buildingApplied) {
+            val target = initialBuilding.ifBlank { initialCampus.ifBlank { "" } }
+            if (target.isNotBlank()) {
+                val matched = ClassroomBrowser.matchBuildingOption(meta.buildings, target)
+                if (matched != null) {
+                    selectedBuilding = matched
+                    buildingApplied = true
+                    return@LaunchedEffect
+                }
+            }
+        }
+        // 切校区后原楼栋不在新列表里 → 回退第一栋
+        if (selectedBuilding.isBlank() || selectedBuilding !in meta.buildings) {
+            selectedBuilding = meta.buildings.firstOrNull().orEmpty()
+        }
+        buildingApplied = true
+    }
+
+    val weekInfo = remember(state.classroomMeta, selectedDate) {
+        state.classroomMeta?.weeks?.let { ClassroomParser.findWeekForDate(it, selectedDate) }
+    }
+    // C10：副标题「第 N 教学周 · 周X」，无字典时退回通用文案
+    LaunchedEffect(weekInfo) {
+        val w = weekInfo
+        onSubtitleChange(
+            if (w != null) "第 ${w.first.weekOfSemester} 教学周 · ${ClassroomBrowser.weekdayLabel(w.second)}"
+            else "自习空教室查询",
+        )
+    }
+
+    // C6：切楼栋/日期先清空，避免闪上一栋列表；请求代次保证旧响应不覆盖
+    LaunchedEffect(state.classroomMeta?.campus, selectedBuilding, selectedDate, refreshTick) {
         val campus = state.classroomMeta?.campus.orEmpty()
-        if (campus.isNotBlank() && selectedBuilding.isNotBlank()) {
-            repository.queryFreeClassrooms(campus, selectedBuilding, selectedDate)
+        if (campus.isBlank() || selectedBuilding.isBlank()) return@LaunchedEffect
+        if (refreshTick > 0) {
+            onQuery(campus, selectedBuilding, selectedDate, true)
+        } else {
+            onClearDay()
+            onQuery(campus, selectedBuilding, selectedDate, false)
         }
     }
 
-    val freeAtSlot = remember(state.classroomDay, selectedSlot) {
-        state.classroomDay?.items.orEmpty()
-            .filter { it.freeSlots.getOrElse(selectedSlot) { false } }
-            .groupBy { ClassroomParser.extractFloor(it.classroom) }
-            .entries
-            .sortedBy { it.key.order }
+    val anchorSlot = selectedSlots.firstOrNull() ?: ClassroomParser.getDefaultSlotIndex()
+    // C2/C9：freeList 按楼层分组 + busyRooms 保留
+    val browser = remember(state.classroomDay, selectedSlots, anchorSlot, onlyLongFree) {
+        ClassroomBrowser.build(
+            rooms = state.classroomDay?.items.orEmpty(),
+            selectedSlots = selectedSlots,
+            anchorSlot = anchorSlot,
+            onlyLongFree = onlyLongFree,
+        )
     }
+    val hasMeta = state.classroomMeta != null
+    // 三态：没 meta 且未认证 → 登录引导；meta 但查询失败 → 错误；有数据但都无空 → 空态
+    val showLoginGate = !hasMeta || state.classroomAuthRequired
 
     LazyColumn(
         contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (state.classroomError != null) {
+        if (state.classroomError != null && !showLoginGate) {
             item {
                 AuthBannerCard(
-                    message = state.classroomError,
-                    buttonLabel = if (state.classroomAuthRequired) "去认证空闲教室" else "重试",
+                    message = state.classroomError.orEmpty(),
+                    buttonLabel = "重试",
                     onAction = {
-                        if (state.classroomAuthRequired) onLogin()
-                        else scope.launch { repository.loadClassroomMeta() }
+                        val campus = state.classroomMeta?.campus.orEmpty()
+                        if (campus.isNotBlank() && selectedBuilding.isNotBlank()) {
+                            onQuery(campus, selectedBuilding, selectedDate, true)
+                        }
                     },
                 )
             }
         }
 
-        val meta = state.classroomMeta
-        if (meta == null) {
+        if (showLoginGate) {
             item {
                 SolidCard(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("空闲教室直连查询", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ink)
+                        Text("登录后可查询空闲教室", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ink)
                         Text(
-                            "支持开元/西苑各教学楼 5 大节次并发查询，自动计算连空时段与楼层分组。",
+                            state.classroomError ?: "空闲教室复用河科大统一身份认证，登录后自动查询各教学楼实时空闲情况。",
                             fontSize = 13.sp,
                             color = grey,
+                            lineHeight = 19.sp,
                         )
                         Button(
                             onClick = onLogin,
                             shape = RoundedCornerShape(CCRadius.Tile),
                             colors = ButtonDefaults.buttonColors(containerColor = CCColor.Iris),
                         ) {
-                            Text("认证并加载教学楼")
+                            Text("去登录教务账号")
                         }
                     }
                 }
             }
-        } else {
-            item {
-                SolidCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            // 日期选择：今天 / 明天 / 后天（参考端 `Classrooms.tsx:297` 的 LiquidSegmented，size=sm）
-                            CCSegmented(
-                                options = listOf(0 to "今天", 1 to "明天", 2 to "后天"),
-                                selected = dateOffset,
-                                onSelect = { dateOffset = it },
-                                modifier = Modifier.width(196.dp),
-                                size = CCSegmentSize.Sm,
+            return@LazyColumn
+        }
+
+        val meta = state.classroomMeta ?: return@LazyColumn
+
+        // ── 顶部两行控制条（`Classrooms.tsx:280-322`）────────────────────
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // 楼栋触发条：楼栋 + 校区后缀 + ▾
+                Surface(
+                    onClick = { pickerOpen = true },
+                    shape = RoundedCornerShape(CCRadius.Full),
+                    color = if (dark) CCDarkColor.Card else CCColor.Card,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        Text(
+                            text = selectedBuilding.ifBlank { "选择教学楼" },
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (meta.campus.isNotBlank()) {
+                            Text(
+                                text = meta.campus.removeSuffix("校区"),
+                                fontSize = 11.5.sp,
+                                color = grey,
                             )
                         }
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Text("▾", fontSize = 11.sp, color = grey)
+                    }
+                }
+                CCSegmented(
+                    options = dateChoices.mapIndexed { idx, d -> idx to d.label },
+                    selected = dateChoice,
+                    onSelect = { dateChoice = it },
+                    modifier = Modifier.width(164.dp),
+                    size = CCSegmentSize.Sm,
+                )
+            }
+        }
+
+        // 5 个节次胶囊（多选）
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ClassroomParser.SLOTS.forEach { slot ->
+                    val active = slot.index in selectedSlots
+                    Surface(
+                        onClick = { selectedSlots = ClassroomBrowser.toggleSlot(selectedSlots, slot.index) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(CCRadius.Full),
+                        color = if (active) CCColor.Iris else (if (dark) CCDarkColor.Card else CCColor.Card),
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            ClassroomParser.SLOTS.forEach { slot ->
-                                FilterChip(
-                                    selected = selectedSlot == slot.index,
-                                    onClick = { selectedSlot = slot.index },
-                                    label = { Text("${slot.shortLabel}节") },
-                                )
-                            }
+                            Text(
+                                text = slot.shortLabel,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) Color.White else grey,
+                                maxLines = 1,
+                            )
                         }
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            meta.buildings.forEach { b ->
-                                FilterChip(
-                                    selected = selectedBuilding == b,
-                                    onClick = { selectedBuilding = b },
-                                    label = { Text(b) },
+                    }
+                }
+            }
+        }
+
+        // ── 汇总与连空筛选（`Classrooms.tsx:325-349`）────────────────────
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = ClassroomBrowser.summaryText(browser.totalCount, selectedSlots, state.classroomBusy),
+                    fontSize = 12.5.sp,
+                    color = grey,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    onClick = { onlyLongFree = !onlyLongFree },
+                    shape = RoundedCornerShape(CCRadius.Full),
+                    color = if (onlyLongFree) CCColor.AvailableBg else (if (dark) CCDarkColor.Card else CCColor.Card),
+                ) {
+                    Text(
+                        text = if (onlyLongFree) "✓ 连空 2 节+" else "连空 2 节+",
+                        fontSize = 11.8.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (onlyLongFree) CCColor.AvailableText else grey,
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+
+        // ── 图例（`Classrooms.tsx:351-358`）──────────────────────────────
+        if (browser.floorGroups.isNotEmpty() || browser.busyRooms.isNotEmpty()) {
+            item {
+                Row(
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("全天 1–10 节状态条：", fontSize = 11.5.sp, color = grey)
+                    LegendBarItem(free = true, label = "空闲", grey = grey)
+                    LegendBarItem(free = false, label = "占用", grey = grey)
+                    Text(
+                        "点教室可定位 3D 地图",
+                        fontSize = 11.5.sp,
+                        color = grey.copy(alpha = 0.78f),
+                        modifier = Modifier.weight(1f),
+                        textAlign = TextAlign.End,
+                    )
+                }
+            }
+        }
+
+        if (state.classroomBusy && browser.floorGroups.isEmpty() && browser.busyRooms.isEmpty()) {
+            item { Text("正在并发查询 5 个节次的空闲教室…", color = grey, fontSize = 13.sp) }
+        } else if (browser.floorGroups.isEmpty() && browser.busyRooms.isEmpty()) {
+            item {
+                SolidCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("该教学楼今日暂无空闲教室", fontWeight = FontWeight.SemiBold, color = ink)
+                        Text("可切换日期或点左上角切换其他教学楼。", fontSize = 13.sp, color = grey)
+                    }
+                }
+            }
+        } else {
+            // ── 楼层分组（`Classrooms.tsx:385-442`）──────────────────────
+            browser.floorGroups.forEach { group ->
+                item(key = "floor-${group.order}") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(group.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = grey)
+                        FloorCountBadge("${group.items.size}", grey)
+                    }
+                }
+                item(key = "floor-card-${group.order}") {
+                    SolidCard(modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            group.items.forEachIndexed { idx, item ->
+                                ClassroomRow(
+                                    room = item.room,
+                                    statusText = item.run.shortLabel,
+                                    statusAll = item.run.isAllDay,
+                                    statusLong = item.run.spanCount >= 2,
+                                    selectedSlots = selectedSlots,
+                                    busyRow = false,
+                                    grey = grey,
+                                    ink = ink,
+                                    onClick = {
+                                        onLocateBuilding?.invoke("${meta.campus} ${item.room.building} ${item.room.classroom}".trim())
+                                    },
                                 )
+                                if (idx < group.items.lastIndex) HairlineLine()
                             }
                         }
                     }
                 }
             }
 
-            if (state.classroomBusy && freeAtSlot.isEmpty()) {
-                item { Text("正在并发查询 5 个节次的空闲教室…", color = grey, fontSize = 13.sp) }
-            } else if (freeAtSlot.isEmpty()) {
-                item {
-                    SolidCard(modifier = Modifier.fillMaxWidth()) {
-                        Box(Modifier.padding(20.dp)) {
-                            Text("该教学楼在所选节次暂无空闲教室", color = grey, fontSize = 14.sp)
-                        }
-                    }
-                }
-            } else {
-                freeAtSlot.forEach { (floor, rooms) ->
-                    item(key = "fl-${floor.order}") {
+            // ── 所选时段有课 · 其他时段空闲（`Classrooms.tsx:444-496`）────
+            if (browser.busyRooms.isNotEmpty()) {
+                item(key = "busy-head") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = "${floor.label} · ${rooms.size} 间空闲",
+                            "所选时段有课 · 其他时段空闲",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = grey,
+                            modifier = Modifier.weight(1f),
                         )
+                        FloorCountBadge("${browser.busyRooms.size}", grey)
                     }
-                    items(rooms, key = { "${it.building}:${it.classroom}" }) { room ->
-                        val run = ClassroomParser.describeFreeRun(room.freeSlots, selectedSlot)
-                        SolidCard(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Text(
-                                        text = ClassroomParser.compactClassroomName(room.building, room.classroom),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 16.sp,
-                                        color = ink,
-                                    )
-                                    Text(
-                                        text = listOfNotNull(
-                                            run.label,
-                                            room.seat.takeIf { it > 0 }?.let { "${it}座" },
-                                        ).joinToString(" · "),
-                                        fontSize = 12.5.sp,
-                                        color = grey,
-                                    )
-                                }
-                                Surface(
-                                    color = if (run.spanCount >= 2) CCColor.AvailableBg else CCColor.IrisTint,
-                                    shape = RoundedCornerShape(CCRadius.Full),
-                                ) {
-                                    Text(
-                                        text = run.shortLabel,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (run.spanCount >= 2) CCColor.AvailableText else CCColor.Iris,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    )
-                                }
+                }
+                item(key = "busy-card") {
+                    SolidCard(modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            browser.busyRooms.forEachIndexed { idx, item ->
+                                ClassroomRow(
+                                    room = item.room,
+                                    statusText = item.otherLabel,
+                                    statusAll = false,
+                                    statusLong = false,
+                                    selectedSlots = selectedSlots,
+                                    busyRow = true,
+                                    grey = grey,
+                                    ink = ink,
+                                    onClick = {
+                                        onLocateBuilding?.invoke("${meta.campus} ${item.room.building} ${item.room.classroom}".trim())
+                                    },
+                                )
+                                if (idx < browser.busyRooms.lastIndex) HairlineLine()
                             }
                         }
                     }
@@ -761,6 +961,278 @@ private fun ClassroomsTabContent(
             }
         }
     }
+
+    // ── 校区与教学楼选择弹层（`Classrooms.tsx:503-569` 的 ClassroomPicker）──
+    val pickerMeta = state.classroomMeta
+    if (pickerOpen && pickerMeta != null) {
+        ClassroomPickerSheet(
+            meta = pickerMeta,
+            selectedCampus = pickerMeta.campus,
+            selectedBuilding = selectedBuilding,
+            onDismiss = { pickerOpen = false },
+            onPickCampus = { campusName ->
+                pickerOpen = false
+                onLoadMeta(campusName)
+            },
+            onPickBuilding = { b ->
+                pickerOpen = false
+                if (b != selectedBuilding) {
+                    selectedBuilding = b
+                }
+            },
+        )
+    }
+}
+
+/** 图例色条（`classrooms.css:174-183` 的 `.cr-legend-item i`）。 */
+@Composable
+private fun LegendBarItem(free: Boolean, label: String, grey: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(
+            modifier = Modifier
+                .width(11.dp)
+                .height(4.dp)
+                .clip(RoundedCornerShape(CCRadius.Full))
+                .background(if (free) Color(0xFF34D399) else Color(0x5794A3B8)),
+        )
+        Text(label, fontSize = 11.5.sp, color = grey)
+    }
+}
+
+@Composable
+private fun FloorCountBadge(text: String, grey: Color) {
+    val dark = LocalIsDark.current
+    Surface(
+        color = if (dark) CCDarkColor.Chip else CCColor.Chip,
+        shape = RoundedCornerShape(CCRadius.Full),
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = grey,
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun HairlineLine() {
+    val dark = LocalIsDark.current
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp)
+            .height(0.5.dp)
+            .background(if (dark) CCDarkColor.Hairline else CCColor.Hairline),
+    )
+}
+
+/**
+ * 教室行（`classrooms.css:263-385` 的 `.cr-room-row`）：
+ * 左侧教室名 + 类型/座位；右侧状态胶囊 + 5 格全天状态条 + 箭头。
+ */
+@Composable
+private fun ClassroomRow(
+    room: ClassroomSlotItem,
+    statusText: String,
+    statusAll: Boolean,
+    statusLong: Boolean,
+    selectedSlots: List<Int>,
+    busyRow: Boolean,
+    grey: Color,
+    ink: Color,
+    onClick: () -> Unit,
+) {
+    val displayName = ClassroomParser.compactClassroomName(room.building, room.classroom)
+        .ifBlank { room.classroom }
+    val metaText = listOfNotNull(
+        room.roomType.takeIf { it.isNotBlank() },
+        room.seat.takeIf { it > 0 }?.let { "${it} 座" },
+    ).joinToString(" · ")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = displayName,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (busyRow) grey else ink,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (metaText.isNotBlank()) {
+                Text(metaText, fontSize = 12.sp, color = grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val pillColor = when {
+                busyRow -> if (LocalIsDark.current) CCDarkColor.Chip else CCColor.Chip
+                statusAll -> CCColor.AvailableBg
+                statusLong -> CCColor.AvailableBg
+                else -> CCColor.IrisTint
+            }
+            val pillText = when {
+                busyRow -> grey
+                statusAll || statusLong -> CCColor.AvailableText
+                else -> CCColor.Iris
+            }
+            Surface(color = pillColor, shape = RoundedCornerShape(CCRadius.Full)) {
+                Text(
+                    text = statusText,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = pillText,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                )
+            }
+            // 5 格全天状态条：绿色=空闲，灰=占用，选中节次加描边
+            Row(horizontalArrangement = Arrangement.spacedBy(3.5.dp), verticalAlignment = Alignment.CenterVertically) {
+                ClassroomParser.SLOTS.forEach { slot ->
+                    val free = room.freeSlots.getOrElse(slot.index) { false }
+                    val selected = slot.index in selectedSlots
+                    Box(
+                        modifier = Modifier
+                            .width(13.dp)
+                            .height(if (selected) 5.dp else 4.dp)
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .background(if (free) Color(0xFF34D399) else Color(0x4794A3B8))
+                            .then(
+                                if (selected) {
+                                    Modifier.border(1.dp, CCColor.Iris.copy(alpha = 0.35f), RoundedCornerShape(CCRadius.Full))
+                                } else Modifier
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 教学楼选择弹层 —— 对齐 `Classrooms.tsx:503-569` 的 `ClassroomPicker`。 */
+@Composable
+private fun ClassroomPickerSheet(
+    meta: ClassroomMeta,
+    selectedCampus: String,
+    selectedBuilding: String,
+    onDismiss: () -> Unit,
+    onPickCampus: (String) -> Unit,
+    onPickBuilding: (String) -> Unit,
+) {
+    val dark = LocalIsDark.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 24.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 460.dp)
+                    .heightIn(max = 560.dp)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(if (dark) CCDarkColor.Card else CCColor.Card)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("选择教学楼", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ink)
+                if (meta.campuses.size > 1) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        meta.campuses.forEach { c ->
+                            val active = c == selectedCampus
+                            Surface(
+                                onClick = { if (!active) onPickCampus(c) },
+                                shape = RoundedCornerShape(CCRadius.Full),
+                                color = if (active) CCColor.Iris else (if (dark) CCDarkColor.Chip else CCColor.Chip),
+                            ) {
+                                Text(
+                                    text = c,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (active) Color.White else grey,
+                                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    meta.buildings.forEach { b ->
+                        val active = b == selectedBuilding
+                        Surface(
+                            onClick = { onPickBuilding(b) },
+                            shape = RoundedCornerShape(CCRadius.Tile),
+                            color = if (active) CCColor.IrisTint else Color.Transparent,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = b,
+                                fontSize = 14.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) CCColor.Iris else ink,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 正式路径：把 [ClassroomsPanel] 的数据动作绑到 [StudyRepository]。 */
+@Composable
+private fun ClassroomsTabContent(
+    state: StudyUiState,
+    repository: StudyRepository,
+    onLogin: () -> Unit,
+    initialCampus: String = "",
+    initialBuilding: String = "",
+    onLocateBuilding: ((String) -> Unit)? = null,
+    onSubtitleChange: (String) -> Unit = {},
+    refreshTick: Int = 0,
+) {
+    val scope = rememberCoroutineScope()
+    ClassroomsPanel(
+        state = state,
+        onQuery = { campus, building, date, force ->
+            scope.launch { repository.queryFreeClassrooms(campus, building, date, force) }
+        },
+        onClearDay = { repository.clearClassroomDay() },
+        onLoadMeta = { campusName -> scope.launch { repository.loadClassroomMeta(campusName) } },
+        onLogin = onLogin,
+        initialCampus = initialCampus,
+        initialBuilding = initialBuilding,
+        onLocateBuilding = onLocateBuilding,
+        onSubtitleChange = onSubtitleChange,
+        refreshTick = refreshTick,
+    )
 }
 
 @Composable
