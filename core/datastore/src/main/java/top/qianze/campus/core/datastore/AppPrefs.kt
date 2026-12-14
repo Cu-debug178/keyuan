@@ -36,6 +36,10 @@ data class UserPreferences(
     val manualDoneTodos: Set<String> = emptySet(),
     val weekAnchorWeek: Int = 0,
     val weekAnchorMonday: String = "",
+    /** 课表周末显示偏好（参考端 `haust:schedule_weekends_v1`：`auto` / `7` / `5`）。 */
+    val scheduleWeekendPref: String = "auto",
+    /** 课表视图偏好（参考端 `haust-kxm-sched-view`：`day` / `week`，默认 `day`）。 */
+    val scheduleViewMode: String = "day",
     /**
      * 首页地图当前校区（`kaiyuan` / `xiyuan`）。空串 = 用户尚未手动固定，
      * 首次进入按今日课表与绑定宿舍自动探测（`detectDefaultCampus`）。
@@ -81,6 +85,12 @@ class AppPrefs(context: Context) {
             manualDoneTodos = p[K_DONE_TODOS].orEmpty(),
             weekAnchorWeek = p[K_ANCHOR_WEEK]?.toIntOrNull() ?: 0,
             weekAnchorMonday = p[K_ANCHOR_MONDAY].orEmpty(),
+            scheduleWeekendPref = when (p[K_SCHEDULE_WEEKEND]) {
+                "7" -> "7"
+                "5" -> "5"
+                else -> "auto"
+            },
+            scheduleViewMode = if (p[K_SCHEDULE_VIEW] == "week") "week" else "day",
             mapCampus = p[K_MAP_CAMPUS].orEmpty(),
             onboardingCompleted = p[K_ONBOARDING_DONE] ?: false,
             glassMode = GlassMode.fromWire(p[K_GLASS_MODE]),
@@ -151,6 +161,20 @@ class AppPrefs(context: Context) {
         }
     }
 
+    /** 保存课表周末显示偏好（`auto` / `7` / `5`）。 */
+    suspend fun setScheduleWeekendPref(pref: String) {
+        val clean = when (pref) {
+            "7", "5" -> pref
+            else -> "auto"
+        }
+        store.edit { it[K_SCHEDULE_WEEKEND] = clean }
+    }
+
+    /** 保存课表视图偏好（`day` / `week`）。 */
+    suspend fun setScheduleViewMode(mode: String) {
+        store.edit { it[K_SCHEDULE_VIEW] = if (mode == "week") "week" else "day" }
+    }
+
     /** 固定首页地图校区（`kaiyuan` / `xiyuan`）。 */
     suspend fun setMapCampus(campusId: String) {
         store.edit { it[K_MAP_CAMPUS] = campusId }
@@ -197,6 +221,8 @@ class AppPrefs(context: Context) {
         val K_DONE_TODOS = stringSetPreferencesKey("manual_done_todos")
         val K_ANCHOR_WEEK = stringPreferencesKey("week_anchor_week")
         val K_ANCHOR_MONDAY = stringPreferencesKey("week_anchor_monday")
+        val K_SCHEDULE_WEEKEND = stringPreferencesKey("schedule_weekend_pref")
+        val K_SCHEDULE_VIEW = stringPreferencesKey("schedule_view_mode")
         val K_MAP_CAMPUS = stringPreferencesKey("map_campus")
         val K_ONBOARDING_DONE = booleanPreferencesKey("onboarding_completed")
         val K_GLASS_MODE = stringPreferencesKey("glass_mode")

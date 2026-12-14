@@ -126,7 +126,14 @@ class StudyRepository(
             }
             val now = System.currentTimeMillis()
             val courseData = if (parsedCourses.recognized) {
-                CourseTableData(parsedCourses.term, parsedCourses.courses, now).also {
+                CourseTableData(
+                    term = parsedCourses.term,
+                    courses = parsedCourses.courses,
+                    labs = parsedCourses.labs,
+                    practice = parsedCourses.practice,
+                    currentWeek = parsedCourses.currentWeek,
+                    fetchedAt = now,
+                ).also {
                     snapshots.save(KEY_COURSES, encodeCourses(it))
                 }
             } else {
@@ -423,6 +430,14 @@ class StudyRepository(
         private fun encodeCourses(data: CourseTableData): String = buildJsonObject {
             put("term", data.term)
             put("fetchedAt", data.fetchedAt)
+            put("currentWeek", data.currentWeek)
+            fun rowsToJson(rows: List<Map<String, String>>) = buildJsonArray {
+                rows.forEach { row ->
+                    add(buildJsonObject { row.forEach { (k, v) -> put(k, v) } })
+                }
+            }
+            put("labs", rowsToJson(data.labs))
+            put("practice", rowsToJson(data.practice))
             put(
                 "courses",
                 buildJsonArray {
@@ -485,9 +500,20 @@ class StudyRepository(
                     },
                 )
             }
+            fun rowsFromJson(key: String): List<Map<String, String>> =
+                (o[key] as? JsonArray).orEmpty().mapNotNull { el ->
+                    val obj = el as? JsonObject ?: return@mapNotNull null
+                    obj.mapNotNull { (k, v) ->
+                        val txt = v.jsonPrimitive.contentOrNull ?: return@mapNotNull null
+                        k to txt
+                    }.toMap()
+                }
             CourseTableData(
                 term = o["term"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 courses = list,
+                labs = rowsFromJson("labs"),
+                practice = rowsFromJson("practice"),
+                currentWeek = o["currentWeek"]?.jsonPrimitive?.intOrNull ?: 0,
                 fetchedAt = o["fetchedAt"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L,
             )
         }.getOrDefault(CourseTableData())

@@ -35,8 +35,18 @@ data class CourseItem(
 data class CourseTableData(
     val term: String = "",
     val courses: List<CourseItem> = emptyList(),
+    /** 实验课表格（原始「表头 → 值」行，对应参考端 `table.labs`）。 */
+    val labs: List<Map<String, String>> = emptyList(),
+    /** 实践安排表格（对应参考端 `table.practice`）。 */
+    val practice: List<Map<String, String>> = emptyList(),
+    /** 教务页面上的「第 N 教学周」（S5 校准锚点用）；0 = 未解析到。 */
+    val currentWeek: Int = 0,
     val fetchedAt: Long = 0L,
-)
+) {
+    /** 是否真的拉到了课表（区分「真没课」与「没登录 / 没拉下来」，`App.tsx:1474-1479`）。 */
+    val hasTable: Boolean
+        get() = courses.isNotEmpty() || labs.isNotEmpty() || practice.isNotEmpty()
+}
 
 data class ExamItem(
     val batch: String = "",
@@ -69,6 +79,47 @@ data class ResolvedSession(
     val startTime: String,
     val endTime: String,
     val weeks: String,
+    /** 同一时段重叠的其他课程 id（双向互记，`adapters.ts:586-596`）。 */
+    val conflictIds: List<String> = emptyList(),
+    /** `course` / `lab` / `practice` */
+    val kind: String = KIND_COURSE,
+    val labCourse: String = "",
+    val labProject: String = "",
+    val labBatch: String = "",
+    val note: String = "",
+) {
+    val isLab: Boolean get() = kind == KIND_LAB || kind == KIND_PRACTICE
+
+    companion object {
+        const val KIND_COURSE = "course"
+        const val KIND_LAB = "lab"
+        const val KIND_PRACTICE = "practice"
+    }
+}
+
+/** 冲突组（`adapters.ts:623-636`），供「课程冲突」弹窗使用。 */
+data class ConflictGroup(
+    val day: Int,
+    val start: Int,
+    val end: Int,
+    val items: List<ResolvedSession>,
+)
+
+/** 实验 / 实践清单项（`adapters.ts:490-520` 的 `ScheduleExtraItem`）。 */
+data class ScheduleExtraItem(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val courseName: String,
+    val projectName: String,
+    val teacher: String,
+    val room: String,
+    val weeks: String,
+    val timeText: String,
+    val batch: String,
+    val note: String,
+    val scheduled: Boolean,
+    val activeInWeek: Boolean,
 )
 
 data class BellPeriod(
@@ -159,7 +210,7 @@ object BellSchedule {
             val base = runCatching { LocalDate.parse(anchorMondayIso) }.getOrNull()
             if (base != null) {
                 val diffWeeks = ChronoUnit.WEEKS.between(base, mondayOf(today)).toInt()
-                return (anchorWeek + diffWeeks).coerceIn(1, 25)
+                return (anchorWeek + diffWeeks).coerceIn(1, 20)
             }
         }
         return 1
@@ -198,40 +249,186 @@ object BellSchedule {
         return !parsedAny
     }
 
+    /** 把节次列表拆成连续段（`adapters.ts:315-331` 的 `runs`）。 */
+    fun runs(periods: List<Int>): List<Pair<Int, Int>> {
+        val ps = periods.filter { it > 0 }.distinct().sorted()
+        if (ps.isEmpty()) return emptyList()
+        val out = mutableListOf<Pair<Int, Int>>()
+        var start = ps[0]
+        var prev = ps[0]
+        for (i in 1..ps.size) {
+            val p = ps.getOrNull(i)
+            if (p != null && p == prev + 1) {
+                prev = p
+                continue
+            }
+            out += start to prev
+            if (p == null) break
+            start = p
+            prev = p
+        }
+        return out
+    }
+
+    /**
+     * 某一周的课程安排（理论课 + 有固定节次的实验/实践），断开的节次拆成多段，
+     * 并双向标注同一时段的重叠冲突（`adapters.ts:535-600`）。
+     */
     fun sessionsForWeek(
         table: CourseTableData,
         week: Int,
         dateForBell: LocalDate = LocalDate.now(),
     ): List<ResolvedSession> {
         val out = mutableListOf<ResolvedSession>()
+
+        fun addSession(
+            id: String,
+            name: String,
+            teacher: String,
+            room: String,
+            category: String,
+            weekday: Int,
+            start: Int,
+            end: Int,
+            weeks: String,
+            kind: String,
+            labCourse: String = "",
+            labProject: String = "",
+            labBatch: String = "",
+            note: String = "",
+        ) {
+            val startT = periodTime(start, dateForBell).first
+            val endT = periodTime(end, dateForBell).second
+            out += ResolvedSession(
+                id = id,
+                courseName = name,
+                teacher = teacher,
+                room = room,
+                officialCategory = category,
+                weekday = weekday,
+                startPeriod = start,
+                endPeriod = end,
+                startTime = startT,
+                endTime = endT,
+                weeks = weeks,
+                kind = kind,
+                labCourse = labCourse,
+                labProject = labProject,
+                labBatch = labBatch,
+                note = note,
+            )
+        }
+
+        // 1) 理论课：按 runs() 拆段，id = no|weekday|start（参考端 `${c.no}|${slot.weekday}|${start}`）
         for (course in table.courses) {
-            for ((idx, slot) in course.slots.withIndex()) {
+            for (slot in course.slots) {
+                if (slot.weekday !in 1..7) continue
                 val weekSpec = slot.weeks.ifBlank { course.weeks }
                 if (week > 0 && !weeksInclude(weekSpec, week)) continue
-                if (slot.weekday !in 1..7 || slot.periods.isEmpty()) continue
-                val sorted = slot.periods.distinct().sorted()
-                val startP = sorted.first()
-                val endP = sorted.last()
-                val startT = periodTime(startP, dateForBell).first
-                val endT = periodTime(endP, dateForBell).second
-                out.add(
-                    ResolvedSession(
-                        id = "${course.code.ifBlank { course.name }}-${slot.weekday}-$startP-$endP-$idx",
-                        courseName = course.name,
+                val key = course.no.ifBlank { course.code.ifBlank { course.name } }
+                for ((start, end) in runs(slot.periods)) {
+                    addSession(
+                        id = "$key|${slot.weekday}|$start",
+                        name = course.name,
                         teacher = course.teacher,
                         room = slot.room,
-                        officialCategory = course.category,
+                        category = course.category,
                         weekday = slot.weekday,
-                        startPeriod = startP,
-                        endPeriod = endP,
-                        startTime = startT,
-                        endTime = endT,
+                        start = start,
+                        end = end,
                         weeks = weekSpec,
-                    ),
-                )
+                        kind = ResolvedSession.KIND_COURSE,
+                    )
+                }
             }
         }
-        return out.sortedWith(compareBy({ it.weekday }, { it.startPeriod }, { it.courseName }))
+
+        // 2) 实验 / 实践：只收有明确节次的行（`adapters.ts:552-582`）
+        fun appendExtras(rows: List<Map<String, String>>, kind: String) {
+            rows.forEachIndexed { index, row ->
+                val parsed = ScheduleExtras.parseRow(row, kind, index)
+                for (slot in parsed.slots) {
+                    if (slot.weekday !in 1..7) continue
+                    if (week > 0 && !weeksInclude(slot.weeks, week)) continue
+                    for ((start, end) in runs(slot.periods)) {
+                        val id = "$kind|$index|${slot.weekday}|$start"
+                        if (out.any { it.id == id }) continue
+                        addSession(
+                            id = id,
+                            name = parsed.title,
+                            teacher = parsed.teacher,
+                            room = slot.room.ifBlank { parsed.room },
+                            category = "实验",
+                            weekday = slot.weekday,
+                            start = start,
+                            end = end,
+                            weeks = slot.weeks.ifBlank { parsed.weeks },
+                            kind = kind,
+                            labCourse = parsed.courseName,
+                            labProject = parsed.projectName,
+                            labBatch = parsed.batch,
+                            note = parsed.note,
+                        )
+                    }
+                }
+            }
+        }
+        appendExtras(table.labs, ResolvedSession.KIND_LAB)
+        appendExtras(table.practice, ResolvedSession.KIND_PRACTICE)
+
+        // 3) 冲突互记：同日 + 不同课名 + 区间重叠（`adapters.ts:586-596`）
+        val conflicts = MutableList(out.size) { mutableListOf<String>() }
+        for (i in out.indices) {
+            for (j in i + 1 until out.size) {
+                val a = out[i]
+                val b = out[j]
+                if (a.weekday != b.weekday || a.courseName == b.courseName) continue
+                if (a.startPeriod <= b.endPeriod && b.startPeriod <= a.endPeriod) {
+                    conflicts[i] += b.id
+                    conflicts[j] += a.id
+                }
+            }
+        }
+        val marked = out.mapIndexed { idx, session ->
+            if (conflicts[idx].isEmpty()) session else session.copy(conflictIds = conflicts[idx])
+        }
+        return marked.sortedWith(compareBy({ it.weekday }, { it.startPeriod }, { it.courseName }))
+    }
+
+    /** 本周概览：上了几门课 + 几组冲突（同组重叠只算一次，`adapters.ts:599-617`）。 */
+    fun weekSummary(sessions: List<ResolvedSession>): Pair<Int, Int> {
+        val names = sessions.map { it.courseName }.toSet()
+        val byId = sessions.associateBy { it.id }
+        val groups = mutableSetOf<String>()
+        for (s in sessions) {
+            for (cid in s.conflictIds) {
+                val o = byId[cid] ?: continue
+                val from = minOf(s.startPeriod, o.startPeriod)
+                val to = maxOf(s.endPeriod, o.endPeriod)
+                groups += "${s.weekday}|$from|$to"
+            }
+        }
+        return names.size to groups.size
+    }
+
+    /** 冲突分组（`adapters.ts:623-636`）。 */
+    fun conflictGroups(sessions: List<ResolvedSession>): List<ConflictGroup> {
+        data class Accum(var day: Int, var start: Int, var end: Int, val items: MutableList<ResolvedSession>)
+        val out = mutableListOf<Accum>()
+        for (s in sessions) {
+            if (s.conflictIds.isEmpty()) continue
+            val g = out.firstOrNull { it.day == s.weekday && s.startPeriod <= it.end && it.start <= s.endPeriod }
+            if (g != null) {
+                if (g.items.none { it.id == s.id }) g.items += s
+                g.start = minOf(g.start, s.startPeriod)
+                g.end = maxOf(g.end, s.endPeriod)
+            } else {
+                out += Accum(s.weekday, s.startPeriod, s.endPeriod, mutableListOf(s))
+            }
+        }
+        return out.filter { it.items.size > 1 }
+            .map { ConflictGroup(it.day, it.start, it.end, it.items) }
+            .sortedWith(compareBy({ it.day }, { it.start }))
     }
 
     fun parseMinutes(hhmm: String): Int? {

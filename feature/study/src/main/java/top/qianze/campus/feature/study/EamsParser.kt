@@ -13,6 +13,9 @@ data class EamsCourseParseResult(
     val recognized: Boolean,
     val term: String,
     val courses: List<CourseItem>,
+    val labs: List<Map<String, String>> = emptyList(),
+    val practice: List<Map<String, String>> = emptyList(),
+    val currentWeek: Int = 0,
 )
 
 data class EamsExamParseResult(
@@ -157,6 +160,7 @@ object EamsParser {
         val bodyText = norm(doc.body()?.text())
         val loginRequired = LOGIN_TEXT_RE.containsMatchIn(bodyText) || doc.selectFirst("input[type=password]") != null
         val term = TERM_RE.find(bodyText)?.value?.replace(Regex("\\s+"), "").orEmpty()
+        val currentWeek = Regex("第\\s*(\\d{1,2})\\s*教学周").find(bodyText)?.groupValues?.get(1)?.toIntOrNull() ?: 0
 
         val tables = doc.select("table")
         val theoryTb = tables.firstOrNull { tb ->
@@ -211,6 +215,60 @@ object EamsParser {
             }
         }
 
+        // 实验 / 实践表格（参考端 eams.ts:251-270 的 findTableByHeaders + rowsToObjects）
+        fun rowsToObjects(table: Element?): List<Map<String, String>> {
+            if (table == null) return emptyList()
+            val rows = directRows(table)
+            val head = rows.firstOrNull()?.select("th, td")?.map { norm(it.text()) }.orEmpty()
+            val out = mutableListOf<Map<String, String>>()
+            for (row in rows.drop(1)) {
+                val cells = row.select("th, td").map { norm(it.text()) }
+                if (cells.none { it.isNotBlank() }) continue
+                val sameAsHead = head.indices.count { i -> head.getOrNull(i).orEmpty().isNotBlank() && cells.getOrNull(i) == head[i] }
+                if (sameAsHead >= 2) continue
+                val joined = cells.joinToString("")
+                if (Regex("^(?:暂无|没有)(?:相关|任何)?(?:数据|记录|安排|实验|实践)").containsMatchIn(joined)) continue
+                val obj = LinkedHashMap<String, String>()
+                head.forEachIndexed { i, h ->
+                    if (h.isBlank()) return@forEachIndexed
+                    val v = cells.getOrElse(i) { "" }
+                    if (obj[h].orEmpty().isNotEmpty() && v.isNotEmpty() && obj[h] != v) obj[h] = obj[h] + " " + v
+                    else if (obj[h].isNullOrEmpty() && v.isNotEmpty()) obj[h] = v
+                }
+                if (obj.values.any { it.isNotBlank() }) out += obj
+            }
+            return out
+        }
+
+        fun findTable(groups: List<List<String>>): Element? = tables.firstOrNull { tb ->
+            if (tb == theoryTb) return@firstOrNull false
+            val head = directRows(tb).firstOrNull()?.select("th, td")?.map { norm(it.text()) }.orEmpty()
+            groups.any { needs -> needs.all { n -> head.any { it.contains(n) } } }
+        }
+
+        val labs = rowsToObjects(
+            findTable(
+                listOf(
+                    listOf("实验项目", "实验地点"),
+                    listOf("实验项目", "实验室"),
+                    listOf("实验名称", "实验地点"),
+                    listOf("实验名称", "实验室"),
+                    listOf("实验项目", "时间"),
+                    listOf("实验项目", "周次"),
+                    listOf("实验课程", "实验项目"),
+                ),
+            ),
+        )
+        val practice = rowsToObjects(
+            findTable(
+                listOf(
+                    listOf("课程代码", "起止周", "备注"),
+                    listOf("实践", "起止周"),
+                    listOf("课程名称", "起止周", "指导教师"),
+                ),
+            ),
+        )
+
         val recognized = theoryTb != null && !invalidRow &&
             (courses.isNotEmpty() || directRows(theoryTb).size == 1 || EMPTY_COURSE_RE.containsMatchIn(norm(theoryTb.text())))
 
@@ -219,6 +277,9 @@ object EamsParser {
             recognized = recognized,
             term = term,
             courses = courses,
+            labs = labs,
+            practice = practice,
+            currentWeek = currentWeek,
         )
     }
 
