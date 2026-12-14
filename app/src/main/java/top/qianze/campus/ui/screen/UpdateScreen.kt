@@ -691,9 +691,9 @@ private fun parseManifest(body: String, includeBeta: Boolean): RemoteManifest? {
     }
     val stable = release(obj("stable"), "stable")
     val beta = if (includeBeta) release(obj("beta"), "beta") else null
-    val candidates = listOfNotNull(stable, beta).filter { compareSemver(it.versionName, BuildConfig.VERSION_NAME) > 0 }
-    val best = candidates.maxWithOrNull { a, b -> compareSemver(a.versionName, b.versionName) }
-        ?: stable?.takeIf { compareSemver(it.versionName, BuildConfig.VERSION_NAME) > 0 }
+    val candidates = listOfNotNull(stable, beta).filter { Semver.compare(it.versionName, BuildConfig.VERSION_NAME) > 0 }
+    val best = candidates.maxWithOrNull { a, b -> Semver.compare(a.versionName, b.versionName) }
+        ?: stable?.takeIf { Semver.compare(it.versionName, BuildConfig.VERSION_NAME) > 0 }
 
     val changelog = (root["changelog"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { el ->
         val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
@@ -703,24 +703,7 @@ private fun parseManifest(body: String, includeBeta: Boolean): RemoteManifest? {
         val isBeta = str(o, "channel") == "beta" || name.contains("beta", ignoreCase = true)
         if (isBeta && !includeBeta) return@mapNotNull null
         ChangelogEntry(name, notes)
-    }.sortedByDescending { parseSemver(it.versionName)?.let { p -> p.first * 1_000_000 + p.second * 1_000 + p.third } ?: 0 }
+    }.sortedWith { a, b -> Semver.compare(b.versionName, a.versionName) }
 
     return RemoteManifest(best = best, changelog = changelog)
-}
-
-private fun parseSemver(version: String): Triple<Int, Int, Int>? {
-    val m = Regex("^(\\d+)\\.(\\d+)\\.(\\d+)").find(version.trim().removePrefix("v")) ?: return null
-    return Triple(
-        m.groupValues[1].toIntOrNull() ?: 0,
-        m.groupValues[2].toIntOrNull() ?: 0,
-        m.groupValues[3].toIntOrNull() ?: 0,
-    )
-}
-
-private fun compareSemver(a: String, b: String): Int {
-    val pa = parseSemver(a) ?: return a.compareTo(b)
-    val pb = parseSemver(b) ?: return a.compareTo(b)
-    if (pa.first != pb.first) return pa.first - pb.first
-    if (pa.second != pb.second) return pa.second - pb.second
-    return pa.third - pb.third
 }
