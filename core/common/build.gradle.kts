@@ -27,6 +27,9 @@ android {
 }
 
 dependencies {
-
+    // 充电埋点队列（ChargeTrack）需要 JSON 序列化与 suspend；
+    // 保持纯 JVM 可测，不引入 Android 依赖。
+    api(libs.kotlinx.serialization.json)
+    testImplementation(libs.kotlinx.coroutines.android)
     testImplementation(libs.junit)
 }
