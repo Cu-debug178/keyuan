@@ -336,6 +336,40 @@ class StudyRepository(
         }
     }
 
+    /**
+     * 清除本地业务缓存，但**保留登录凭据与绑定关系**（「缓存管理」用）。
+     * 对齐参考端 `onClearCache`：清课表/考试/学习通/通知缓存，不清 Cookie。
+     */
+    suspend fun clearTransientCache() = withContext(Dispatchers.IO) {
+        snapshots.remove(KEY_COURSES)
+        snapshots.remove(KEY_EXAMS)
+        snapshots.remove(KEY_CHAOXING)
+        snapshots.remove(KEY_CLASSROOM_META)
+        _state.update {
+            it.copy(
+                courses = CourseTableData(),
+                exams = ExamTableData(),
+                chaoxing = ChaoxingDashboardData(),
+                classroomMeta = null,
+                classroomDay = null,
+            )
+        }
+    }
+
+    /**
+     * 仅退出学习通：清除 `*.chaoxing.com` Cookie、学习通凭据与本地任务缓存，
+     * 教务/电费登录态完整保留（参考端「退出学习通」语义）。
+     */
+    suspend fun logoutChaoxing() = withContext(Dispatchers.IO) {
+        http.cookieJar.clearHostSuffix("chaoxing.com")
+        vault.write(Vault.KEY_CX_USER, null)
+        vault.write(Vault.KEY_CX_PASS, null)
+        snapshots.remove(KEY_CHAOXING)
+        _state.update {
+            it.copy(chaoxing = ChaoxingDashboardData(), chaoxingBusy = false, chaoxingError = null)
+        }
+    }
+
     suspend fun clearAllCampusData() = withContext(Dispatchers.IO) {
         http.cookieJar.clear()
         vault.clearCampusCredentials()

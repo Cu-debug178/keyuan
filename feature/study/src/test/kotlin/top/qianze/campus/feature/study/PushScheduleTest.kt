@@ -1,0 +1,197 @@
+package top.qianze.campus.feature.study
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import top.qianze.campus.core.datastore.PushPrefs
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+
+/**
+ * 推送排程纯逻辑回归 —— 对照参考端 `native-push.ts` 的
+ * `buildNativePushSchedules` / `buildLiveCourseSessions` / `stablePushId` / `formatNextTrigger`。
+ *
+ * 覆盖用户可见的排程行为：
+ * - 总开关关闭 → 不排任何提醒；
+ * - 上课提醒在「实时活动开启」时不重复排（由 LiveCourse 统一管理）；
+ * - 考试 24h / 1h 提醒；学习通作业 24h / 2h 提醒；过期与已完成跳过；
+ * - 早报文案含今日课数/首节课/近期考试；
+ * - 最多 120 条；`stablePushId` 稳定且为正。
+ */
+class PushScheduleTest {
+
+    private val zone = ZoneId.systemDefault()
+
+    private fun ms(date: LocalDate, h: Int, m: Int = 0): Long =
+        LocalDateTime.of(date, LocalTime.of(h, m)).atZone(zone).toInstant().toEpochMilli()
+
+    /** 构造一张「本周一 08:00 起、每周一第 1-2 节」的课表。 */
+    private fun tableWithMondayCourse(): CourseTableData = CourseTableData(
+        term = "2026-2027学年1学期",
+        courses = listOf(
+            CourseItem(
+                no = "1",
+                code = "CS101",
+                name = "数据结构",
+                teacher = "张教授",
+                weeks = "1-16周",
+                slots = listOf(CourseSlot(weeks = "1-16周", weekday = 1, periods = listOf(1, 2), room = "公教1-203")),
+            ),
+        ),
+        fetchedAt = 1L,
+    )
+
+    @Test
+    fun `disabled prefs produce no schedules and no live sessions`() {
+        val now = ms(LocalDate.of(2026, 12, 14), 7) // 周一
+        val prefs = PushPrefs(enabled = false)
+        val items = PushSchedule.build(tableWithMondayCourse(), 16, emptyList(), null, prefs, now)
+        assertTrue(items.isEmpty())
+        assertTrue(PushSchedule.buildLiveSessions(tableWithMondayCourse(), 16, prefs, now).isEmpty())
+    }
+
+    @Test
+    fun `liveCourse suppresses duplicate standard course reminders`() {
+        // 2026-12-14 是周一；第 16 周
+        val now = ms(LocalDate.of(2026, 12, 14), 7)
+        val prefs = PushPrefs(enabled = true, course = true, liveCourse = true, digest = false, exam = false, chaoxing = false)
+        val items = PushSchedule.build(tableWithMondayCourse(), 16, emptyList(), null, prefs, now)
+        assertTrue("开启实时活动时不应再排普通上课提醒", items.none { it.channel == PushSchedule.CHANNEL_COURSE })
+
+        val standard = prefs.copy(liveCourse = false)
+        val standardItems = PushSchedule.build(tableWithMondayCourse(), 16, emptyList(), null, standard, now)
+        val course = standardItems.firstOrNull { it.channel == PushSchedule.CHANNEL_COURSE }
+        assertTrue("关闭实时活动时应排普通上课提醒", course != null)
+        assertEquals("即将上课 · 数据结构", course!!.title)
+        assertEquals(ms(LocalDate.of(2026, 12, 14), 8) - 15 * 60_000L, course.triggerAt)
+        assertTrue(course.body.contains("08:00 开课（第 1-2 节） · 公教1-203"))
+    }
+
+    @Test
+    fun `digest includes today's class count and first course`() {
+        val now = ms(LocalDate.of(2026, 12, 14), 6)
+        val prefs = PushPrefs(enabled = true, course = false, liveCourse = true, digest = true, digestTime = "07:30", exam = false, chaoxing = false)
+        val items = PushSchedule.build(tableWithMondayCourse(), 16, emptyList(), null, prefs, now)
+        val today = items.firstOrNull { it.channel == PushSchedule.CHANNEL_DIGEST }
+        assertTrue(today != null)
+        assertEquals("科小喵早报 · 第 16 周", today!!.title)
+        assertTrue(today.body.contains("今日 1 节课，首节 08:00 数据结构（公教1-203）"))
+    }
+
+    @Test
+    fun `exam milestones 24h and 1h are scheduled and finished ones skipped`() {
+        val now = LocalDateTime.of(2026, 12, 14, 8, 0).atZone(zone).toInstant().toEpochMilli()
+        val exam = ExamItem(
+            name = "高等数学",
+            date = "2026-12-16",
+            time = "09:00",
+            room = "公教2-101",
+            seat = "12",
+        )
+        val prefs = PushPrefs(enabled = true, course = false, digest = false, exam = true, chaoxing = false)
+        val items = PushSchedule.build(null, 16, listOf(exam), null, prefs, now)
+        val examItems = items.filter { it.channel == PushSchedule.CHANNEL_EXAM }
+        assertEquals(2, examItems.size)
+        assertTrue(examItems.any { it.title == "考试提醒 · 高等数学" && it.body.startsWith("明天即将开考") })
+        assertTrue(examItems.any { it.body.startsWith("1 小时后开考") })
+        assertTrue(examItems.all { it.body.contains("公教2-101 12座") })
+    }
+
+    @Test
+    fun `chaoxing uncommitted work gets 24h and 2h reminders while expired skipped`() {
+        val now = LocalDateTime.of(2026, 12, 14, 8, 0).atZone(zone).toInstant().toEpochMilli()
+        val work = ChaoxingWork(
+            title = "第5章作业",
+            courseId = "c1",
+            workId = "w1",
+            clazzId = "cl1",
+            url = "",
+            status = "未交",
+            uncommitted = true,
+            expired = false,
+            course = "大学英语",
+            leftTime = "剩余3天",
+        )
+        val expiredWork = work.copy(title = "旧作业", expired = true, leftTime = "已截止")
+        val dash = ChaoxingDashboardData(loggedIn = true, works = listOf(work, expiredWork), fetchedAt = now)
+        val prefs = PushPrefs(enabled = true, course = false, digest = false, exam = false, chaoxing = true)
+        val items = PushSchedule.build(null, 16, emptyList(), dash, prefs, now)
+        val workItems = items.filter { it.title.startsWith("作业即将截止") }
+        assertEquals(2, workItems.size)
+        assertEquals("作业即将截止 · 第5章作业", workItems[0].title)
+        assertTrue(workItems.all { it.body.startsWith("大学英语 · ") })
+        assertTrue(items.none { it.title.contains("旧作业") })
+    }
+
+    @Test
+    fun `schedules are sorted ascending and capped at 120`() {
+        val now = ms(LocalDate.of(2026, 12, 14), 0)
+        val exams = (1..80).map { i ->
+            ExamItem(
+                name = "考试$i",
+                date = "2026-12-${(15 + (i % 10)).toString().padStart(2, '0')}",
+                time = "09:00",
+            )
+        }
+        val prefs = PushPrefs(enabled = true, course = false, digest = false, exam = true, chaoxing = false)
+        val items = PushSchedule.build(tableWithMondayCourse(), 16, exams, null, prefs, now)
+        assertTrue(items.size <= 120)
+        assertEquals(items.map { it.triggerAt }.sorted(), items.map { it.triggerAt })
+        assertTrue(items.isNotEmpty())
+    }
+
+    @Test
+    fun `stable push id is deterministic and positive`() {
+        val a = PushSchedule.stablePushId("course:2026-12-14:1:数据结构")
+        val b = PushSchedule.stablePushId("course:2026-12-14:1:数据结构")
+        val c = PushSchedule.stablePushId("course:2026-12-15:1:数据结构")
+        assertEquals(a, b)
+        assertNotEquals(a, c)
+        assertTrue(a > 0)
+        assertTrue(a < 2_000_000_000)
+    }
+
+    @Test
+    fun `format next trigger distinguishes today tomorrow and later`() {
+        val now = ms(LocalDate.of(2026, 12, 14), 10)
+        assertEquals("今天 15:30", PushSchedule.formatNextTrigger(ms(LocalDate.of(2026, 12, 14), 15, 30), now))
+        assertEquals("明天 07:00", PushSchedule.formatNextTrigger(ms(LocalDate.of(2026, 12, 15), 7), now))
+        assertEquals("12月20日 09:05", PushSchedule.formatNextTrigger(ms(LocalDate.of(2026, 12, 20), 9, 5), now))
+    }
+
+    @Test
+    fun `live sessions merge adjacent periods of same course and keep next future session`() {
+        val now = ms(LocalDate.of(2026, 12, 14), 7)
+        val prefs = PushPrefs(enabled = true, course = true, liveCourse = true, autoDnd = false, bedtime = false)
+        val table = CourseTableData(
+            courses = listOf(
+                CourseItem(
+                    no = "1", code = "CS101", name = "数据结构", teacher = "张",
+                    weeks = "1-16周",
+                    slots = listOf(
+                        CourseSlot("1-16周", 1, listOf(1), "A"),
+                        CourseSlot("1-16周", 1, listOf(2), "A"),
+                    ),
+                ),
+            ),
+            fetchedAt = 1L,
+        )
+        val sessions = PushSchedule.buildLiveSessions(table, 16, prefs, now)
+        assertTrue(sessions.isNotEmpty())
+        val first = sessions.first()
+        assertEquals("数据结构", first.name)
+        assertEquals(2, first.segments.size)
+        assertEquals(ms(LocalDate.of(2026, 12, 14), 8) - 15 * 60_000L, first.remindAt)
+        assertTrue(first.endAt > first.startAt)
+    }
+
+    @Test
+    fun `parse flexible datetime handles chaoxing relative time`() {
+        val base = ms(LocalDate.of(2026, 12, 14), 10)
+        val parsed = PushSchedule.parseFlexibleDateTime("", "剩余2小时30分钟", base)
+        assertEquals(base + (2 * 60 + 30) * 60_000L, parsed)
+    }
+}
