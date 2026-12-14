@@ -6,6 +6,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -23,7 +24,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import top.qianze.campus.core.database.Snapshots
 import top.qianze.campus.core.datastore.AppPrefs
+import top.qianze.campus.core.datastore.ChaoxingDownloadRecord
 import top.qianze.campus.core.datastore.Vault
+import top.qianze.campus.core.datastore.normalizeChaoxingDownloadHistory
 import top.qianze.campus.core.network.CampusHttpClient
 import java.net.URLEncoder
 
@@ -31,6 +34,20 @@ data class StudyUiState(
     val courses: CourseTableData = CourseTableData(),
     val exams: ExamTableData = ExamTableData(),
     val chaoxing: ChaoxingDashboardData = ChaoxingDashboardData(),
+    /** D2：课堂活动（activelist）抓取结果；null = 尚未加载。 */
+    val chaoxingActivities: ChaoxingActivitiesResult? = null,
+    /** D2：课堂活动是否正在抓取。 */
+    val chaoxingActivitiesBusy: Boolean = false,
+    /** D2：任务点进度（study-data）抓取结果；null = 尚未加载。 */
+    val chaoxingProgress: ChaoxingProgressResult? = null,
+    /** D2：任务点进度是否正在抓取。 */
+    val chaoxingProgressBusy: Boolean = false,
+    /** 资料视图「无课程时补拉课程列表」的结果（`Dashboard.tsx:551-565`）。 */
+    val chaoxingExtraCourses: List<ChaoxingCourse> = emptyList(),
+    /** 资料视图补拉课程列表是否进行中。 */
+    val chaoxingCoursesLoading: Boolean = false,
+    /** 下载历史（`AppPrefs.chaoxingDownloadHistory` 的镜像，便于非 Compose 单测/推送读取）。 */
+    val chaoxingDownloadHistory: List<ChaoxingDownloadRecord> = emptyList(),
     val classroomMeta: ClassroomMeta? = null,
     val classroomDay: ClassroomDayResult? = null,
     val eamsBusy: Boolean = false,
@@ -76,12 +93,14 @@ class StudyRepository(
         val exams = snapshots.load(KEY_EXAMS)?.let(::decodeExams) ?: ExamTableData()
         val cx = snapshots.load(KEY_CHAOXING)?.let(::decodeChaoxing) ?: ChaoxingDashboardData()
         val meta = snapshots.load(KEY_CLASSROOM_META)?.let(::decodeClassroomMeta)
+        val downloadHistory = prefs.preferences.first().chaoxingDownloadHistory
         _state.update {
             it.copy(
                 courses = courses,
                 exams = exams,
                 chaoxing = cx,
                 classroomMeta = meta,
+                chaoxingDownloadHistory = downloadHistory,
             )
         }
     }
@@ -174,59 +193,392 @@ class StudyRepository(
         }
     }
 
+    /** 学习通课程列表 15 秒内存缓存（`chaoxing.ts:1037-1061` 的 `createChaoxingCourseLoader`）。 */
+    private var coursesCache: List<ChaoxingCourse> = emptyList()
+    private var coursesCachedAt: Long = 0L
+
+    /** 最近一次「考试安全模式」读取值 —— 由 UI 切换时写入，仓库内请求前复读 AppPrefs。 */
+    @Volatile
+    private var examSafeModeCache: Boolean? = null
+
+    /** 最近一次学习通总览成功同步的时间（60 秒节流用，`App.tsx:1829-1832`）。 */
+    @Volatile
+    private var chaoxingLastSuccessAt: Long = 0L
+
+    suspend fun setExamSafeMode(enabled: Boolean) = withContext(Dispatchers.IO) {
+        prefs.setChaoxingExamSafeMode(enabled)
+        examSafeModeCache = enabled
+    }
+
+    private suspend fun isExamSafeMode(): Boolean {
+        examSafeModeCache?.let { return it }
+        val value = prefs.preferences.first().chaoxingExamSafeMode
+        examSafeModeCache = value
+        return value
+    }
+
+    /**
+     * D11：进入学习页的自动刷新（60 秒节流）。
+     *
+     * 对齐参考端 `App.tsx:1829-1832`：距上次成功同步不足 60 秒则跳过；
+     * 只有「已登录 && 非缓存兜底 && 无错误」的成功结果才推进时间戳。
+     */
+    suspend fun refreshChaoxingIfStale(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (isExamSafeMode()) return@withContext
+        val now = System.currentTimeMillis()
+        if (!force && now - chaoxingLastSuccessAt < CHAOXING_REFRESH_TTL_MS) return@withContext
+        refreshChaoxing()
+        val dash = _state.value.chaoxing
+        chaoxingLastSuccessAt = if (dash.loggedIn && !dash.stale && dash.error == null) {
+            System.currentTimeMillis()
+        } else {
+            0L
+        }
+    }
+
+    /** 切回前台 / 联网恢复时的静默刷新（`App.tsx:1414-1457`：前台 300ms、联网 1200ms 防抖）。 */
+    suspend fun refreshChaoxingOnResume(fromOnline: Boolean) = withContext(Dispatchers.IO) {
+        delay(if (fromOnline) 1200L else 300L)
+        if (isExamSafeMode()) return@withContext
+        refreshChaoxingIfStale(force = fromOnline)
+    }
+
+    /**
+     * 学习通待办总览同步（D2 + D12）。
+     *
+     * 并发拉取的三路：作业列表（`WORK_URL`）、手机版考试列表（`EXAM_URL`）、
+     * 表格版考试列表（`EXAM_TABLE_URL`）—— 后两者用 [ChaoxingParser.mergeExams] 合并去重，
+     * 只在表格页出现的考试不会再被漏掉。任一失败只标记对应分区，另一个分区照常更新。
+     */
     suspend fun refreshChaoxing() = withContext(Dispatchers.IO) {
-        _state.update { it.copy(chaoxingBusy = true, chaoxingError = null, chaoxingAuthRequired = false) }
+        _state.update { it.copy(chaoxingBusy = true, chaoxingError = null) }
+        if (isExamSafeMode()) {
+            _state.update { it.copy(chaoxingBusy = false) }
+            return@withContext
+        }
         try {
-            val workResp = http.get(ChaoxingParser.WORK_URL)
-            val workPage = ChaoxingParser.parseWorkListHtml(workResp.body, workResp.finalUrl)
-            if (workPage.loginRequired || ChaoxingParser.isLoginUrl(workResp.finalUrl)) {
+            val (workOutcome, examOutcome, tableOutcome) = coroutineScope {
+                val work = async { runCatching { http.get(ChaoxingParser.WORK_URL) } }
+                val exam = async { runCatching { http.get(ChaoxingParser.EXAM_URL) } }
+                val table = async { runCatching { http.get(ChaoxingParser.EXAM_TABLE_URL) } }
+                Triple(work.await(), exam.await(), table.await())
+            }
+
+            val workResp = workOutcome.getOrNull()
+            val workPage = workResp?.let { ChaoxingParser.parseWorkListHtml(it.body, it.finalUrl) }
+            if (workPage?.loginRequired == true || (workResp != null && ChaoxingParser.isLoginUrl(workResp.finalUrl))) {
                 _state.update {
                     it.copy(
                         chaoxingBusy = false,
                         chaoxingAuthRequired = true,
-                        chaoxingError = "请先登录学习通以同步待办作业与考试",
+                        chaoxing = it.chaoxing.copy(authRequired = true, loggedIn = false),
+                        chaoxingError = "学习通登录已过期，请重新登录",
                     )
                 }
                 return@withContext
             }
 
-            val examResp = runCatching { http.get(ChaoxingParser.EXAM_URL) }.getOrNull()
-            val examPage = examResp?.let { ChaoxingParser.parseExamListHtml(it.body, it.finalUrl) }
-            val coursesResp = runCatching { http.get(ChaoxingParser.COURSES_JSON_URL) }.getOrNull()
-            val courses = coursesResp?.let { ChaoxingParser.parseCourseListJson(it.body) }.orEmpty()
+            val examResp = examOutcome.getOrNull()
+            val tableResp = tableOutcome.getOrNull()
+            val primaryExams = examResp?.let { ChaoxingParser.parseExamListHtml(it.body, it.finalUrl) }
+            val secondaryExams = tableResp?.let { ChaoxingParser.parseExamTableHtml(it.body, it.finalUrl) }
+            if (primaryExams?.loginRequired == true && secondaryExams?.loginRequired != false &&
+                ChaoxingParser.isLoginUrl(examResp?.finalUrl.orEmpty())
+            ) {
+                _state.update {
+                    it.copy(
+                        chaoxingBusy = false,
+                        chaoxingAuthRequired = true,
+                        chaoxing = it.chaoxing.copy(authRequired = true, loggedIn = false),
+                        chaoxingError = "学习通登录已过期，请重新登录",
+                    )
+                }
+                return@withContext
+            }
 
+            val courses = runCatching { fetchChaoxingCoursesInternal() }.getOrDefault(emptyList())
             val courseNameById = courses.associate { it.courseId to it.courseName }
-            val enrichedWorks = workPage.items.map { w ->
-                if (w.course.isBlank() && w.courseId in courseNameById) w.copy(course = courseNameById[w.courseId].orEmpty()) else w
-            }
-            val enrichedExams = examPage?.items.orEmpty().map { ex ->
-                if (ex.course.isBlank() && ex.courseId in courseNameById) ex.copy(course = courseNameById[ex.courseId].orEmpty()) else ex
+            fun enrichCourse(name: String, courseId: String): String {
+                if (name.isNotBlank() && !name.endsWith("...") && !name.endsWith("…")) return name
+                return courseNameById[courseId].orEmpty().ifBlank { name }
             }
 
-            val dashboard = ChaoxingDashboardData(
+            val works = workPage?.items.orEmpty().map { w -> w.copy(course = enrichCourse(w.course, w.courseId)) }
+            val exams = ChaoxingParser.mergeExams(
+                primaryExams?.items.orEmpty(),
+                secondaryExams?.items.orEmpty(),
+            ).map { e -> e.copy(course = enrichCourse(e.course, e.courseId)) }
+
+            val workOk = workOutcome.isSuccess && workPage?.recognized == true
+            val examsOk = (examOutcome.isSuccess && primaryExams?.recognized == true) ||
+                (tableOutcome.isSuccess && secondaryExams?.recognized == true)
+            val failedSection = when {
+                !workOk && examsOk -> "works"
+                workOk && !examsOk -> "exams"
+                else -> ""
+            }
+            val now = System.currentTimeMillis()
+            val fresh = ChaoxingDashboardData(
                 loggedIn = true,
-                works = enrichedWorks,
-                exams = enrichedExams,
+                works = works,
+                exams = exams,
                 courses = courses,
-                fetchedAt = System.currentTimeMillis(),
+                fetchedAt = now,
+                error = if (failedSection.isNotEmpty()) "parse" else null,
+                failedSection = failedSection,
             )
-            snapshots.save(KEY_CHAOXING, encodeChaoxing(dashboard))
+            val merged = ChaoxingParser.mergeDashboardCache(fresh, _state.value.chaoxing)
+            snapshots.save(KEY_CHAOXING, encodeChaoxing(merged))
+            // 同步刷新活动数据里的课程列表（activelist 请求需要 courseId/clazzId/cpi）
+            if (courses.isNotEmpty()) {
+                _state.update {
+                    val act = it.chaoxingActivities
+                    val prog = it.chaoxingProgress
+                    it.copy(
+                        chaoxing = merged,
+                        chaoxingActivities = act?.copy(courses = courses) ?: act,
+                        chaoxingProgress = prog?.copy(courses = courses) ?: prog,
+                        chaoxingExtraCourses = if (it.chaoxingExtraCourses.isEmpty()) courses else it.chaoxingExtraCourses,
+                        chaoxingBusy = false,
+                        chaoxingAuthRequired = false,
+                        chaoxingError = if (failedSection.isNotEmpty()) "部分待办未能更新，已显示上次缓存" else null,
+                    )
+                }
+            } else {
+                _state.update {
+                    it.copy(
+                        chaoxing = merged,
+                        chaoxingBusy = false,
+                        chaoxingAuthRequired = false,
+                        chaoxingError = if (failedSection.isNotEmpty()) "部分待办未能更新，已显示上次缓存" else null,
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            val cached = _state.value.chaoxing
             _state.update {
                 it.copy(
-                    chaoxing = dashboard,
                     chaoxingBusy = false,
-                    chaoxingAuthRequired = false,
-                    chaoxingError = null,
+                    chaoxing = cached.copy(
+                        error = "network",
+                        stale = cached.works.isNotEmpty() || cached.exams.isNotEmpty(),
+                    ),
+                    chaoxingError = "学习通同步失败：${e.message ?: "请检查网络"}",
+                )
+            }
+        }
+    }
+
+    /**
+     * D2：课堂活动抓取（`chaoxing.ts:1063-1075` 的 `fetchChaoxingActivitiesFast`）。
+     *
+     * 先取课程列表（15 秒内存缓存）→ 过滤忽略课程 → 并发（3 路、每批间隔 80ms）
+     * 拉每门课的 `activelist`；结果缓存 60 秒（`Dashboard.tsx:65/128-132`）。
+     */
+    suspend fun refreshChaoxingActivities(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (isExamSafeMode()) return@withContext
+        val cached = _state.value.chaoxingActivities
+        if (!force && cached != null && cached.fetchedAt > 0L &&
+            System.currentTimeMillis() - cached.fetchedAt < ACTIVITIES_TTL_MS
+        ) {
+            return@withContext
+        }
+        val ignored = prefs.preferences.first().ignoredChaoxingCourses
+        _state.update { it.copy(chaoxingActivitiesBusy = true) }
+        try {
+            val courses = fetchChaoxingCoursesInternal()
+            val selected = ChaoxingParser.filterCoursesByIgnoredCourses(courses, ignored)
+            val activities = mutableListOf<ChaoxingActivity>()
+            if (selected.isNotEmpty()) {
+                val semaphore = kotlinx.coroutines.sync.Semaphore(3)
+                coroutineScope {
+                    selected.mapIndexed { index, course ->
+                        async {
+                            semaphore.acquire()
+                            try {
+                                if (index > 0) delay(80)
+                                val resp = http.get(
+                                    ChaoxingParser.activityListUrl(course, mapOf("_" to System.currentTimeMillis().toString())),
+                                )
+                                if (ChaoxingParser.isLoginUrl(resp.finalUrl) || resp.status == 401) throw ChaoxingAuthException()
+                                if (resp.status == 403 || resp.status == 429) throw ChaoxingAuthException("学习通风控")
+                                ChaoxingParser.parseActivityListJson(resp.body, course)
+                            } finally {
+                                semaphore.release()
+                            }
+                        }
+                    }.awaitAll().forEach { activities += it }
+                }
+            }
+            val result = ChaoxingActivitiesResult(
+                loggedIn = true,
+                courses = courses,
+                activities = activities,
+                fetchedAt = System.currentTimeMillis(),
+            )
+            _state.update { it.copy(chaoxingActivities = result, chaoxingActivitiesBusy = false) }
+        } catch (_: ChaoxingAuthException) {
+            _state.update {
+                it.copy(
+                    chaoxingActivitiesBusy = false,
+                    chaoxingActivities = ChaoxingActivitiesResult(
+                        loggedIn = false,
+                        authRequired = true,
+                        stale = cached != null,
+                        courses = cached?.courses.orEmpty(),
+                        activities = cached?.activities.orEmpty(),
+                        fetchedAt = cached?.fetchedAt ?: 0L,
+                    ),
                 )
             }
         } catch (e: Exception) {
             _state.update {
                 it.copy(
-                    chaoxingBusy = false,
-                    chaoxingError = "学习通同步失败：${e.message ?: "请检查网络"}",
+                    chaoxingActivitiesBusy = false,
+                    chaoxingActivities = ChaoxingActivitiesResult(
+                        loggedIn = cached?.loggedIn ?: false,
+                        stale = cached != null,
+                        courses = cached?.courses.orEmpty(),
+                        activities = cached?.activities.orEmpty(),
+                        fetchedAt = cached?.fetchedAt ?: 0L,
+                        error = if (e is ChaoxingParseException) "parse" else "network",
+                    ),
                 )
             }
         }
+    }
+
+    /**
+     * D2：任务点进度抓取（`chaoxing.ts:1090-1129` 的 `fetchChaoxingProgressFast`）。
+     *
+     * 每门课先抓 `study-data/index`；页面直接给「已完成 M / N」就用它，否则解析 `pEnc`
+     * 再请求 `stat2/study-data/job`。结果缓存 10 分钟（`COURSE_CACHE_TTL_MS`）。
+     */
+    suspend fun refreshChaoxingProgress(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (isExamSafeMode()) return@withContext
+        val cached = _state.value.chaoxingProgress
+        if (!force && cached != null && cached.fetchedAt > 0L &&
+            System.currentTimeMillis() - cached.fetchedAt < PROGRESS_TTL_MS
+        ) {
+            return@withContext
+        }
+        val ignored = prefs.preferences.first().ignoredChaoxingCourses
+        _state.update { it.copy(chaoxingProgressBusy = true) }
+        try {
+            val courses = fetchChaoxingCoursesInternal()
+            val selected = ChaoxingParser.filterCoursesByIgnoredCourses(courses, ignored)
+            val progress = mutableListOf<ChaoxingCourseProgress>()
+            if (selected.isNotEmpty()) {
+                val semaphore = kotlinx.coroutines.sync.Semaphore(3)
+                coroutineScope {
+                    selected.mapIndexed { index, course ->
+                        async {
+                            semaphore.acquire()
+                            try {
+                                if (index > 0) delay(80)
+                                val url = ChaoxingParser.progressIndexUrl(course)
+                                val pageResp = http.get(url)
+                                if (ChaoxingParser.isLoginUrl(pageResp.finalUrl) || pageResp.status == 401) throw ChaoxingAuthException()
+                                val page = ChaoxingParser.parseProgressPage(pageResp.body)
+                                var counts = page.counts
+                                var pEnc = page.pEnc.ifBlank { course.pEnc }
+                                if (counts == null && pEnc.isNotBlank()) {
+                                    val jobResp = http.get(ChaoxingParser.progressJobUrl(course, pEnc))
+                                    if (ChaoxingParser.isLoginUrl(jobResp.finalUrl) || jobResp.status == 401) throw ChaoxingAuthException()
+                                    counts = ChaoxingParser.parseJobCounts(jobResp.body)
+                                }
+                                ChaoxingParser.normalizeProgress(course, url, counts)
+                            } finally {
+                                semaphore.release()
+                            }
+                        }
+                    }.awaitAll().forEach { progress += it }
+                }
+            }
+            _state.update {
+                it.copy(
+                    chaoxingProgressBusy = false,
+                    chaoxingProgress = ChaoxingProgressResult(
+                        loggedIn = true,
+                        courses = courses,
+                        progress = progress,
+                        fetchedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        } catch (_: ChaoxingAuthException) {
+            _state.update {
+                it.copy(
+                    chaoxingProgressBusy = false,
+                    chaoxingProgress = ChaoxingProgressResult(
+                        loggedIn = false,
+                        authRequired = true,
+                        stale = cached != null,
+                        courses = cached?.courses.orEmpty(),
+                        progress = cached?.progress.orEmpty(),
+                        fetchedAt = cached?.fetchedAt ?: 0L,
+                    ),
+                )
+            }
+        } catch (e: Exception) {
+            _state.update {
+                it.copy(
+                    chaoxingProgressBusy = false,
+                    chaoxingProgress = ChaoxingProgressResult(
+                        loggedIn = cached?.loggedIn ?: false,
+                        stale = cached != null,
+                        courses = cached?.courses.orEmpty(),
+                        progress = cached?.progress.orEmpty(),
+                        fetchedAt = cached?.fetchedAt ?: 0L,
+                        error = if (e is ChaoxingParseException) "parse" else "network",
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 资料视图在没有任何课程时补拉一次课程列表（`Dashboard.tsx:551-565`）。 */
+    suspend fun loadChaoxingCourses() = withContext(Dispatchers.IO) {
+        _state.update { it.copy(chaoxingCoursesLoading = true) }
+        val courses = runCatching { fetchChaoxingCoursesInternal(force = true) }.getOrDefault(emptyList())
+        _state.update { it.copy(chaoxingExtraCourses = courses, chaoxingCoursesLoading = false) }
+    }
+
+    private suspend fun fetchChaoxingCoursesInternal(force: Boolean = false): List<ChaoxingCourse> {
+        val now = System.currentTimeMillis()
+        if (!force && coursesCache.isNotEmpty() && now - coursesCachedAt < COURSES_TTL_MS) return coursesCache
+        val resp = http.get(ChaoxingParser.COURSES_JSON_FAST_URL)
+        if (ChaoxingParser.isLoginUrl(resp.finalUrl) || resp.status == 401) throw ChaoxingAuthException()
+        val courses = ChaoxingParser.parseCourseListJson(resp.body)
+        if (courses.isEmpty()) throw ChaoxingParseException("未识别到学习通课程列表")
+        coursesCache = courses
+        coursesCachedAt = now
+        return courses
+    }
+
+    /** 刷新一次下载历史镜像（`AppPrefs` 是唯一真源；下载完成事件写回后调用）。 */
+    suspend fun reloadChaoxingDownloadHistory() = withContext(Dispatchers.IO) {
+        val history = prefs.preferences.first().chaoxingDownloadHistory
+        _state.update { it.copy(chaoxingDownloadHistory = history) }
+    }
+
+    suspend fun addChaoxingDownloadRecord(record: ChaoxingDownloadRecord) = withContext(Dispatchers.IO) {
+        val current = prefs.preferences.first().chaoxingDownloadHistory
+        val next = normalizeChaoxingDownloadHistory(listOf(record) + current)
+        prefs.setChaoxingDownloadHistory(next)
+        _state.update { it.copy(chaoxingDownloadHistory = next) }
+    }
+
+    suspend fun removeChaoxingDownloadRecord(id: String) = withContext(Dispatchers.IO) {
+        val current = prefs.preferences.first().chaoxingDownloadHistory
+        val next = current.filterNot { it.id == id }
+        prefs.setChaoxingDownloadHistory(next)
+        _state.update { it.copy(chaoxingDownloadHistory = next) }
+    }
+
+    suspend fun clearChaoxingDownloadHistory() = withContext(Dispatchers.IO) {
+        prefs.clearChaoxingDownloadHistory()
+        _state.update { it.copy(chaoxingDownloadHistory = emptyList()) }
     }
 
     suspend fun loadClassroomMeta(requestedCampus: String = "") = withContext(Dispatchers.IO) {
@@ -386,11 +738,18 @@ class StudyRepository(
         snapshots.remove(KEY_EXAMS)
         snapshots.remove(KEY_CHAOXING)
         snapshots.remove(KEY_CLASSROOM_META)
+        coursesCache = emptyList()
+        coursesCachedAt = 0L
         _state.update {
             it.copy(
                 courses = CourseTableData(),
                 exams = ExamTableData(),
                 chaoxing = ChaoxingDashboardData(),
+                chaoxingActivities = null,
+                chaoxingActivitiesBusy = false,
+                chaoxingProgress = null,
+                chaoxingProgressBusy = false,
+                chaoxingExtraCourses = emptyList(),
                 classroomMeta = null,
                 classroomDay = null,
             )
@@ -406,8 +765,23 @@ class StudyRepository(
         vault.write(Vault.KEY_CX_USER, null)
         vault.write(Vault.KEY_CX_PASS, null)
         snapshots.remove(KEY_CHAOXING)
+        prefs.clearManualDoneTodos()
+        prefs.clearChaoxingDownloadHistory()
+        coursesCache = emptyList()
+        coursesCachedAt = 0L
         _state.update {
-            it.copy(chaoxing = ChaoxingDashboardData(), chaoxingBusy = false, chaoxingError = null)
+            it.copy(
+                chaoxing = ChaoxingDashboardData(),
+                chaoxingActivities = null,
+                chaoxingActivitiesBusy = false,
+                chaoxingProgress = null,
+                chaoxingProgressBusy = false,
+                chaoxingExtraCourses = emptyList(),
+                chaoxingDownloadHistory = emptyList(),
+                chaoxingBusy = false,
+                chaoxingError = null,
+                chaoxingAuthRequired = false,
+            )
         }
     }
 
@@ -426,6 +800,15 @@ class StudyRepository(
         private const val KEY_EXAMS = "school:exams"
         private const val KEY_CHAOXING = "chaoxing:dashboard"
         private const val KEY_CLASSROOM_META = "classroom:meta"
+
+        /** 课程列表内存缓存 15 秒（`chaoxing.ts:1043`）。 */
+        private const val COURSES_TTL_MS = 15_000L
+        /** 课堂活动缓存 60 秒（`Dashboard.tsx:128-132`）。 */
+        private const val ACTIVITIES_TTL_MS = 60_000L
+        /** 任务点进度缓存 10 分钟（`Dashboard.tsx:65` 的 `COURSE_CACHE_TTL_MS`）。 */
+        private const val PROGRESS_TTL_MS = 10 * 60_000L
+        /** 进入学习页自动刷新的节流窗口（`App.tsx:1830`）。 */
+        private const val CHAOXING_REFRESH_TTL_MS = 60_000L
 
         private fun encodeCourses(data: CourseTableData): String = buildJsonObject {
             put("term", data.term)
@@ -570,6 +953,11 @@ class StudyRepository(
         private fun encodeChaoxing(data: ChaoxingDashboardData): String = buildJsonObject {
             put("loggedIn", data.loggedIn)
             put("fetchedAt", data.fetchedAt)
+            put("authRequired", data.authRequired)
+            put("error", data.error)
+            put("failedSection", data.failedSection)
+            put("stale", data.stale)
+            put("cachedSectionAt", data.cachedSectionAt)
             put(
                 "works",
                 buildJsonArray {
@@ -609,6 +997,7 @@ class StudyRepository(
                                 put("courseId", c.courseId); put("clazzId", c.clazzId)
                                 put("courseName", c.courseName); put("fullCourseName", c.fullCourseName)
                                 put("cpi", c.cpi); put("teacherName", c.teacherName)
+                                put("enc", c.enc); put("pEnc", c.pEnc)
                             },
                         )
                     }
@@ -621,6 +1010,11 @@ class StudyRepository(
             ChaoxingDashboardData(
                 loggedIn = o["loggedIn"]?.jsonPrimitive?.contentOrNull == "true",
                 fetchedAt = o["fetchedAt"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L,
+                authRequired = o["authRequired"]?.jsonPrimitive?.contentOrNull == "true",
+                error = o["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() },
+                failedSection = o["failedSection"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                stale = o["stale"]?.jsonPrimitive?.contentOrNull == "true",
+                cachedSectionAt = o["cachedSectionAt"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L,
                 works = (o["works"] as? JsonArray).orEmpty().map { el ->
                     val w = el.jsonObject
                     ChaoxingWork(
@@ -660,6 +1054,8 @@ class StudyRepository(
                         fullCourseName = c["fullCourseName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         cpi = c["cpi"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         teacherName = c["teacherName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        enc = c["enc"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        pEnc = c["pEnc"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     )
                 },
             )

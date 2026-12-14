@@ -529,11 +529,15 @@ data class ChaoxingCourse(
     val fullCourseName: String = "",
     val cpi: String = "",
     val teacherName: String = "",
+    /** 课程资料页 `enc`（`chaoxing.ts:94`，用于 stu-datalist 的 `enc` 参数）。 */
+    val enc: String = "",
+    /** 任务点进度页 `pEnc`（`chaoxing.ts:95`，6 小时缓存，见 `ChaoxingParser.normalizeProgress`）。 */
+    val pEnc: String = "",
 )
 
 data class ChaoxingTodo(
     val key: String,
-    val kind: String, // "work" | "exam"
+    val kind: String, // "work" | "exam" | "activity"
     val title: String,
     val course: String,
     val status: String,
@@ -543,10 +547,105 @@ data class ChaoxingTodo(
     val url: String,
 )
 
+/**
+ * 课堂活动（`chaoxing.ts:44-57` 的 `ChaoxingActivity`）。
+ *
+ * `activeType` 是超星的数字活动类型（2 签到 / 4 抢答 / 43 投票 …），
+ * `type` 是本地化文案；`isNonTaskActivity` 按 `activeType` 优先判定。
+ */
+data class ChaoxingActivity(
+    val activeId: String,
+    val activeType: String = "",
+    val title: String,
+    val type: String,
+    val status: String,
+    val courseName: String,
+    val courseId: String,
+    val clazzId: String,
+    val ongoing: Boolean,
+    val finished: Boolean,
+    val endTime: String = "",
+    val url: String,
+)
+
+/** 课程任务点进度（`chaoxing.ts:59-68` 的 `ChaoxingCourseProgress`）。 */
+data class ChaoxingCourseProgress(
+    val courseId: String,
+    val clazzId: String,
+    val courseName: String,
+    val teacherName: String,
+    val completedTasks: Int,
+    val totalTasks: Int,
+    /** `null` = 无任务点（0/0），UI 显示「—」。 */
+    val percent: Int?,
+    val url: String,
+)
+
+/** 资料条目（`chaoxing.ts:97-108` 的 `ChaoxingCourseMaterialItem`）。 */
+data class ChaoxingCourseMaterialItem(
+    val dataId: String,
+    val objectId: String = "",
+    val name: String,
+    /** `folder` | `file` */
+    val kind: String,
+    val ext: String = "",
+    val sizeText: String = "",
+    val dateText: String = "",
+    val folderEnc: String = "",
+    val previewUrl: String = "",
+    val downloadUrl: String = "",
+)
+
+data class ChaoxingCourseMaterialsResult(
+    val loggedIn: Boolean = false,
+    val authRequired: Boolean = false,
+    val courseId: String = "",
+    val clazzId: String = "",
+    val folderId: String = "",
+    val items: List<ChaoxingCourseMaterialItem> = emptyList(),
+    val fetchedAt: Long = 0L,
+    val error: String? = null, // "network" | "parse"
+)
+
+/** 课堂活动抓取结果（`types.ts:94` 的 `ChaoxingActivitiesResult`）。 */
+data class ChaoxingActivitiesResult(
+    val loggedIn: Boolean = false,
+    val authRequired: Boolean = false,
+    val stale: Boolean = false,
+    val courses: List<ChaoxingCourse> = emptyList(),
+    val activities: List<ChaoxingActivity> = emptyList(),
+    val fetchedAt: Long = 0L,
+    val error: String? = null, // "network" | "parse"
+)
+
+/** 任务点进度抓取结果（`types.ts:95` 的 `ChaoxingProgressResult`）。 */
+data class ChaoxingProgressResult(
+    val loggedIn: Boolean = false,
+    val authRequired: Boolean = false,
+    val stale: Boolean = false,
+    val courses: List<ChaoxingCourse> = emptyList(),
+    val progress: List<ChaoxingCourseProgress> = emptyList(),
+    val fetchedAt: Long = 0L,
+    val error: String? = null, // "network" | "parse"
+)
+
+/**
+ * 学习通待办总览（`types.ts:144-155` 的 `ChaoxingDashboard`）。
+ *
+ * `error` / `failedSection` / `stale` / `cachedSectionAt` 用于 D1 的错误横幅：
+ * 只失败一半时保留另一半的真实数据，并把失败部分换成上次缓存。
+ */
 data class ChaoxingDashboardData(
     val loggedIn: Boolean = false,
     val works: List<ChaoxingWork> = emptyList(),
     val exams: List<ChaoxingExam> = emptyList(),
     val courses: List<ChaoxingCourse> = emptyList(),
     val fetchedAt: Long = 0L,
+    val authRequired: Boolean = false,
+    /** `network` | `parse`；null = 本次同步全部成功。 */
+    val error: String? = null,
+    /** `works` | `exams`；空串 = 无失败分区。 */
+    val failedSection: String = "",
+    val stale: Boolean = false,
+    val cachedSectionAt: Long = 0L,
 )

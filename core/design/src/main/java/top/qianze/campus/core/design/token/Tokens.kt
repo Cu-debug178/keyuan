@@ -250,6 +250,37 @@ object CCColor {
     /** `.home-left-pill.is-live { border-color: rgba(85,72,217,.24) }` */
     val TopBarLiveBorder = Color(0x3D5548D9)
 
+    // ── 学习 Dashboard（`pages/Dashboard.tsx` + `app.css:1595-2520` 实测值） ──
+    // 全部来自参考端 CSS，逐项登记；页面里不再写裸十六进制。
+    /** `.dash-hero` urgent 渐变起点 `--warn-from` 系（app.css:1953 用 #d95d67→#ec6f78） */
+    val HeroUrgentFrom = Color(0xFFD95D67)
+    /** `.dash-hero` clear 渐变（app.css:1957 `#2d9aa3→#3fafb8`） */
+    val HeroClearFrom = Color(0xFF2D9AA3)
+    val HeroClearTo = Color(0xFF3FAFB8)
+    /** 三个 hero 投影：正常 rgba(59,91,219,.24) / urgent rgba(234,88,12,.26) / clear rgba(16,185,129,.22) */
+    val HeroShadowNormal = Color(0x3D3B5BDB)
+    val HeroShadowUrgent = Color(0x42EA580C)
+    val HeroShadowClear = Color(0x3810B981)
+
+    /** `.dash-swipe` 左滑底 `#fbc3a7`、隐藏按钮文字 `#762912`、二次确认 `#ae2434` */
+    val SwipeActionBg = Color(0xFFFBC3A7)
+    val SwipeActionFg = Color(0xFF762912)
+    val SwipeConfirmBg = Color(0xFFAE2434)
+
+    /** `.is-exam-safe` banner：mint 12% 底 / 30% 边 / 按钮 #059669 */
+    val ExamSafeBg = Color(0x1F10B981)
+    val ExamSafeBorder = Color(0x4D10B981)
+    val ExamSafeBtn = Color(0xFF059669)
+    /** `.is-exam-warn` banner：apricot 13% 底 / 32% 边 / 按钮 #d97706 */
+    val ExamWarnBg = Color(0x21F59E0B)
+    val ExamWarnBorder = Color(0x52F59E0B)
+    val ExamWarnBtn = Color(0xFFD97706)
+
+    /** `.dash-undo-toast button`：rgba(129,140,248,.24) 底 + #a5b4fc 字 */
+    val UndoBtnBg = Color(0x3D818CF8)
+    val UndoBtnFg = Color(0xFFA5B4FC)
+
+
     /** `.fp-rose { background: rgba(236,111,120,.16); color: #d64550 }` */
     val FpRoseBg = Color(0x29EC6F78)
     val FpRoseFg = Color(0xFFD64550)

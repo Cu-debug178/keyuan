@@ -33,7 +33,22 @@ data class UserPreferences(
     val subscribedColleges: List<String> = emptyList(),
     val readNoticeKeys: Set<String> = emptySet(),
     val ignoredChaoxingCourses: Set<String> = emptySet(),
-    val manualDoneTodos: Set<String> = emptySet(),
+    /**
+     * 手动标记完成的学习通待办 —— **key → 完成时间戳**（D14，对齐 `chaoxing.ts:148-181`）。
+     *
+     * 旧版本是无时间戳的 `Set<String>`；读取时把旧值当作「刚刚完成」迁入，
+     * 之后按 180 天 TTL 剪枝，跨学期不会再永久隐藏同 key 的新作业。
+     */
+    val manualDoneTodos: Map<String, Long> = emptyMap(),
+    /** 学习通设置：进入仪表盘自动加载活动 / 进度（`Dashboard.tsx:68-85`）。 */
+    val chaoxingAutoLoadActivities: Boolean = true,
+    val chaoxingAutoLoadProgress: Boolean = true,
+    /** 待办是否隐藏签到、通知等非任务活动（`Dashboard.tsx:469`）。 */
+    val chaoxingHideNonTaskActivities: Boolean = true,
+    /** 考试安全模式（`chaoxing.ts:282-303` 的 `haust:chaoxing_exam_safe_v1`）。 */
+    val chaoxingExamSafeMode: Boolean = false,
+    /** 学习通资料下载历史（`chaoxing.ts:211-280`，最多 50 条）。 */
+    val chaoxingDownloadHistory: List<ChaoxingDownloadRecord> = emptyList(),
     val weekAnchorWeek: Int = 0,
     val weekAnchorMonday: String = "",
     /** 课表周末显示偏好（参考端 `haust:schedule_weekends_v1`：`auto` / `7` / `5`）。 */
@@ -75,6 +90,8 @@ class AppPrefs(context: Context) {
         val colleges = (ordered.ifEmpty { legacyColleges })
             .distinct()
             .take(5)
+        val manualDone = p[K_DONE_TODOS_JSON]?.let { decodeChaoxingManualDone(it) }
+            ?: migrateLegacyChaoxingManualDone(p[K_DONE_TODOS_LEGACY].orEmpty())
         UserPreferences(
             themeMode = ThemeMode.fromWire(p[K_THEME]),
             preferAmap = p[K_PREFER_AMAP] ?: false,
@@ -82,7 +99,12 @@ class AppPrefs(context: Context) {
             subscribedColleges = colleges,
             readNoticeKeys = p[K_READ_NOTICES].orEmpty(),
             ignoredChaoxingCourses = p[K_IGNORED_CX].orEmpty(),
-            manualDoneTodos = p[K_DONE_TODOS].orEmpty(),
+            manualDoneTodos = manualDone,
+            chaoxingAutoLoadActivities = p[K_CX_AUTO_ACTIVITIES] ?: true,
+            chaoxingAutoLoadProgress = p[K_CX_AUTO_PROGRESS] ?: true,
+            chaoxingHideNonTaskActivities = p[K_CX_HIDE_NON_TASK] ?: true,
+            chaoxingExamSafeMode = p[K_CX_EXAM_SAFE] ?: false,
+            chaoxingDownloadHistory = decodeChaoxingDownloadHistory(p[K_CX_DOWNLOAD_HISTORY]),
             weekAnchorWeek = p[K_ANCHOR_WEEK]?.toIntOrNull() ?: 0,
             weekAnchorMonday = p[K_ANCHOR_MONDAY].orEmpty(),
             scheduleWeekendPref = when (p[K_SCHEDULE_WEEKEND]) {
@@ -138,20 +160,73 @@ class AppPrefs(context: Context) {
         }
     }
 
-    suspend fun toggleManualDoneTodo(key: String) {
+    /**
+     * 勾选/取消学习通待办（D14）。
+     *
+     * 勾选时写入当前时间戳并顺手剪枝 180 天 TTL；取消时移除该 key。
+     * 返回操作后的映射，供 UI 立即更新（DataStore 回流有延迟）。
+     */
+    suspend fun toggleManualDoneTodo(key: String, now: Long = System.currentTimeMillis()): Map<String, Long> {
+        var result: Map<String, Long> = emptyMap()
         store.edit { prefs ->
-            val next = prefs[K_DONE_TODOS].orEmpty().toMutableSet()
-            if (!next.add(key)) next.remove(key)
-            prefs[K_DONE_TODOS] = next
+            val current = decodeChaoxingManualDone(prefs[K_DONE_TODOS_JSON])
+                .toMutableMap()
+            // 兼容「旧格式还没迁移」的窗口：把 legacy set 一起并进来
+            current.putAll(migrateLegacyChaoxingManualDone(prefs[K_DONE_TODOS_LEGACY].orEmpty(), now))
+            if (key in current) current.remove(key) else current[key] = now
+            val pruned = pruneChaoxingManualDone(current, now)
+            prefs[K_DONE_TODOS_JSON] = encodeChaoxingManualDone(pruned, now)
+            prefs.remove(K_DONE_TODOS_LEGACY)
+            result = pruned
+        }
+        return result
+    }
+
+    /** 撤销一次手动完成（`Dashboard.tsx:445-460` 的 undo）。 */
+    suspend fun removeManualDoneTodo(key: String) {
+        store.edit { prefs ->
+            val current = decodeChaoxingManualDone(prefs[K_DONE_TODOS_JSON]).toMutableMap()
+            if (current.remove(key) != null) {
+                prefs[K_DONE_TODOS_JSON] = encodeChaoxingManualDone(current)
+            }
         }
     }
 
     suspend fun clearManualDoneTodos() {
-        store.edit { it.remove(K_DONE_TODOS) }
+        store.edit {
+            it.remove(K_DONE_TODOS_JSON)
+            it.remove(K_DONE_TODOS_LEGACY)
+        }
     }
 
     suspend fun setIgnoredChaoxingCourses(courses: Set<String>) {
         store.edit { it[K_IGNORED_CX] = courses }
+    }
+
+    suspend fun setChaoxingAutoLoadActivities(enabled: Boolean) {
+        store.edit { it[K_CX_AUTO_ACTIVITIES] = enabled }
+    }
+
+    suspend fun setChaoxingAutoLoadProgress(enabled: Boolean) {
+        store.edit { it[K_CX_AUTO_PROGRESS] = enabled }
+    }
+
+    suspend fun setChaoxingHideNonTaskActivities(enabled: Boolean) {
+        store.edit { it[K_CX_HIDE_NON_TASK] = enabled }
+    }
+
+    /** 考试安全模式（`chaoxing.ts:285-303`）。 */
+    suspend fun setChaoxingExamSafeMode(enabled: Boolean) {
+        store.edit { it[K_CX_EXAM_SAFE] = enabled }
+    }
+
+    /** 写入下载历史（会在写前归一化：uri 去重、按 savedAt 降序、最多 50 条）。 */
+    suspend fun setChaoxingDownloadHistory(records: List<ChaoxingDownloadRecord>) {
+        store.edit { it[K_CX_DOWNLOAD_HISTORY] = encodeChaoxingDownloadHistory(records) }
+    }
+
+    suspend fun clearChaoxingDownloadHistory() {
+        store.edit { it.remove(K_CX_DOWNLOAD_HISTORY) }
     }
 
     suspend fun setWeekAnchor(week: Int, mondayIso: String) {
@@ -205,8 +280,10 @@ class AppPrefs(context: Context) {
     suspend fun clearBusinessPrefs() {
         store.edit {
             it.remove(K_READ_NOTICES)
-            it.remove(K_DONE_TODOS)
+            it.remove(K_DONE_TODOS_JSON)
+            it.remove(K_DONE_TODOS_LEGACY)
             it.remove(K_IGNORED_CX)
+            it.remove(K_CX_DOWNLOAD_HISTORY)
         }
     }
 
@@ -218,7 +295,15 @@ class AppPrefs(context: Context) {
         val K_COLLEGES_ORDERED = stringPreferencesKey("subscribed_colleges_ordered")
         val K_READ_NOTICES = stringSetPreferencesKey("read_notice_keys")
         val K_IGNORED_CX = stringSetPreferencesKey("ignored_chaoxing_courses")
-        val K_DONE_TODOS = stringSetPreferencesKey("manual_done_todos")
+        /** 新格式：`{key: timestamp}` JSON（D14） */
+        val K_DONE_TODOS_JSON = stringPreferencesKey("manual_done_todos_v2")
+        /** 旧格式：仅 key 的字符串集合，读时迁移到 [K_DONE_TODOS_JSON] */
+        val K_DONE_TODOS_LEGACY = stringSetPreferencesKey("manual_done_todos")
+        val K_CX_AUTO_ACTIVITIES = booleanPreferencesKey("chaoxing_auto_load_activities")
+        val K_CX_AUTO_PROGRESS = booleanPreferencesKey("chaoxing_auto_load_progress")
+        val K_CX_HIDE_NON_TASK = booleanPreferencesKey("chaoxing_hide_non_task_activities")
+        val K_CX_EXAM_SAFE = booleanPreferencesKey("chaoxing_exam_safe_mode")
+        val K_CX_DOWNLOAD_HISTORY = stringPreferencesKey("chaoxing_download_history")
         val K_ANCHOR_WEEK = stringPreferencesKey("week_anchor_week")
         val K_ANCHOR_MONDAY = stringPreferencesKey("week_anchor_monday")
         val K_SCHEDULE_WEEKEND = stringPreferencesKey("schedule_weekend_pref")
