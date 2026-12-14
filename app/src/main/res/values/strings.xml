@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      应用名与参考端 kexiaomiao `res/values/strings.xml` 保持一致（1:1 移植）：
+      app_name 用于桌面图标名与系统权限弹窗标题，title_activity_main 用于 Activity 任务名。
+      参考端另有 package_name / custom_url_scheme（其包名 cn.edu.haust.campusassistant），
+      本项目包名为 top.qianze.campus，故不照抄这两项。
+    -->
+    <string name="app_name">科小喵</string>
+    <string name="title_activity_main">科小喵</string>
+</resources>

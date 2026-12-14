@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- adaptive icon 背景色，照抄参考端 `values/ic_launcher_background.xml`（#3C5BDA） -->
+    <color name="ic_launcher_background">#3C5BDA</color>
+</resources>

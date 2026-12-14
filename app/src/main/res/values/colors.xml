@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 契约 §3.2 画布色 #F2F2F7 -->
-    <color name="cc_background">#F2F2F7</color>
+    <!--
+      冷启动画布色：对齐参考端 `tokens.css` 的 ik-ground（#f2f4f8），
+      与 `core:design` 的 CCColor.Ground / CCDarkColor.Ground 同一来源。
+      CONTRACT §3.2 的 #F2F2F7 是旧值，已由 CONTRACT §3.0 的新令牌表取代。
+    -->
+    <color name="cc_background">#F2F4F8</color>
 </resources>

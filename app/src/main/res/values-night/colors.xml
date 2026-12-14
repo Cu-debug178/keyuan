@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深色首帧画布：参考端 `theme.ts` 深色 ground 为 #000000 -->
+    <color name="cc_background">#000000</color>
+</resources>

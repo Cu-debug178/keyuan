@@ -1,10 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- 运行期主题：Compose 接管全部界面，这里只负责窗口背景与系统栏 -->
     <style name="Theme.CampusCharge" parent="android:Theme.Material.Light.NoActionBar">
-        <!-- 纯色启动底：避免冷启动白闪。值与契约 §3 的画布色一致 -->
+        <!-- 纯色启动底：避免冷启动白闪，值与参考端 ground 一致 -->
         <item name="android:windowBackground">@color/cc_background</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!--
+      启动主题 —— 照抄参考端 `values/styles.xml` 的 `AppTheme.NoActionBarLaunch`：
+      parent 为 core-splashscreen 的 Theme.SplashScreen，启动图 72dp ic_launcher 居中，
+      postSplashScreenTheme 切回运行期主题。`MainActivity` 在 super.onCreate 之前调用
+      `SplashScreen.installSplashScreen(this)` 消费本主题。
+    -->
+    <style name="Theme.CampusCharge.Launch" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#F4F6FA</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.CampusCharge</item>
+        <item name="android:windowBackground">@drawable/splash_bg</item>
+        <item name="android:statusBarColor">#F4F6FA</item>
+        <item name="android:navigationBarColor">#F4F6FA</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
     </style>
 </resources>
