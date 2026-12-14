@@ -53,7 +53,6 @@ import top.qianze.campus.feature.study.CampusWebAuthDialog
 import top.qianze.campus.feature.study.StudyScreen
 import top.qianze.campus.feature.study.StudyTab
 import top.qianze.campus.ui.screen.ChargerListScreen
-import top.qianze.campus.ui.screen.DesignSystemPreviewScreen
 import top.qianze.campus.ui.screen.FavoritesScreen
 import top.qianze.campus.ui.screen.MapScreen
 import top.qianze.campus.ui.screen.MineScreen
@@ -74,7 +73,6 @@ object Routes {
     const val CHARGERS = "chargers"
     const val MAP = "map"
     const val FAVORITES = "favorites"
-    const val PREVIEW = "preview"
 
     const val STATION_DETAIL = "station/{provider}/{stationId}"
     fun stationDetail(provider: String, stationId: String) = "station/$provider/$stationId"
@@ -113,6 +111,61 @@ fun CampusChargeApp() {
     // 从首页「查空教室」带入的校区（「开元」/「西苑」）；`App.tsx:2311-2313` 的 classroomInitCampus
     var classroomInitCampus by remember { mutableStateOf("") }
     var globalAuthTarget by remember { mutableStateOf<CampusAuthTarget?>(null) }
+    // 充电三视图（列表 / 站点详情 / 单口详情）在 `ChargerListScreen` 内部以 `openKey` 切换
+    var chargerOpenKey by remember { mutableStateOf<String?>(null) }
+
+    // ── 共享实时定位（`App.tsx:534-535` 的 userLocation / locatingUser）────────
+    // 地图与充电页「定位测距」共用同一份位置；仅在用户主动点击时申请权限。
+    var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var locating by remember { mutableStateOf(false) }
+    val locator = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        if (result.values.none { it }) {
+            locating = false
+            android.widget.Toast.makeText(application, "定位失败，请检查系统定位开关与权限", android.widget.Toast.LENGTH_SHORT).show()
+        } else {
+            runCatching {
+                val manager = application.getSystemService(android.location.LocationManager::class.java)
+                val fine = result["android.permission.ACCESS_FINE_LOCATION"] == true
+                val provider = if (
+                    manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) && fine
+                ) {
+                    android.location.LocationManager.GPS_PROVIDER
+                } else {
+                    android.location.LocationManager.NETWORK_PROVIDER
+                }
+                androidx.core.location.LocationManagerCompat.getCurrentLocation(
+                    manager,
+                    provider,
+                    null as android.os.CancellationSignal?,
+                    androidx.core.content.ContextCompat.getMainExecutor(application),
+                ) { loc ->
+                    locating = false
+                    if (loc != null) {
+                        val coord = loc.longitude to loc.latitude
+                        userLocation = coord
+                        // 旧 `Feed` 视图（首页充电胶囊 / 地图页）按用户位置重算距离
+                        charging.locate(loc.latitude, loc.longitude)
+                    } else {
+                        android.widget.Toast.makeText(application, "定位超时，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }.onFailure {
+                locating = false
+                android.widget.Toast.makeText(application, "定位服务暂不可用", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    fun locate() {
+        locating = true
+        locator.launch(
+            arrayOf(
+                "android.permission.ACCESS_COARSE_LOCATION",
+                "android.permission.ACCESS_FINE_LOCATION",
+            ),
+        )
+    }
 
     LaunchedEffect(Unit) {
         launch { studyRepo.loadCache() }
@@ -225,7 +278,10 @@ fun CampusChargeApp() {
                         switchTab(Routes.STUDY)
                     },
                     notices = { switchTab(Routes.NOTICES) },
-                    onOpenChargers = { nav.navigate(Routes.CHARGERS) },
+                    onOpenChargers = {
+                        chargerOpenKey = null
+                        nav.navigate(Routes.CHARGERS)
+                    },
                     onOpenMap = { nav.navigate(Routes.MAP) },
                 )
             }
@@ -253,7 +309,6 @@ fun CampusChargeApp() {
                 Box(Modifier.padding(innerPadding)) {
                     MineScreen(
                         onOpenFavorites = { nav.navigate(Routes.FAVORITES) },
-                        onOpenPreview = { nav.navigate(Routes.PREVIEW) },
                         onOpenAuth = { target -> globalAuthTarget = target },
                     )
                 }
@@ -263,8 +318,15 @@ fun CampusChargeApp() {
             composable(Routes.CHARGERS) {
                 Box(Modifier.padding(innerPadding)) {
                     ChargerListScreen(
-                        onBack = { nav.popBackStack() },
+                        onBack = {
+                            if (chargerOpenKey != null) chargerOpenKey = null else nav.popBackStack()
+                        },
                         onOpenMap = { nav.navigate(Routes.MAP) },
+                        openKey = chargerOpenKey,
+                        onOpenKey = { chargerOpenKey = it },
+                        userLocation = userLocation,
+                        locating = locating,
+                        onLocate = { locate() },
                     )
                 }
             }
@@ -283,11 +345,6 @@ fun CampusChargeApp() {
                         map = { nav.navigate(Routes.MAP) },
                         open = { p, id -> nav.navigate(Routes.stationDetail(p, id)) },
                     )
-                }
-            }
-            composable(Routes.PREVIEW) {
-                Box(Modifier.padding(innerPadding)) {
-                    DesignSystemPreviewScreen(onBack = { nav.popBackStack() })
                 }
             }
             composable(Routes.STATION_DETAIL) { entry ->

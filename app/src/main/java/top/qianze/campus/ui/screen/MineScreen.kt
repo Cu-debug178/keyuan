@@ -50,7 +50,6 @@ import top.qianze.campus.feature.study.CampusAuthTarget
 @Composable
 fun MineScreen(
     onOpenFavorites: () -> Unit,
-    onOpenPreview: () -> Unit = {},
     onOpenAuth: (CampusAuthTarget) -> Unit = {},
 ) {
     val app = campus()
@@ -205,8 +204,6 @@ fun MineScreen(
                     value = "查看 ›",
                     onClick = { showPrivacyDialog = true },
                 )
-                DividerLine()
-                SettingRow(title = "设计系统预览", value = "开发用 ›", onClick = onOpenPreview)
             }
         }
 
