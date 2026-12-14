@@ -472,6 +472,6 @@ fun FavoritesScreen(
                 }
             }
         }
-        ChargerListScreen(onBack = back, onOpenMap = map, onOpenStation = open, only = keys)
+        ChargerListScreen(onBack = back, onOpenMap = map, only = keys)
     }
 }

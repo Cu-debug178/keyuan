@@ -33,8 +33,6 @@ import top.qianze.campus.widget.CampusGlanceWidget
 import java.time.LocalDate
 import java.time.LocalTime
 
-val Station.key get() = favKey(provider, name.ifEmpty { id }, areaId)
-
 fun ChargeRows.DeviceRow.toStation(userLocation: Pair<Double, Double>? = null): Station {
     val statusOf = { s: String ->
         PortStatus.entries.find { it.name == s.uppercase() } ?: PortStatus.UNKNOWN
@@ -66,6 +64,8 @@ fun ChargeRows.DeviceRow.toStation(userLocation: Pair<Double, Double>? = null): 
         operator = jumpName.orEmpty(),
     )
 }
+
+val Station.key get() = favKey(provider, name.ifEmpty { id }, areaId)
 
 fun groupByStation(items: List<Station>) = items.groupBy { it.key }.values.map { group ->
     val points = group.filter { it.latitude != null && it.longitude != null }

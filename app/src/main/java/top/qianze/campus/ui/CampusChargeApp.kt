@@ -265,7 +265,6 @@ fun CampusChargeApp() {
                     ChargerListScreen(
                         onBack = { nav.popBackStack() },
                         onOpenMap = { nav.navigate(Routes.MAP) },
-                        onOpenStation = { p, id -> nav.navigate(Routes.stationDetail(p, id)) },
                     )
                 }
             }

@@ -83,10 +83,12 @@ class ChargerPoiBuilderTest {
     @Test
     fun `empty feed yields placeholders without fake numbers`() {
         val pois = ChargerPoiBuilder.build(emptyList())
-        // 参考站 Home.tsx:127-160 给嘉园/菁园/乾园三个「待同步」占位
-        assertEquals(ChargerPoiBuilder.PLACEHOLDER_AREAS, pois.map { it.label })
+        // 参考站 Home.tsx:150-176（5f20d80）三个占位点名称带「充电桩区」后缀，
+        // 且标记 approximate = true（不参与测距排序）。
+        assertEquals(ChargerPoiBuilder.PLACEHOLDER_AREAS.map { "${it}充电桩区" }, pois.map { it.label })
         assertTrue(pois.all { it.badge == null })
         assertTrue(pois.all { it.stationKey.isEmpty() })
+        assertTrue(pois.all { it.approximate })
     }
 
     @Test
@@ -193,7 +195,7 @@ class ChargerPoiBuilderTest {
     @Test
     fun `kaiyuan empty feed still yields three placeholders`() {
         val pois = ChargerPoiBuilder.build(emptyList(), campusId = "kaiyuan")
-        assertEquals(ChargerPoiBuilder.PLACEHOLDER_AREAS, pois.map { it.label })
+        assertEquals(ChargerPoiBuilder.PLACEHOLDER_AREAS.map { "${it}充电桩区" }, pois.map { it.label })
         assertTrue(pois.all { it.badge == null })
     }
 }

@@ -209,7 +209,7 @@ class CampusMapPoisTest {
     fun `charger pois are appended with station key and area fallback`() {
         val chargerPoi = ChargerPoi(
             id = "poi-charger-1-X",
-            stationKey = "zzsx|乾园8|",
+            chargerKey = "zzsx|乾园8|",
             label = "乾园8",
             badge = "7/100",
             provider = "zzsx",
