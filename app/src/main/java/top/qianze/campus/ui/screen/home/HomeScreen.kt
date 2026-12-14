@@ -140,6 +140,8 @@ fun HomeScreen(
     sharedLocateSeq: Int = 0,
     /** 点击定位（首页顶栏圆钮与选中卡「定位测距」都走它）。null = 首页自持定位 */
     onLocateUser: (() -> Unit)? = null,
+    /** 打开《河科大生存指北》（`Home.tsx` 的 onOpenGuide；null = 不显示该引导卡） */
+    onOpenGuide: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val dark = LocalIsDark.current
@@ -787,7 +789,7 @@ fun HomeScreen(
                     onOpenChargers = onOpenChargers,
                     onOpenCard = { study() },
                     onOpenClassrooms = { onOpenClassrooms(null, campusId) },
-                    onOpenGuide = null,
+                    onOpenGuide = onOpenGuide,
                 )
                 }   // 内层 Column（滚动内容）
             }       // 外层 Box（固定 inset/padding）

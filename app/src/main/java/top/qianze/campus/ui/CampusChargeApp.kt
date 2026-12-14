@@ -1,5 +1,6 @@
 package top.qianze.campus.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -8,6 +9,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -24,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -39,6 +42,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.qianze.campus.PushCenter
 import top.qianze.campus.core.datastore.UserPreferences
 import top.qianze.campus.core.design.component.GlassTabBar
 import top.qianze.campus.core.design.component.TabItem
@@ -53,11 +57,12 @@ import top.qianze.campus.feature.study.CampusWebAuthDialog
 import top.qianze.campus.feature.study.StudyScreen
 import top.qianze.campus.feature.study.StudyTab
 import top.qianze.campus.ui.screen.ChargerListScreen
-import top.qianze.campus.ui.screen.FavoritesScreen
 import top.qianze.campus.ui.screen.MapScreen
 import top.qianze.campus.ui.screen.MineScreen
+import top.qianze.campus.ui.screen.OnboardingScreen
 import top.qianze.campus.ui.screen.PortDetailScreen
 import top.qianze.campus.ui.screen.StationDetailScreen
+import top.qianze.campus.ui.screen.UpdateScreen
 import top.qianze.campus.ui.screen.campus
 import top.qianze.campus.ui.screen.home.HomeScreen
 import top.qianze.campus.widget.CampusGlanceWidget
@@ -72,7 +77,6 @@ object Routes {
     // 二级（充电桩业务）
     const val CHARGERS = "chargers"
     const val MAP = "map"
-    const val FAVORITES = "favorites"
 
     const val STATION_DETAIL = "station/{provider}/{stationId}"
     fun stationDetail(provider: String, stationId: String) = "station/$provider/$stationId"
@@ -91,6 +95,17 @@ private val TABS = listOf(
     TabDef(Routes.MINE, "我的", Icons.Filled.Person),
 )
 
+/** 软著/应用内名称：与参考端「科小喵」对齐（`Profile.tsx` / `Onboarding.tsx`）。 */
+const val APP_DISPLAY_NAME = "科小喵"
+
+/**
+ * 根 Composable。
+ *
+ * ## 新手引导门禁（`App.tsx:435-439` / `:2890-2908`）
+ * `AppPrefs` 首次读盘完成前不渲染主界面，避免「先闪首页再弹引导」；
+ * `onboardingCompleted=false` 时整屏展示 [OnboardingScreen]（不放进 NavHost，避免返回栈泄漏）。
+ * 回看模式（「重新查看新手引导」）不覆盖现有数据与偏好。
+ */
 @Composable
 fun CampusChargeApp() {
     val application = campus()
@@ -105,21 +120,38 @@ fun CampusChargeApp() {
     val feed by charging.feed.collectAsState()
     val studyState by studyRepo.state.collectAsState()
     val noticesState by noticeRepo.state.collectAsState()
-    val userPrefs by prefs.preferences.collectAsState(initial = UserPreferences())
+    // null = DataStore 尚未完成首读（用于引导门禁防首帧闪首页）
+    val userPrefsOrNull by prefs.preferences.collectAsState(initial = null)
+    val userPrefs = userPrefsOrNull ?: UserPreferences()
+
+    var onboardingOpen by remember { mutableStateOf(false) }
+    var onboardingReplay by remember { mutableStateOf(false) }
+    var onboardingStep by remember { mutableIntStateOf(0) }
+    var onboardingInitialized by remember { mutableStateOf(false) }
+
+    // 首读完成后决定是否展示引导：完成标记为假 → 冷启动引导
+    LaunchedEffect(userPrefsOrNull) {
+        val loaded = userPrefsOrNull ?: return@LaunchedEffect
+        if (!onboardingInitialized) {
+            onboardingInitialized = true
+            if (!loaded.onboardingCompleted) {
+                onboardingOpen = true
+                onboardingReplay = hasExistingUserData(loaded)
+                onboardingStep = 0
+            }
+        }
+    }
 
     var studyInitialTab by remember { mutableStateOf(StudyTab.SCHEDULE) }
-    // 从首页「查空教室」带入的校区（「开元」/「西苑」）；`App.tsx:2311-2313` 的 classroomInitCampus
     var classroomInitCampus by remember { mutableStateOf("") }
     var globalAuthTarget by remember { mutableStateOf<CampusAuthTarget?>(null) }
-    // 充电三视图（列表 / 站点详情 / 单口详情）在 `ChargerListScreen` 内部以 `openKey` 切换
     var chargerOpenKey by remember { mutableStateOf<String?>(null) }
+    var showUpdate by remember { mutableStateOf(false) }
 
-    // ── 共享实时定位（`App.tsx:534-535` 的 userLocation / locatingUser / locateSeq）────
-    // 地图与充电页「定位测距」共用同一份位置；仅在用户主动点击时申请权限。
+    // ── 共享实时定位（`App.tsx:534-535`）─────────────────────────────────
     var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var locating by remember { mutableStateOf(false) }
-    // 定位成功序号：地图相机靠它触发一次「飞到当前位置」（`Home.tsx:290` 的 locateSeq）
-    var locateSeq by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var locateSeq by remember { mutableIntStateOf(0) }
     val locator = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
@@ -148,7 +180,6 @@ fun CampusChargeApp() {
                         val coord = loc.longitude to loc.latitude
                         userLocation = coord
                         locateSeq += 1
-                        // 旧 `Feed` 视图（首页充电胶囊 / 地图页）按用户位置重算距离
                         charging.locate(loc.latitude, loc.longitude)
                     } else {
                         android.widget.Toast.makeText(application, "定位超时，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
@@ -170,7 +201,9 @@ fun CampusChargeApp() {
         )
     }
 
-    LaunchedEffect(Unit) {
+    // ── 启动初始化（引导结束后才启动数据请求，`App.tsx:1186/1199` 同义）───
+    LaunchedEffect(onboardingOpen, onboardingInitialized) {
+        if (!onboardingInitialized || onboardingOpen) return@LaunchedEffect
         launch { studyRepo.loadCache() }
         launch { noticeRepo.loadCached() }
         launch { charging.refresh() }
@@ -182,6 +215,20 @@ fun CampusChargeApp() {
                 }
                 delay(60_000)
             }
+        }
+        // 推送排程：引导结束 + 课表/学习通就绪后重建一次（`App.tsx:781-787` 600ms debounce 的等价）
+        delay(600)
+        runCatching { PushCenter.sync(application, userPrefs.pushPrefs, userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday) }
+    }
+
+    // 课表 / 考试 / 学习通变化后自动重建推送排程
+    LaunchedEffect(studyState.courses.fetchedAt, studyState.exams.fetchedAt, studyState.chaoxing.fetchedAt) {
+        if (!onboardingInitialized || onboardingOpen) return@LaunchedEffect
+        if (studyState.courses.fetchedAt <= 0L && studyState.exams.fetchedAt <= 0L && studyState.chaoxing.fetchedAt <= 0L) {
+            return@LaunchedEffect
+        }
+        runCatching {
+            PushCenter.sync(application, userPrefs.pushPrefs, userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday)
         }
     }
 
@@ -196,6 +243,61 @@ fun CampusChargeApp() {
             delay(4200)
             reminders.banner.compareAndSet(banner, "")
         }
+    }
+
+    // ── 引导页：整屏替换，不进入 NavHost ────────────────────────────────
+    if (onboardingOpen || !onboardingInitialized) {
+        if (!onboardingOpen) {
+            // 首读完成前显示纯画布底，避免闪首页
+            Box(Modifier.fillMaxSize().padding(0.dp))
+            return
+        }
+        BackHandler(enabled = onboardingStep > 0 || onboardingReplay) {
+            if (onboardingStep > 0) {
+                onboardingStep -= 1
+            } else if (onboardingReplay) {
+                onboardingOpen = false
+                onboardingReplay = false
+            }
+        }
+        OnboardingScreen(
+            replayMode = onboardingReplay,
+            theme = userPrefs.themeMode,
+            subscribedColleges = userPrefs.subscribedColleges,
+            onChangeTheme = { mode -> scope.launch { prefs.setThemeMode(mode) } },
+            onChangeColleges = { ids -> scope.launch { prefs.setSubscribedColleges(ids) } },
+            onStepChange = { onboardingStep = it },
+            onBindAccount = {
+                scope.launch {
+                    prefs.setOnboardingCompleted(true)
+                    onboardingOpen = false
+                    onboardingReplay = false
+                }
+                globalAuthTarget = CampusAuthTarget.EAMS
+            },
+            onStartDemo = {
+                scope.launch {
+                    prefs.setOnboardingCompleted(true)
+                    onboardingOpen = false
+                    onboardingReplay = false
+                }
+            },
+            onSkip = {
+                scope.launch {
+                    prefs.setOnboardingCompleted(true)
+                    onboardingOpen = false
+                    onboardingReplay = false
+                }
+            },
+        )
+        return
+    }
+
+    // ── 更新页：整屏（对应参考端 `ImmersiveUpdateView` 的 overlay）───────
+    if (showUpdate) {
+        BackHandler { showUpdate = false }
+        UpdateScreen(onBack = { showUpdate = false })
+        return
     }
 
     val nav = rememberNavController()
@@ -285,17 +387,16 @@ fun CampusChargeApp() {
                         chargerOpenKey = null
                         nav.navigate(Routes.CHARGERS)
                     },
-                    // 5f20d80（`App.tsx:2724-2727`）：首页选中充电楼栋 → 带 chargerKey 直达插口明细
                     onOpenChargerDetail = { rowKey ->
                         chargerOpenKey = rowKey
                         nav.navigate(Routes.CHARGERS)
                     },
                     onOpenMap = { nav.navigate(Routes.MAP) },
-                    // 与充电页共用一份定位（`App.tsx:2578-2580` / `:2728-2731`）
                     sharedUserLocation = userLocation,
                     sharedLocating = locating,
                     sharedLocateSeq = locateSeq,
                     onLocateUser = { locate() },
+                    onOpenGuide = { openGuide(application) },
                 )
             }
             composable(Routes.STUDY) {
@@ -321,8 +422,18 @@ fun CampusChargeApp() {
             composable(Routes.MINE) {
                 Box(Modifier.padding(innerPadding)) {
                     MineScreen(
-                        onOpenFavorites = { nav.navigate(Routes.FAVORITES) },
+                        onReplayOnboarding = {
+                            onboardingStep = 0
+                            onboardingReplay = true
+                            onboardingOpen = true
+                        },
                         onOpenAuth = { target -> globalAuthTarget = target },
+                        onOpenPushSettings = null, // 「推送与提醒」在 MineScreen 内部以子页承载
+                        onOpenUpdateSettings = { showUpdate = true },
+                        onOpenGuide = { openGuide(application) },
+                        onOpenNotificationSettings = {
+                            application.chargeLive.openNotificationSettings()
+                        },
                     )
                 }
             }
@@ -347,15 +458,6 @@ fun CampusChargeApp() {
                 Box(Modifier.padding(innerPadding)) {
                     MapScreen(
                         onBack = { nav.popBackStack() },
-                        open = { p, id -> nav.navigate(Routes.stationDetail(p, id)) },
-                    )
-                }
-            }
-            composable(Routes.FAVORITES) {
-                Box(Modifier.padding(innerPadding)) {
-                    FavoritesScreen(
-                        back = { nav.popBackStack() },
-                        map = { nav.navigate(Routes.MAP) },
                         open = { p, id -> nav.navigate(Routes.stationDetail(p, id)) },
                     )
                 }
@@ -404,6 +506,24 @@ fun CampusChargeApp() {
                     }
                 }
             },
+        )
+    }
+}
+
+/** 本机是否已有真实用户偏好/缓存（冷启动判断进入「回看模式」用，`snapshot.ts:62-83` 同义）。 */
+private fun hasExistingUserData(prefs: UserPreferences): Boolean =
+    prefs.subscribedColleges.isNotEmpty() ||
+        prefs.mapCampus.isNotBlank() ||
+        prefs.weekAnchorWeek > 0 ||
+        prefs.themeMode != top.qianze.campus.core.datastore.ThemeMode.SYSTEM
+
+/** 打开《河科大生存指北》—— 内置 WebView 不可用时退回系统浏览器。 */
+private fun openGuide(context: android.content.Context) {
+    val url = "https://docs.qq.com/doc/DZlNsbmhTSXRuUURa"
+    runCatching {
+        context.startActivity(
+            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
         )
     }
 }

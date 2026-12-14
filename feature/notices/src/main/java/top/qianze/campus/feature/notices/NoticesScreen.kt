@@ -315,13 +315,15 @@ fun NoticesScreen(
 
     if (showCollegePicker) {
         CollegeSubscriptionDialog(
-            selected = userPrefs.subscribedColleges,
+            selected = userPrefs.subscribedColleges.toSet(),
             onDismiss = { showCollegePicker = false },
             onSave = { next ->
                 showCollegePicker = false
+                // 保序保存（参考端 sanitizeCollegeIds 保序）；Set 仅用于对话框勾选
+                val ordered = userPrefs.subscribedColleges.filter { it in next } + next.filter { it !in userPrefs.subscribedColleges }
                 scope.launch {
-                    prefs.setSubscribedColleges(next)
-                    repository.refreshAll(next)
+                    prefs.setSubscribedColleges(ordered)
+                    repository.refreshAll(ordered)
                 }
             },
         )

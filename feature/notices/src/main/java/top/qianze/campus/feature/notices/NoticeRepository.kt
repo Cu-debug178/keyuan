@@ -44,12 +44,18 @@ class NoticeRepository(
     private val _state = MutableStateFlow(NoticesUiState())
     val state: StateFlow<NoticesUiState> = _state.asStateFlow()
 
+    /** 清除本地通知缓存（「缓存管理」用；保留订阅学院偏好）。 */
+    suspend fun clearAllCache() = withContext(Dispatchers.IO) {
+        store.clearAll()
+        _state.value = NoticesUiState()
+    }
+
     suspend fun loadCached() = withContext(Dispatchers.IO) {
         val list = store.listAll().map { it.toDomain() }
         _state.update { it.copy(items = list) }
     }
 
-    suspend fun refreshAll(collegeIds: Set<String>) = withContext(Dispatchers.IO) {
+    suspend fun refreshAll(collegeIds: Collection<String>) = withContext(Dispatchers.IO) {
         _state.update { it.copy(busy = true, error = null, authRequired = false) }
         val existingKeys = store.listKeys()
         val collected = mutableListOf<NoticeItem>()
