@@ -147,6 +147,7 @@ fun CampusChargeApp() {
     var globalAuthTarget by remember { mutableStateOf<CampusAuthTarget?>(null) }
     var chargerOpenKey by remember { mutableStateOf<String?>(null) }
     var showUpdate by remember { mutableStateOf(false) }
+    var studyTabRequestKey by remember { mutableIntStateOf(0) }
 
     // ── 共享实时定位（`App.tsx:534-535`）─────────────────────────────────
     var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
@@ -315,6 +316,37 @@ fun CampusChargeApp() {
         }
     }
 
+    // #12：消费通知栏点击路由（参考端 App.tsx:791-818 的 navigateByPushRoute）
+    val pendingPushRoute by application.pendingPushRoute.collectAsState()
+    LaunchedEffect(pendingPushRoute, onboardingInitialized, onboardingOpen) {
+        val route = pendingPushRoute ?: return@LaunchedEffect
+        if (!onboardingInitialized || onboardingOpen) return@LaunchedEffect
+        application.pendingPushRoute.value = null
+        when (route) {
+            top.qianze.campus.feature.study.PushSchedule.ROUTE_SCHEDULE -> {
+                studyInitialTab = StudyTab.SCHEDULE
+                studyTabRequestKey += 1
+                switchTab(Routes.STUDY)
+            }
+            top.qianze.campus.feature.study.PushSchedule.ROUTE_EXAM -> {
+                studyInitialTab = StudyTab.EXAMS
+                studyTabRequestKey += 1
+                switchTab(Routes.STUDY)
+            }
+            top.qianze.campus.feature.study.PushSchedule.ROUTE_DASHBOARD -> {
+                studyInitialTab = StudyTab.CHAOXING
+                studyTabRequestKey += 1
+                switchTab(Routes.STUDY)
+            }
+            top.qianze.campus.feature.study.PushSchedule.ROUTE_NOTICES -> switchTab(Routes.NOTICES)
+            top.qianze.campus.feature.study.PushSchedule.ROUTE_CHARGERS -> {
+                chargerOpenKey = null
+                nav.navigate(Routes.CHARGERS)
+            }
+            else -> switchTab(Routes.HOME)
+        }
+    }
+
     val showTabBar = TABS.any { it.route == currentRoute }
 
     Scaffold(
@@ -371,6 +403,7 @@ fun CampusChargeApp() {
                     },
                     study = {
                         studyInitialTab = StudyTab.SCHEDULE
+                        studyTabRequestKey += 1
                         switchTab(Routes.STUDY)
                     },
                     onOpenClassrooms = { _, campus ->
@@ -380,6 +413,7 @@ fun CampusChargeApp() {
                             else -> ""
                         }
                         studyInitialTab = StudyTab.CLASSROOMS
+                        studyTabRequestKey += 1
                         switchTab(Routes.STUDY)
                     },
                     notices = { switchTab(Routes.NOTICES) },
@@ -401,13 +435,15 @@ fun CampusChargeApp() {
             }
             composable(Routes.STUDY) {
                 Box(Modifier.padding(innerPadding)) {
-                    StudyScreen(
-                        repository = studyRepo,
-                        cookieJar = application.campusCookies,
-                        prefs = prefs,
-                        initialTab = studyInitialTab,
-                        initialCampus = classroomInitCampus,
-                    )
+                    androidx.compose.runtime.key(studyTabRequestKey) {
+                        StudyScreen(
+                            repository = studyRepo,
+                            cookieJar = application.campusCookies,
+                            prefs = prefs,
+                            initialTab = studyInitialTab,
+                            initialCampus = classroomInitCampus,
+                        )
+                    }
                 }
             }
             composable(Routes.NOTICES) {
