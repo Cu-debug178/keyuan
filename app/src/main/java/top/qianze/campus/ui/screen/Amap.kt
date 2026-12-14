@@ -37,7 +37,7 @@ val amapRenderer:CampusMapRenderer = object:CampusMapRenderer {
             runCatching {
                 MapsInitializer.updatePrivacyShow(context,true,true)
                 MapsInitializer.updatePrivacyAgree(context,true)
-                MapView(context).apply {
+                TextureMapView(context).apply {
                     onCreate(null)
                     map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(34.6025,112.4215),15f))
                     map.setOnMapLoadedListener { loaded=true }
