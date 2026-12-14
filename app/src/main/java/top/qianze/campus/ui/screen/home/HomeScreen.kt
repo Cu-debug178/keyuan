@@ -155,8 +155,17 @@ fun HomeScreen(
     }
     val chargeFeed by chargeFlow.collectAsState()
     val chargeSites = chargeFeed.sites
-    val chargerPois = remember(chargeSites) { ChargerPoiBuilder.build(chargeSites) }
+    val buildings = remember(campus) { campus?.buildings.orEmpty() }
+    val chargerPois = remember(chargeSites, buildings) {
+        ChargerPoiBuilder.build(chargeSites, buildings)
+    }
     val chargerTotalFree = remember(chargeSites) { ChargerPoiBuilder.totalFree(chargeSites) }
+
+    // ── 地图地点全集（建筑 + 生活 POI + 充电站点）──────────────────────────
+    // 对照 `Home.tsx:298-308`：三者合成 `allPlaces`，地图/搜索/标签都只认它。
+    val allPlaces = remember(buildings, chargerPois) {
+        CampusMapPois.all(buildings, chargerPois)
+    }
 
     // ── 两态 ────────────────────────────────────────────────────────────
     // 首屏默认**抽屉展开**（负责人要求；参考站源码初值是 false，差异见类注释 D-05）
@@ -177,19 +186,83 @@ fun HomeScreen(
     var selectedPlace by remember { mutableStateOf<HomeMapPlace?>(null) }
     var expandedPoi by remember { mutableStateOf<HomePoiFilter?>(null) }
     var powerTab by remember { mutableStateOf(state.powerTab) }
+    // 定位态（默认定图到开元；仅在被要求时申请权限）
+    var locating by remember { mutableStateOf(false) }
+    var userLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var locateSeq by remember { mutableIntStateOf(0) }
+    var locateTrigger by remember { mutableIntStateOf(0) }
+    // 定位权限申请：与 `MapScreen` 同款 `RequestMultiplePermissions`（`MapFavoritesScreens.kt:160-189`）
+    val locator = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        if (result.values.none { it }) {
+            locating = false
+        } else {
+            runCatching {
+                val app = context.applicationContext
+                val manager = app.getSystemService(android.location.LocationManager::class.java)
+                val provider = if (
+                    manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) &&
+                    result["android.permission.ACCESS_FINE_LOCATION"] == true
+                ) {
+                    android.location.LocationManager.GPS_PROVIDER
+                } else {
+                    android.location.LocationManager.NETWORK_PROVIDER
+                }
+                androidx.core.location.LocationManagerCompat.getCurrentLocation(
+                    manager,
+                    provider,
+                    null as android.os.CancellationSignal?,
+                    androidx.core.content.ContextCompat.getMainExecutor(app),
+                ) { loc ->
+                    locating = false
+                    if (loc != null) {
+                        val lng = loc.longitude
+                        val lat = loc.latitude
+                        // `inKaiyuan`：只有落在开元范围才移动相机（`Home.tsx:407`）
+                        val inKaiyuan = lng in 112.400..112.430 && lat in 34.590..34.616
+                        if (inKaiyuan) {
+                            userLocation = lng to lat
+                            locateSeq += 1
+                            charging?.locate(lat, lng)
+                        } else {
+                            userLocation = null
+                            resetSeq += 1
+                        }
+                    } else {
+                        resetSeq += 1
+                    }
+                }
+            }.onFailure { locating = false }
+        }
+    }
+    LaunchedEffect(locateTrigger) {
+        if (locateTrigger == 0) return@LaunchedEffect
+        locating = true
+        locator.launch(
+            arrayOf(
+                "android.permission.ACCESS_COARSE_LOCATION",
+                "android.permission.ACCESS_FINE_LOCATION",
+            ),
+        )
+    }
     // 抽屉「滚到顶仍下拉」的累计位移（单位 px），用于判定是否收起。
     // 对应参考站 `Home.tsx:508-515` 的 `scrollTop <= 1` 分支。
     var dragAccum by remember { mutableFloatStateOf(0f) }
 
-    val buildings = remember(campus) { campus?.buildings.orEmpty() }
-    val searchResults = remember(buildings, mapQuery) {
-        HomeMapAdapter.search(buildings, mapQuery)
+    // 可见地点（`Home.tsx:310-322`）：搜索优先于分类筛选
+    val visiblePlaces = remember(allPlaces, expandedPoi, mapQuery) {
+        CampusMapPois.visible(allPlaces, expandedPoi, mapQuery)
     }
-    // 被选中的地点 → 对应的地图建筑（供 MapLibre flyTo 用）。
-    // 生活 POI（快递/浴池）在 buildings 里找不到，此时为 null，相机保持不动。
+    val searchResults = remember(visiblePlaces, mapQuery) {
+        CampusMapPois.search(visiblePlaces, mapQuery)
+    }
+    // 被选中地点 → 对应的地图建筑（旧 Canvas 降级路径用）
     val focusBuilding = remember(selectedPlace, buildings) {
         selectedPlace?.let { place -> buildings.firstOrNull { it.id == place.id } }
     }
+    // 选中态下的底部浮卡高度（`bottomPaddingPx = selectedPlace ? 220 : 120`）
+    val bottomInsetDp = if (selectedPlace != null) 220 else 120
 
     Box(
         modifier = Modifier
@@ -206,13 +279,39 @@ fun HomeScreen(
                 styleJson = mapStyleJson,
                 viewMode = viewMode,
                 resetSeq = resetSeq,
-                focus = focusBuilding,
+                places = visiblePlaces,
                 selectedId = selectedPlace?.id,
+                alwaysShowLabels = expandedPoi != null || mapQuery.trim().isNotEmpty(),
+                showBadges = expandedPoi != null,
+                dark = dark,
+                bottomInsetDp = bottomInsetDp,
+                userLocation = userLocation,
+                locateSeq = locateSeq,
+                paused = sheetOpen,
                 modifier = Modifier
                     .fillMaxSize()
                     // ⚠️ 地图层**不加任何 transform**：参考站 `.home-map-backdrop`
                     // （app.css:3000-3004）只有 `position:absolute; inset:0; z-index:1`，
                     // 抽屉打开时它是被 `z-index:14` 的 `.home-sheet-wrap` 直接盖住。
+                ,
+                onSelect = { place ->
+                    // 统一走 `CampusMapPois.toHomeMapPlace`：
+                    // 徽标回退是 `BUILDING_CATEGORY_LABEL`（图书馆 / 校门出入口 …），
+                    // 不是 7 类枚举的粗分类（校园 / 教学楼 …）。两处口径必须一致，
+                    // 否则标签是「图书馆」、浮卡却显示「校园」。
+                    selectedPlace = CampusMapPois.toHomeMapPlace(place)
+                    expandedPoi = null
+                    searchOpen = false
+                    mapQuery = ""
+                },
+                onTapEmpty = {
+                    if (selectedPlace != null) selectedPlace = null
+                    if (expandedPoi != null) expandedPoi = null
+                    if (searchOpen) {
+                        searchOpen = false
+                        mapQuery = ""
+                    }
+                },
             )
         } else {
             CampusMapView(
@@ -259,7 +358,14 @@ fun HomeScreen(
                 mapQuery = mapQuery,
                 searchOpen = searchOpen,
                 searchResults = searchResults,
-                onResetCamera = { resetSeq++ },
+                onResetCamera = {
+                    // `resetMapCamera`（`Home.tsx:389-396`）：清选中、筛选、POI 展开，再复位相机
+                    selectedPlace = null
+                    expandedPoi = null
+                    searchOpen = false
+                    mapQuery = ""
+                    resetSeq += 1
+                },
                 onQueryChange = { mapQuery = it },
                 onOpenSearch = { searchOpen = true },
                 onCloseSearch = {
@@ -267,13 +373,28 @@ fun HomeScreen(
                     mapQuery = ""
                 },
                 onSelectPlace = { result ->
-                    selectedPlace = HomeMapAdapter.findPlace(buildings, result.id)
+                    // 搜索结果的 id 可能来自三类来源：建筑、生活 POI、充电站
+                    selectedPlace = CampusMapPois.find(allPlaces, result.id)?.let(CampusMapPois::toHomeMapPlace)
                     searchOpen = false
                     mapQuery = ""
                 },
                 onFocusClass = { sheetOpen = true },
                 onOpenNotices = notices,
                 onOpenDashboard = study,
+                // 参考站 `Home.tsx:821-847` 右上角工具列三颗圆钮
+                refreshing = chargeFeed.busy,
+                onRefresh = refresh,
+                viewModeLabel = viewMode.label,
+                onCycleViewMode = {
+                    // `cycleViewMode`：2.5D → 3D → 2D → 2.5D（`Home.tsx:383-388`）
+                    viewMode = when (viewMode) {
+                        HomeMapViewMode.D25 -> HomeMapViewMode.D3
+                        HomeMapViewMode.D3 -> HomeMapViewMode.D2
+                        HomeMapViewMode.D2 -> HomeMapViewMode.D25
+                    }
+                },
+                locating = locating,
+                onLocate = { /* 由下方 LaunchedEffect + 权限 launcher 处理 */ locateTrigger += 1 },
             )
         }
 
@@ -330,13 +451,15 @@ fun HomeScreen(
                 onExpandPoi = { expandedPoi = it },
                 onCollapsePoi = { expandedPoi = null },
                 onSelectPoi = { poi ->
-                    // 点充电站点 chip → 选中该站点对应的地图地点（若建筑库里有）
-                    // 并额外把站点 key 交给外层，便于后续跳详情。
-                    val place = HomeMapAdapter.findPlace(buildings, poi.id)
+                    // 点 chip → 选中该地点并飞过去（`Home.tsx:1009-1014`）。
+                    // 三类 id 都在 `allPlaces` 里：建筑、生活 POI、充电站点。
+                    val place = CampusMapPois.find(allPlaces, poi.id)
                     if (place != null) {
-                        selectedPlace = place
+                        selectedPlace = CampusMapPois.toHomeMapPlace(place)
+                    } else if (poi.id.startsWith("poi-charger-placeholder-")) {
+                        // 无数据占位条：没有坐标可飞，退回到「打开充电列表」
+                        onOpenChargers()
                     } else {
-                        // 建筑库里没有该站点：退回到「打开充电列表」，避免点了没反应
                         onOpenChargers()
                     }
                 },

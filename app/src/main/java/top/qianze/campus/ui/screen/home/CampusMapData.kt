@@ -43,7 +43,13 @@ object CampusMapData {
         val surfaces: List<Polygon>,
     )
 
-    /** 一栋建筑。字段与 GeoJSON `properties` 一一对应。 */
+    /**
+     * 一栋建筑。字段与 GeoJSON `properties` 一一对应。
+     *
+     * @property context GeoJSON 的 `context: true` 标记（公教连廊、无名裙房等**背景建筑**）。
+     *   参考站 `Home.tsx:77` 的 `NAMED_BUILDINGS = KAIYUAN_BUILDINGS.filter(b => b.name && !b.context)`
+     *   与 `:387` 的点击过滤都依赖它 —— 连廊不是可选中地点，也不能进标签与搜索。
+     */
     data class Building(
         val id: String,
         val name: String,
@@ -51,6 +57,7 @@ object CampusMapData {
         val height: Float,
         val center: Pair<Double, Double>,
         val polygon: List<Pair<Double, Double>>,
+        val context: Boolean = false,
     )
 
     /** 一条道路。`kind` 取 path / campus / major，对应不同线宽与颜色。 */
@@ -201,16 +208,24 @@ object CampusMapData {
         return ex * ex + ey * ey
     }
 
-    /** 建筑分类 → 中文标签。对应 kexiaomiao 的 `BUILDING_CATEGORY_LABEL`。 */
+    /**
+     * 建筑分类 → 中文标签。对应 `campus-map.ts:33-47` 的 `BUILDING_CATEGORY_LABEL`。
+     *
+     * 比旧版多出 `express` / `gate` / `admin` 三类：地图搜索要能用「快递」「校门」
+     * 这类分类词命中 POI（参考站 `Home.tsx:314` 就是这样搜的）。
+     */
     fun categoryLabel(category: String): String = when (category) {
         "teaching" -> "教学楼"
-        "lab" -> "实验楼"
+        "lab" -> "实验 / 中心"
         "library" -> "图书馆"
-        "dining" -> "餐厅"
-        "sports" -> "体育"
-        "bath" -> "澡堂"
-        "dorm" -> "宿舍"
+        "dining" -> "食堂餐厅"
+        "sports" -> "体育场馆"
+        "bath" -> "澡堂 / 浴池"
+        "dorm" -> "学生公寓"
         "charger" -> "充电桩"
+        "express" -> "快递站点"
+        "gate" -> "校门出入口"
+        "admin" -> "会议 / 行政"
         else -> "校园"
     }
 

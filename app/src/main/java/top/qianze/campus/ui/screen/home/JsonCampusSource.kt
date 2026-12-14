@@ -62,6 +62,7 @@ class JsonCampusSource private constructor(private val root: JSONObject) : Campu
                     height = props.optDouble("height", 10.0).toFloat(),
                     center = if (c != null) c.getDouble(0) to c.getDouble(1) else polygon.first(),
                     polygon = polygon,
+                    context = props.optBoolean("context", false),
                 )
             )
         }

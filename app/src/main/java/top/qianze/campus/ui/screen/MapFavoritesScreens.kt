@@ -70,9 +70,11 @@ import top.qianze.campus.core.design.token.CCSpace
 import top.qianze.campus.core.model.Station
 import top.qianze.campus.key
 import top.qianze.campus.ui.screen.home.CampusMapData
+import top.qianze.campus.ui.screen.home.CampusMapStyle
 import top.qianze.campus.ui.screen.home.CampusMapView
 import top.qianze.campus.ui.screen.home.HomeMapViewMode
 import top.qianze.campus.ui.screen.home.JsonCampusSource
+import top.qianze.campus.ui.screen.home.MapLibreCampusView
 import top.qianze.campus.ui.screen.home.StationPin
 
 interface CampusMapRenderer {
@@ -94,32 +96,67 @@ class VectorRenderer(private val position: Pair<Double, Double>?) : CampusMapRen
         fail: () -> Unit,
     ) {
         val context = LocalContext.current
-        val data by produceState<CampusMapData.Campus?>(null) {
-            value = withContext(Dispatchers.IO) { JsonCampusSource.load(context) }
+        val dark = LocalIsDark.current
+        // 3D 矢量图（MapLibre）：style 生成与 2D 降级数据都在 IO 线程
+        var styleJson by remember { mutableStateOf<String?>(null) }
+        var campus by remember { mutableStateOf<CampusMapData.Campus?>(null) }
+        LaunchedEffect(dark) {
+            withContext(Dispatchers.IO) {
+                val source = JsonCampusSource.loadSource(context)
+                if (source != null) {
+                    styleJson = CampusMapStyle.build(dark = dark, layers = source.rawLayers())
+                    campus = CampusMapData.parse(source)
+                }
+            }
         }
         val pins = remember(sites) {
             sites.map { StationPin(it.key, campusPoint(it.longitude!!, it.latitude!!), it.freePorts) }
         }
-        CampusMapView(
-            campus = data,
-            selectedId = selected,
-            viewMode = HomeMapViewMode.D2,
-            dark = LocalIsDark.current,
-            onSelect = { b ->
-                val nearest = pins.minByOrNull { p ->
-                    distanceMeters(b.center.second, b.center.first, p.point.second, p.point.first)
-                }
-                if (nearest != null && distanceMeters(b.center.second, b.center.first, nearest.point.second, nearest.point.first) < 150) {
-                    onSelect(nearest.key)
-                } else {
-                    Toast.makeText(context, "${b.name} · 附近没有已定位的充电桩", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onTapEmpty = {},
-            pins = pins,
-            onPin = onSelect,
-            user = position,
-        )
+        if (styleJson != null) {
+            MapLibreCampusView(
+                styleJson = styleJson,
+                viewMode = HomeMapViewMode.D25,
+                resetSeq = 0,
+                places = emptyList(),
+                selectedId = null,
+                alwaysShowLabels = false,
+                showBadges = false,
+                dark = dark,
+                bottomInsetDp = 260,
+                userLocation = position,
+                locateSeq = 0,
+                paused = false,
+                modifier = Modifier.fillMaxSize(),
+                onSelect = {},
+                onTapEmpty = {},
+                pins = pins,
+                selectedPinKey = selected,
+                onPin = onSelect,
+            )
+        } else {
+            CampusMapView(
+                campus = campus,
+                selectedId = selected,
+                viewMode = HomeMapViewMode.D2,
+                dark = LocalIsDark.current,
+                onSelect = { b ->
+                    val nearest = pins.minByOrNull { p ->
+                        distanceMeters(b.center.second, b.center.first, p.point.second, p.point.first)
+                    }
+                    if (nearest != null &&
+                        distanceMeters(b.center.second, b.center.first, nearest.point.second, nearest.point.first) < 150
+                    ) {
+                        onSelect(nearest.key)
+                    } else {
+                        Toast.makeText(context, "${b.name} · 附近没有已定位的充电桩", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onTapEmpty = {},
+                pins = pins,
+                onPin = onSelect,
+                user = position,
+            )
+        }
     }
 }
 
@@ -211,14 +248,14 @@ fun MapScreen(onBack: () -> Unit, open: (String, String) -> Unit) {
                     scope.launch { app.prefs.setPreferAmap(false) }
                     message = ""
                 },
-                label = { Text("校园矢量图") },
+                label = { Text("开元 3D 矢量图") },
             )
             FilterChip(
                 selected = mode.amap,
                 onClick = {
                     when {
-                        !ready -> message = "未配置高德地图 Key，已自动使用离线校园图"
-                        !online -> message = "当前离线，已自动使用离线校园图"
+                        !ready -> message = "未配置高德地图 Key，已自动使用开元 3D 矢量图"
+                        !online -> message = "当前离线，已自动使用开元 3D 矢量图"
                         prefs.amapPrivacyAccepted -> {
                             failed = false
                             state = state.copy(amap = true)
@@ -228,7 +265,7 @@ fun MapScreen(onBack: () -> Unit, open: (String, String) -> Unit) {
                         else -> consent = true
                     }
                 },
-                label = { Text("高德地图") },
+                label = { Text("高德 3D 地图") },
             )
             FilterChip(
                 selected = state.onlyFree,
@@ -253,7 +290,7 @@ fun MapScreen(onBack: () -> Unit, open: (String, String) -> Unit) {
 
         if ((state.amap && !mode.amap) || message.isNotEmpty()) {
             Box(Modifier.padding(horizontal = CCSpace.Side, vertical = 4.dp)) {
-                Hint(message.ifEmpty { "高德地图加载失败，已自动降级为校园矢量图（筛选与选中已保留）" })
+                Hint(message.ifEmpty { "高德地图加载失败，已自动降级为开元 3D 矢量图（筛选与选中已保留）" })
             }
         }
 

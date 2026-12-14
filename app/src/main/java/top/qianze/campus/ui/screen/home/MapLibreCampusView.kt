@@ -1,17 +1,26 @@
 package top.qianze.campus.ui.screen.home
 
+import android.content.Context
 import android.os.Bundle
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.gson.JsonObject
 import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
@@ -21,16 +30,16 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * 3D 校园矢量地图 —— MapLibre Native 渲染 [CampusMapStyle] 的 style。
- *
- * ## 与 2D Canvas 版的关系
- * 这个 composable 是 Stage 2 的新实现，**替换** `CampusMapView`（Canvas 手绘 2D）。
- * 两者都读同一份 `assets/kaiyuan-campus.json`：
- * - Canvas 版走 `CampusMapData.parse`（强类型，只保留 2D 需要的字段）
- * - MapLibre 版走 `JsonCampusSource.rawLayers()`（原始 GeoJSON，保留 `roofs`/`podiums`
- *   与表达式需要的全部属性）
+ * 3D 校园矢量地图 —— MapLibre Native 渲染 [CampusMapStyle] 的 style，
+ * 交互与标签逐条复刻 `KaiyuanMap.tsx`。
  *
  * ## 为什么用 TextureView 模式
  * `MapLibreMapOptions().textureMode(true)` 让渲染器走 `TextureView` 而不是 `SurfaceView`。
@@ -38,49 +47,91 @@ import org.maplibre.android.maps.Style
  * （Surface 不在 View 层级里，动画时跟不上父容器）。TextureView 是普通 View，
  * 支持 transform，才能和抽屉、玻璃底栏正确叠加。
  *
+ * ## 为什么地图与标签放在同一个 FrameLayout 里
+ * [CampusMapOverlayView] 是盖在 `MapView` 上的自定义 View，靠触摸命中标签实现
+ * 「点标签选中」。如果两者是两个并列的 Compose `AndroidView`，
+ * 顶层 View 返回 false 时 Compose **不会**自动把事件转发给下层兄弟；
+ * 而 `FrameLayout.dispatchTouchEvent` 会依次尝试子 View —— 这才是 Android 原生
+ * 的「穿透」语义。所以这里用一个宿主 [CampusMapHost] 同时装两者。
+ *
  * ## 生命周期
  * `MapView` 必须手动转发 `onCreate/onStart/onResume/onPause/onStop/onDestroy`，
  * 否则会出现「返回再进入地图空白」或 native 层泄漏。
  *
- * ## 相机
- * - [viewMode] 决定 pitch/bearing（2.5D=26°/0°，3D=50°/-16°，2D=0°/0°）
- * - [resetSeq] 变化时回到总览（fit 校园 bounds）
- * - [focus] 变化时平滑 flyTo 该建筑
+ * ⚠️ **不要把宿主 View 作为 `DisposableEffect` 的 key**：`AndroidView` 的 factory
+ * 赋值发生在首次组合之后，第二次组合检测到 key 变化就会立刻执行 `onDispose`，
+ * 把刚建好的 `MapView` 直接 `onDestroy()`。表现是地图只剩 `foregroundLoadColor`
+ * 的米色遮罩、`getMapAsync` 永不回调、渲染线程 `TERMINATED`。
+ * 这里改为 `DisposableEffect(Unit)`，生命周期交给 [CampusMapHost] 自己通过
+ * `ViewTreeLifecycleOwner` 监听。
+ *
+ * ## 相机协议（`KaiyuanMap.tsx:34-50, 349-368, 528-542, 492-502`）
+ * | 触发 | 行为 |
+ * |---|---|
+ * | style 加载完成 / [resetSeq] 变化 | 总览：`getCameraForLatLngBounds` + zoom +0.12（非 2D） |
+ * | [viewMode] 变化 | 只改 tilt/bearing（400ms），保持 center/zoom |
+ * | [selectedId] 变化 | flyTo 选中点（zoom ≥16.8，tilt ≥32），底部留白避让浮卡 |
+ * | [locateSeq] 变化 | flyTo 定位点（zoom ≥17.0） |
  */
 @Composable
 fun MapLibreCampusView(
     styleJson: String?,
     viewMode: HomeMapViewMode,
     resetSeq: Int,
-    focus: CampusMapData.Building?,
+    places: List<MapPlace>,
     selectedId: String?,
+    alwaysShowLabels: Boolean,
+    showBadges: Boolean,
+    dark: Boolean,
+    bottomInsetDp: Int,
+    userLocation: Pair<Double, Double>?,
+    locateSeq: Int,
+    paused: Boolean,
     modifier: Modifier = Modifier,
-    onSelectedChanged: (CampusMapData.Building?) -> Unit = {},
+    onSelect: (MapPlace) -> Unit = {},
+    onTapEmpty: () -> Unit = {},
+    /** 「地图找桩」页的充电站点图钉（首页不传） */
+    pins: List<StationPin> = emptyList(),
+    selectedPinKey: String? = null,
+    onPin: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val lifecycleOwner = LocalLifecycleOwner.current
+
     // 初始化必须早于任何 MapView 构造
     remember { MapLibre.getInstance(context) }
 
-    var mapView by remember { mutableStateOf<MapView?>(null) }
+    // 用普通 holder 持有 View：它**不能**出现在 Compose 里被当作 key 触发 effect 重跑
+    // （见文件顶部「生命周期」注释）。
+    val hostHolder = remember { HostHolder() }
+    var host by remember { mutableStateOf<CampusMapHost?>(null) }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleLoaded by remember { mutableStateOf(false) }
+    var readySeq by remember { mutableIntStateOf(0) }
+
+    // 回调用 rememberUpdatedState，避免监听器捕获旧闭包
+    val latestSelect by rememberUpdatedState(onSelect)
+    val latestTapEmpty by rememberUpdatedState(onTapEmpty)
+    val latestPin by rememberUpdatedState(onPin)
+    val latestPlaces by rememberUpdatedState(places)
+    val latestSelectedId by rememberUpdatedState(selectedId)
 
     AndroidView(
         modifier = modifier,
         factory = { ctx ->
-            val options = MapLibreMapOptions.createFromAttributes(ctx)
-                // 关键：TextureView 渲染，避免 SurfaceView 在 Compose 动画下穿透
-                .textureMode(true)
-                .translucentTextureSurface(true)
-                // 我们自己画 UI，不需要内置的罗盘/比例尺/logo
-                .rotateGesturesEnabled(true)
-                .tiltGesturesEnabled(true)
-                .zoomGesturesEnabled(true)
-                .scrollGesturesEnabled(true)
-            MapView(ctx, options).also { mv ->
-                mv.onCreate(Bundle())
-                mapView = mv
-                mv.getMapAsync { m ->
+            CampusMapHost(ctx).also { h ->
+                hostHolder.value = h
+                host = h
+                h.overlay.setCallbacks(
+                    onSelect = { place ->
+                        // 标签点击 = 选中；参考站标签 click 里先 stopPropagation 再 onSelect
+                        h.overlay.setSelected(place.id)
+                        latestSelect(place)
+                    },
+                    onTapEmpty = { latestTapEmpty() },
+                )
+                h.getMapAsync { m ->
                     map = m
                     m.uiSettings.apply {
                         isCompassEnabled = false
@@ -88,21 +139,67 @@ fun MapLibreCampusView(
                         isAttributionEnabled = false
                         isRotateGesturesEnabled = true
                         isTiltGesturesEnabled = true
+                        isZoomGesturesEnabled = true
+                        isScrollGesturesEnabled = true
+                        isDoubleTapGesturesEnabled = true
+                        isQuickZoomGesturesEnabled = true
                     }
+                    // `minZoom: 14.2, maxZoom: 18.8, maxBounds: bounds ± 0.004`（:352-359）
+                    m.setMinZoomPreference(MIN_ZOOM)
+                    m.setMaxZoomPreference(MAX_ZOOM)
+                    m.setLatLngBoundsForCameraTarget(MAX_BOUNDS)
+                    h.overlay.bindMap(m)
+                    m.addOnCameraMoveListener { h.overlay.onCameraChanged() }
+                    m.addOnCameraIdleListener { h.overlay.onCameraChanged() }
+                    m.addOnMapClickListener { latLng ->
+                        val place = hitPlace(m, latLng, h.overlay)
+                        if (place != null) {
+                            latestSelect(place)
+                            true
+                        } else {
+                            // 参考站 `onTapEmpty`：没点中建筑/标签就是点空白
+                            latestTapEmpty()
+                            false
+                        }
+                    }
+                    readySeq++
                 }
             }
         },
-        update = { /* style 与相机由下面的 effect 驱动 */ },
+        update = { /* style / 相机 / 数据由下面的 effect 驱动 */ },
     )
 
     // 生命周期转发（Compose 没有内置的 MapView 生命周期绑定）
+    //
+    // ⚠️ key 必须是 `Unit`，不能包含 `host`。`host` 在 AndroidView factory 里才赋值，
+    // 若作为 key，第二次组合会触发 DisposableEffect 重跑，onDispose 立刻把刚
+    // 建好的 MapView `onDestroy()`，渲染线程终止、`getMapAsync` 永不回调。
+    // 所以这里只注册一次，事件回调通过 [hostHolder] 取当前实例。
     DisposableEffect(Unit) {
-        onDispose {
-            mapView?.let {
-                it.onStop()
-                it.onDestroy()
+        val owner = lifecycleOwner
+        val observer = LifecycleEventObserver { _, event ->
+            val h = hostHolder.value ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_START -> h.onStart()
+                Lifecycle.Event.ON_RESUME -> {
+                    h.onStart()
+                    h.onResume()
+                }
+                Lifecycle.Event.ON_PAUSE -> h.onPause()
+                Lifecycle.Event.ON_STOP -> h.onStop()
+                else -> Unit
             }
-            mapView = null
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            hostHolder.value?.let { h ->
+                h.onPause()
+                h.onStop()
+                h.onDestroy()
+            }
+            hostHolder.value = null
+            host = null
             map = null
         }
     }
@@ -114,64 +211,301 @@ fun MapLibreCampusView(
         styleLoaded = false
         m.setStyle(Style.Builder().fromJson(json)) { style ->
             styleLoaded = true
+            // style 重建后必须重新应用选中态（参考站 `styledata` 后 reapply）
+            applySelection(style, prevId = null, nextId = latestSelectedId)
+            host?.overlay?.invalidate()
         }
     }
 
-    // 相机：视角模式 / 复位
+    // 数据 → 覆盖层
+    LaunchedEffect(places, selectedId, alwaysShowLabels, showBadges, dark, paused, host) {
+        host?.overlay?.setData(places, selectedId, alwaysShowLabels, showBadges, dark)
+        host?.overlay?.setPaused(paused)
+    }
+    LaunchedEffect(bottomInsetDp, host) {
+        host?.overlay?.setBottomSafe(bottomInsetDp)
+    }
+    LaunchedEffect(userLocation, host) {
+        host?.overlay?.setUserLocation(userLocation?.let { LatLng(it.second, it.first) })
+    }
+    LaunchedEffect(pins, selectedPinKey, host) {
+        host?.overlay?.setPins(pins, selectedPinKey) { latestPin(it) }
+    }
+
+    // 选中高亮（feature state + halo/outline filter），在 style 就绪后应用
+    var lastSelectedId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(styleLoaded, selectedId, readySeq) {
+        if (!styleLoaded) return@LaunchedEffect
+        val m = map ?: return@LaunchedEffect
+        applySelection(m.style, prevId = lastSelectedId, nextId = selectedId)
+        lastSelectedId = selectedId
+    }
+
+    // 视角模式：只改 tilt/bearing，保持 center/zoom（`easeTo({pitch,bearing,duration:400})`）
     val currentMode by rememberUpdatedState(viewMode)
-    LaunchedEffect(styleLoaded, resetSeq, currentMode) {
-        val m = map ?: return@LaunchedEffect
+    var lastMode by remember { mutableStateOf<HomeMapViewMode?>(null) }
+    LaunchedEffect(styleLoaded, currentMode, readySeq) {
         if (!styleLoaded) return@LaunchedEffect
-        val camera: CampusMapStyle.Camera = when (currentMode) {
-            HomeMapViewMode.D2 -> CampusMapStyle.CAMERA_2D
-            HomeMapViewMode.D25 -> CampusMapStyle.CAMERA_25D
-            HomeMapViewMode.D3 -> CampusMapStyle.CAMERA_3D
-        }
-        // 复位到总览：fit 校园 bounds（`KaiyuanMap.tsx:31-50` 的 overviewCamera）
-        //
-        // ⚠️ `newLatLngBounds(bounds, left, top, right, bottom)` 的四个 padding
-        // 是**屏幕像素**。上一版传 (56, 14, 200, 14) 把 top 当成 56、bottom 当成 200，
-        // 结果地图被压到屏幕上方一小块（实测）。
-        // 参考站的取值是 `padding: { top: 56, bottom: safePadBottom + 36, left: 14, right: 14 }`，
-        // 但那是 CSS 版在有底栏时的避让。本端地图是全屏背景层（抽屉盖在上面），
-        // 底栏在抽屉里，所以底边不需要额外避让，只留一点边距即可。
-        val campus = CampusMapBounds
-        val bounds = LatLngBounds.Builder()
-            .include(LatLng(campus.swLat, campus.swLng))
-            .include(LatLng(campus.neLat, campus.neLng))
-            .build()
-        // 先 fit（只算 center + zoom），再用 moveCamera 在同一帧内补上 tilt/bearing。
-        // 分两步是因为 `newLatLngBounds` 不携带姿态，会把 tilt 归零；
-        // 而 `newCameraPosition` 又需要已知 zoom —— 所以先 fit 拿到 zoom 再设姿态。
-        runCatching {
-            m.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 24, 24, 24, 24))
-            val fitted = m.cameraPosition
-            m.moveCamera(
-                CameraUpdateFactory.newCameraPosition(
-                    CameraPosition.Builder()
-                        .target(fitted.target)
-                        .zoom(fitted.zoom)
-                        .tilt(camera.pitch)
-                        .bearing(camera.bearing)
-                        .build(),
-                ),
-            )
-        }
-    }
-
-    // 选中建筑：高亮 + flyTo
-    LaunchedEffect(styleLoaded, focus) {
         val m = map ?: return@LaunchedEffect
-        if (!styleLoaded) return@LaunchedEffect
-        val target = focus ?: return@LaunchedEffect
-        m.animateCamera(
-            CameraUpdateFactory.newLatLngZoom(
-                LatLng(target.center.second, target.center.first),
-                16.2,
+        if (lastMode == null) {
+            lastMode = currentMode
+            resetToOverview(m, currentMode, bottomInsetDp, density, animated = false)
+            return@LaunchedEffect
+        }
+        if (lastMode == currentMode) return@LaunchedEffect
+        lastMode = currentMode
+        val cam = cameraOf(currentMode)
+        val pos = m.cameraPosition
+        m.easeCamera(
+            CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder()
+                    .target(pos.target)
+                    .zoom(pos.zoom)
+                    .tilt(cam.pitch)
+                    .bearing(cam.bearing)
+                    .padding(
+                        0.0,
+                        44.0 * density,
+                        0.0,
+                        safePadBottom(bottomInsetDp * density, m, 0.62f) + 24.0 * density,
+                    )
+                    .build(),
             ),
-            420,
+            400,
         )
     }
+
+    // 复位总览（resetSeq 变化时）
+    LaunchedEffect(styleLoaded, resetSeq, readySeq) {
+        if (!styleLoaded || resetSeq == 0) return@LaunchedEffect
+        val m = map ?: return@LaunchedEffect
+        resetToOverview(m, currentMode, bottomInsetDp, density, animated = true)
+    }
+
+    // 选中 → flyTo（`KaiyuanMap.tsx:528-542`）
+    LaunchedEffect(styleLoaded, selectedId, readySeq) {
+        if (!styleLoaded) return@LaunchedEffect
+        val m = map ?: return@LaunchedEffect
+        val place = latestPlaces.firstOrNull { it.id == selectedId } ?: return@LaunchedEffect
+        val h = m.height.toFloat().takeIf { it > 0f } ?: 720f * density
+        val safe = min(max(0f, bottomInsetDp * density), floor(h * 0.65f))
+        val mode = currentMode
+        val cam = cameraOf(mode)
+        val pos = m.cameraPosition
+        val tilt = if (mode == HomeMapViewMode.D2) 0.0 else max(cam.pitch, 32.0)
+        m.animateCamera(
+            CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder()
+                    .target(LatLng(place.center.second, place.center.first))
+                    .zoom(max(pos.zoom, 16.8))
+                    .tilt(tilt)
+                    .bearing(pos.bearing)
+                    .padding(0.0, 48.0 * density, 0.0, safe + 24.0 * density)
+                    .build(),
+            ),
+            560,
+        )
+    }
+
+    // 定位 → flyTo（`KaiyuanMap.tsx:492-502`）
+    LaunchedEffect(styleLoaded, locateSeq, readySeq) {
+        if (!styleLoaded || locateSeq == 0) return@LaunchedEffect
+        val m = map ?: return@LaunchedEffect
+        val loc = userLocation ?: return@LaunchedEffect
+        val h = m.height.toFloat().takeIf { it > 0f } ?: 720f * density
+        val safe = min(max(0f, bottomInsetDp * density), floor(h * 0.55f))
+        val mode = currentMode
+        val cam = cameraOf(mode)
+        val pos = m.cameraPosition
+        m.animateCamera(
+            CameraUpdateFactory.newCameraPosition(
+                CameraPosition.Builder()
+                    .target(LatLng(loc.second, loc.first))
+                    .zoom(max(pos.zoom, 17.0))
+                    .tilt(if (mode == HomeMapViewMode.D2) 0.0 else cam.pitch)
+                    .bearing(cam.bearing)
+                    .padding(0.0, 48.0 * density, 0.0, safe + 20.0 * density)
+                    .build(),
+            ),
+            560,
+        )
+    }
+}
+
+/**
+ * 3D 建筑点击命中（`KaiyuanMap.tsx:381-409`）。
+ *
+ * 用 `queryRenderedFeatures(point, "buildings-3d", "building-roofs")` 查屏幕点下的要素：
+ * - `buildings-3d` 的属性 `id` 就是建筑 id（与 `promoteId:"id"` 一致）
+ * - `building-roofs` 的 `id` 是子构件（`xxx-cap`/`xxx-parapet`），但 `parentId` 指向建筑
+ * 两种都尝试解析，能落到一个非空白名的 [MapPlace] 就返回；否则 null（视为点空白）。
+ */
+private fun hitPlace(map: MapLibreMap, latLng: LatLng, overlay: CampusMapOverlayView): MapPlace? {
+    val point = runCatching { map.projection.toScreenLocation(latLng) }.getOrNull() ?: return null
+    val features = runCatching {
+        map.queryRenderedFeatures(point, *BUILDING_LAYERS)
+    }.getOrNull().orEmpty()
+    if (features.isEmpty()) return null
+    for (f in features) {
+        val candidates = listOfNotNull(
+            runCatching { f.id() }.getOrNull(),
+            runCatching { f.getStringProperty("id") }.getOrNull(),
+            runCatching { f.getStringProperty("parentId") }.getOrNull(),
+        )
+        for (id in candidates) {
+            if (id.isBlank()) continue
+            val place = overlay.findPlace(id) ?: continue
+            if (place.name.isBlank()) continue
+            return place
+        }
+    }
+    return null
+}
+
+/** 相机参数（`MAP_VIEW_CAMERA`）。 */
+private fun cameraOf(mode: HomeMapViewMode): CampusMapStyle.Camera = when (mode) {
+    HomeMapViewMode.D2 -> CampusMapStyle.CAMERA_2D
+    HomeMapViewMode.D25 -> CampusMapStyle.CAMERA_25D
+    HomeMapViewMode.D3 -> CampusMapStyle.CAMERA_3D
+}
+
+/** `min(max(0, pad), floor(h * factor))`。 */
+private fun safePadBottom(pad: Float, map: MapLibreMap, factor: Float): Double {
+    val h = map.height.toFloat().takeIf { it > 0f } ?: 720f
+    return min(max(0f, pad), floor(h * factor)).toDouble()
+}
+
+/**
+ * 总览相机（`KaiyuanMap.tsx:34-50`）：
+ * `getCameraForLatLngBounds(bounds, padding=[14,56,14,safe+36], bearing, tilt)`，
+ * zoom `+0.12`（非 2D），最终 `padding=[0,44,0,safe+24]`。
+ */
+private fun resetToOverview(
+    map: MapLibreMap,
+    mode: HomeMapViewMode,
+    bottomInsetDp: Int,
+    density: Float,
+    animated: Boolean,
+) {
+    val cam = cameraOf(mode)
+    val h = map.height.toFloat().takeIf { it > 0f } ?: 720f * density
+    val safe = min(max(0f, bottomInsetDp * density), floor(h * 0.62f))
+    val fitPadding = intArrayOf(
+        (14f * density).toInt(),
+        (56f * density).toInt(),
+        (14f * density).toInt(),
+        (safe + 36f * density).toInt(),
+    )
+    val fit = runCatching {
+        map.getCameraForLatLngBounds(MAX_BOUNDS_FIT, fitPadding, cam.bearing, cam.pitch)
+    }.getOrNull()
+    val zoom = (fit?.zoom ?: 15.2) + if (mode != HomeMapViewMode.D2) 0.12 else 0.0
+    val position = CameraPosition.Builder()
+        .target(fit?.target ?: LatLng(CampusMapBounds.centerLat, CampusMapBounds.centerLng))
+        .zoom(zoom)
+        .tilt(cam.pitch)
+        .bearing(cam.bearing)
+        .padding(0.0, 44.0 * density, 0.0, safe + 24.0 * density)
+        .build()
+    if (animated) {
+        map.animateCamera(CameraUpdateFactory.newCameraPosition(position), 520)
+    } else {
+        map.moveCamera(CameraUpdateFactory.newCameraPosition(position))
+    }
+}
+
+/**
+ * 选中高亮（`KaiyuanMap.tsx:314-327`）：
+ * 1. 对 `buildings`/`roofs` 两个 source 设 feature-state `selected`
+ * 2. 把 `building-selected-halo` / `-outline` 两个图层的 filter 改成选中 id（否则 `__none__`）
+ *
+ * ⚠️ `roofs` 的 feature id 是 `xxx-cap` / `xxx-parapet`（子构件），与建筑的 id 不同。
+ * `promoteId:"id"` 针对的是 source 里的 `properties.id`，所以给 `roofs` 设
+ * `setFeatureState(selectedId, ...)` 不会命中任何要素 —— 这是**与参考站相同的现状**
+ * （参考站同样用同一个 id 对两个 source 设置）。屋顶的选中变色因此不会生效，
+ * 选中轮廓由 `building-selected-*` 两个 line 图层承担。
+ */
+private fun applySelection(style: Style?, prevId: String?, nextId: String?) {
+    if (style == null) return
+    // 先清掉上一次（参考站 `setFeatureState(prev, {selected:false})`）
+    if (prevId != null && prevId != nextId) {
+        setFeatureState(style, prevId, selected = false)
+    }
+    if (nextId != null) {
+        setFeatureState(style, nextId, selected = true)
+    }
+    val filter = Expression.eq(Expression.get("id"), nextId ?: "__none__")
+    for (layerId in SELECTION_LAYERS) {
+        val layer = runCatching { style.getLayerAs<LineLayer>(layerId) }.getOrNull() ?: continue
+        runCatching { layer.setFilter(filter) }
+    }
+}
+
+private fun setFeatureState(style: Style, id: String, selected: Boolean) {
+    for (sourceId in SELECTION_SOURCES) {
+        val source = runCatching { style.getSourceAs<GeoJsonSource>(sourceId) }.getOrNull() ?: continue
+        runCatching {
+            source.setFeatureState(id, JsonObject().apply { addProperty("selected", selected) })
+        }
+    }
+}
+
+/**
+ * 地图宿主 —— 直接就是 `MapView` 本身，标签覆盖层作为它的子 View 叠在上面。
+ *
+ * ## 为什么不另建一个 FrameLayout 包住 MapView
+ * `MapView` 自己就是 `FrameLayout`，构造时把 renderView（TextureView）
+ * `addView(renderView, 0)` 塞进自己内部。再套一层外层容器只会让
+ * `AndroidView` 的 factory 多一层嵌套，没有收益。直接用 `MapView` 作为
+ * `AndroidView` 的根，与已跑通的版本保持一致。
+ *
+ * 覆盖层加在 `MapView` 的**最后**（index 末尾），因此 `MapView.dispatchTouchEvent`
+ * 会先问覆盖层：命中标签就由它消费，否则返回 false 落到 `MapView` 自己的拖拽/点击。
+ */
+class CampusMapHost(context: Context) : MapView(context, buildOptions(context)) {
+
+    val overlay: CampusMapOverlayView
+
+    init {
+        overlay = CampusMapOverlayView(context)
+        addView(
+            overlay,
+            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT),
+        )
+        clipChildren = false
+        clipToPadding = false
+        onCreate(Bundle())
+        // `MapView` 的 TextureView 渲染线程在 `onStart()` 里才 `paused = false`，
+        // 而 Compose 的 LifecycleObserver 在页面已 RESUMED 时注册不到 ON_RESUME。
+        // 所以构造后立即 onStart/onResume 一次，让 surface 尽早创建。
+        onStart()
+        onResume()
+    }
+
+    companion object {
+        private fun buildOptions(context: Context): MapLibreMapOptions =
+            MapLibreMapOptions.createFromAttributes(context)
+                // 关键：TextureView 渲染，避免 SurfaceView 在 Compose 动画下穿透
+                .textureMode(true)
+                .translucentTextureSurface(true)
+                .rotateGesturesEnabled(true)
+                .tiltGesturesEnabled(true)
+                .zoomGesturesEnabled(true)
+                .scrollGesturesEnabled(true)
+                .logoEnabled(false)
+                .attributionEnabled(false)
+    }
+}
+
+/**
+ * 跨组合持有 [CampusMapHost] 的普通容器。
+ *
+ * 为什么不用 `mutableStateOf`：`AndroidView` 的 factory 在首次组合**之后**才执行，
+ * 若把赋值目标声明成 Compose state，它从 null 变非空会触发一次重组，
+ * 任何以它为 key 的 effect 都会被销毁重跑（这正是地图被 `onDestroy()` 的原因）。
+ */
+private class HostHolder {
+    var value: CampusMapHost? = null
 }
 
 /**
@@ -191,4 +525,37 @@ object CampusMapBounds {
     const val neLat = 34.612247
     const val centerLng = 112.4152
     const val centerLat = 34.6032
+
+    /** 参考站 `maxBounds` = bounds ± 0.004（`:356-359`）。 */
+    const val pad = 0.004
+}
+
+private const val MIN_ZOOM = 14.2
+private const val MAX_ZOOM = 18.8
+
+private val BUILDING_LAYERS = arrayOf("buildings-3d", "building-roofs")
+
+/** 同步高亮用的两个 source（参考站 `['buildings','roofs']`）。 */
+private val SELECTION_SOURCES = listOf("buildings", "roofs")
+
+/** 两个选中修饰图层（参考站 `building-selected-halo/outline`）。 */
+private val SELECTION_LAYERS = listOf("building-selected-halo", "building-selected-outline")
+
+/** 相机 fit 用的校园 bounds（不扩张，与参考站 `cameraForBounds(KAIYUAN_CAMPUS.bounds)` 一致）。 */
+private val MAX_BOUNDS_FIT: LatLngBounds = LatLngBounds.Builder()
+    .include(LatLng(CampusMapBounds.swLat, CampusMapBounds.swLng))
+    .include(LatLng(CampusMapBounds.neLat, CampusMapBounds.neLng))
+    .build()
+
+/** 可拖拽范围 = bounds ± 0.004。 */
+private val MAX_BOUNDS: LatLngBounds = LatLngBounds.Builder()
+    .include(LatLng(CampusMapBounds.swLat - CampusMapBounds.pad, CampusMapBounds.swLng - CampusMapBounds.pad))
+    .include(LatLng(CampusMapBounds.neLat + CampusMapBounds.pad, CampusMapBounds.neLng + CampusMapBounds.pad))
+    .build()
+
+/** 防止 `FrameLayout` 子 View 被裁剪掉阴影。 */
+@Suppress("unused")
+private fun ViewGroup.enableClipChildrenOff() {
+    clipChildren = false
+    clipToPadding = false
 }

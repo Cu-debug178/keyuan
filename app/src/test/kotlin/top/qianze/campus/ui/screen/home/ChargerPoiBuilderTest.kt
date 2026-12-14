@@ -104,6 +104,49 @@ class ChargerPoiBuilderTest {
         assertEquals("乾园8", ChargerPoiBuilder.trimSuffix("  乾园8充电桩  "))
     }
 
+    // ── 参考站 rules-chargers.ts:22-47 的 name_rules ────────────────────
+
+    @Test
+    fun `name rule adds building suffix for dorm areas`() {
+        // 河科大开元校区菁园12 → 菁园12号楼
+        assertEquals("菁园12号楼", ChargerPoiBuilder.trimSuffix("河科大开元校区菁园12"))
+        assertEquals("嘉园4号楼", ChargerPoiBuilder.trimSuffix("河科大开元校区嘉园4"))
+        assertEquals("乾园8号楼", ChargerPoiBuilder.trimSuffix("河科大开元校区乾园8"))
+    }
+
+    @Test
+    fun `name rule handles deyuan prefix`() {
+        // 河科大德园1 → 德园1号楼
+        assertEquals("德园1号楼", ChargerPoiBuilder.trimSuffix("河科大德园1"))
+    }
+
+    @Test
+    fun `name rule keeps high power suffix`() {
+        // 河科大小北门大功率1 → 小北门大功率1
+        assertEquals("小北门大功率1", ChargerPoiBuilder.trimSuffix("河科大小北门大功率1"))
+    }
+
+    @Test
+    fun `name rule keeps zhiyuan and wenke numbering`() {
+        // 河科大开元校区致远楼1 → 致远楼1；文科1号楼1 → 文科1号楼1
+        assertEquals("致远楼1", ChargerPoiBuilder.trimSuffix("河科大开元校区致远楼1"))
+        assertEquals("文科1号楼1", ChargerPoiBuilder.trimSuffix("河科大开元校区文科1号楼1"))
+    }
+
+    @Test
+    fun `name rule fallback strips school prefix only`() {
+        // 兜底：只去前缀，不猜后缀（避免把「工程试验中心」改成「工程试验中心号楼」）
+        assertEquals("工程试验中心", ChargerPoiBuilder.trimSuffix("河科大开元校区工程试验中心"))
+        assertEquals("未知站点", ChargerPoiBuilder.trimSuffix("河科大未知站点"))
+    }
+
+    @Test
+    fun `charger suffix is stripped after name rules`() {
+        // 后端实测值带「充电桩」后缀，先走 name_rules 再裁后缀
+        assertEquals("乾园8号楼", ChargerPoiBuilder.trimSuffix("河科大开元校区乾园8充电桩"))
+        assertEquals("致远楼1", ChargerPoiBuilder.trimSuffix("河科大开元校区致远楼1充电站"))
+    }
+
     @Test
     fun `poi ids are unique across stations`() {
         val sites = listOf(
