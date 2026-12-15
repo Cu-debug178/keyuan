@@ -28,7 +28,13 @@ import android.os.VibratorManager
  * 「触摸振动」开关，系统会在 `Vibrator.hasVibrator()` 为 false 或用户关闭
  * 触觉时静默忽略，这里无需额外判断。
  */
-class HapticPlayer(private val context: Context) {
+class HapticPlayer(
+    private val context: Context,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+
+    /** 全局上次触发时刻，用于 90ms 防抖（参考端 `haptics.ts:9-17`）。 */
+    private var lastVibrateAt: Long = 0L
 
     /** 轻触反馈 —— `HapticFeedbackConstants.KEYBOARD_TAP` 等价幅度。 */
     fun light() = vibrate(VibrationEffect.EFFECT_CLICK)
@@ -44,6 +50,11 @@ class HapticPlayer(private val context: Context) {
 
     private fun vibrate(effectId: Int) {
         try {
+            synchronized(this) {
+                val current = now()
+                if (!HapticDebounce.allow(current, lastVibrateAt)) return
+                lastVibrateAt = current
+            }
             val vibrator = vibrator() ?: return
             if (!vibrator.hasVibrator()) return
             vibrator.vibrate(VibrationEffect.createPredefined(effectId))

@@ -89,9 +89,7 @@ fun UpdateScreen(
     var notesExpanded by remember { mutableStateOf(true) }
 
     fun openExternal(url: String) {
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
+        cn.edu.haust.campusassistant.util.ExternalLinks.open(context, url)
     }
 
     fun runCheck(silent: Boolean) {
@@ -610,8 +608,15 @@ internal data class RemoteManifest(
 
 internal data class ChangelogEntry(val versionName: String, val notes: String)
 
-/** 离线兜底历史发布日志 —— 取自参考端 `changelog-snapshot.ts` 的 9 条（stable）。 */
+/** 离线兜底历史发布日志 —— 取自参考端 `changelog-snapshot.ts` 的 10 条（stable）。 */
 private val BUNDLED_CHANGELOG = listOf(
+    ChangelogEntry(
+        "0.3.5",
+        "1. 全新「四平台聚合充电桩」与充电灵动岛重磅升级（致谢社区贡献者 QianZe0628）：充电桩升级为底栏独立入口，聚合双新电器、充电桩平台、乐摇摇与大功率快充四平台实时数据；支持按楼栋查看单插口状态与已充时长、实时步行测距与高德/百度导航、站点收藏与后台空闲提醒，并在 Android 16 支持状态栏充电灵动岛实况胶囊（旧版系统自动适配常驻进度通知）\n" +
+            "2. 原生集成「河科汇」学习资料库，毫秒级秒开（致谢开源项目 河科汇）：底栏新增独立「资料」入口，原生接入 9 大学科 300+ 份课程讲义、四六级词汇与期末复习资料，支持搜索、星标收藏与内置 PDF / DOCX 在线预览及下载；同步内置「AI 专区」与河科大 5.0 / 4.0 制 GPA 绩点计算器，完美适配浅色与深色模式\n" +
+            "3. 新增「取件快码」与全新五栏悬浮底栏：首页地图右侧悬浮胶囊按窄到宽依次排列为「取件 / 快递 / 澡堂 / 空教室 / 充电桩」，点击「取件」可免开屏一键亮淘宝/菜鸟、拼多多身份码并直达各平台待收货页；底部导航升级为「首页 / 学习通 / 资料 / 充电桩 / 我的」，校园通知保留在首页右上角铃铛（带未读红点）与卡片抽屉中\n" +
+            "4. 全新 4 步液态玻璃新手引导 & 流畅度优化：重做精简 4 步新手引导，支持直接选择外观主题与开元 / 西苑常驻校区；修复部分按钮偶发二次震动，移除易误触的主页面左右滑切底栏手势，大幅优化长列表增量加载与底栏渲染开销，整体操作更轻快跟手",
+    ),
     ChangelogEntry(
         "0.3.4",
         "1. 全新「西苑校区」离线 3D 校园地图上线，支持开元 / 西苑一键切换\n" +

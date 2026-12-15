@@ -115,7 +115,8 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChargerListScreen(
-    onBack: () -> Unit,
+    /** v0.3.5：充电桩升为底栏一级 tab，根视图不再显示返回按钮（`ChargersPage.tsx:946` 的 `onBack?`）。 */
+    onBack: (() -> Unit)? = null,
     only: Set<String>? = null,
     openKey: String? = null,
     onOpenKey: (String?) -> Unit = {},
@@ -1126,11 +1127,8 @@ private fun navigateStation(context: android.content.Context, row: ChargeRows.Ro
 
 /** 打开对应小程序（`ChargersPage.tsx:731-744`）：无 appId / 打不开时提示到微信内搜索扫码。 */
 private fun openMiniProgram(context: android.content.Context, appId: String, jumpName: String, toast: (String) -> Unit) {
-    val uri = Uri.parse("weixin://dl/business/?appid=$appId")
-    val opened = runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-        true
-    }.getOrDefault(false)
+    val uri = "weixin://dl/business/?appid=$appId"
+    val opened = cn.edu.haust.campusassistant.util.ExternalLinks.open(context, uri)
     if (!opened) toast("请在微信内搜索「$jumpName」并扫码")
 }
 

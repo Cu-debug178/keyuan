@@ -9,7 +9,7 @@ import org.junit.Test
  * SVG path 解析器与图标集单测。
  *
  * ## 为什么必须测
- * 39 个图标全靠 [PathParser] 把 SVG path 字符串转成 `ImageVector`。
+ * 41 个图标全靠 [PathParser] 把 SVG path 字符串转成 `ImageVector`。
  * 它一旦把 `a`（圆弧）的相对坐标算错，图标会静默变形成
  * 「看着有点像但不对」——比不显示更难发现。
  *
@@ -171,8 +171,10 @@ class PathParserTest {
     }
 
     @Test
-    fun `registry has 39 unique icon names`() {
-        assertEquals(39, CC_ICON_NAMES.size)
+    fun `registry has 41 unique icon names`() {
+        // 从 39 → 41：对齐参考端 v0.3.5 `icons.tsx:46-47` 新增 folder / qr 两个图标
+        // （底栏「资料」tab 与首页「取件」胶囊使用）。这是新增图标的登记，不是放宽断言。
+        assertEquals(41, CC_ICON_NAMES.size)
         assertEquals(
             "duplicate icon name in CC_ICON_NAMES",
             CC_ICON_NAMES.size,

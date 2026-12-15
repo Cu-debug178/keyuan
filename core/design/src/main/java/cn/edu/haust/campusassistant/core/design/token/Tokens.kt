@@ -307,6 +307,10 @@ object CCColor {
     val FpBadgeApricotFg = Color(0xFFB56B0E)
     /** `.iconbtn.is-locating svg { color: #2563eb }` */
     val LocateTint = Color(0xFF2563EB)
+    /** v0.3.5 `.home-notices-dot { background: #e11d48 }` —— 首页右上铃铛未读红点 */
+    val NoticesDot = Color(0xFFE11D48)
+    /** `.home-notices-dot { box-shadow: 0 2px 6px rgba(225,29,72,.36) }` */
+    val NoticesDotShadow = Color(0x5CE11D48)
 
     // ── 9c. 首页考试倒计时卡（`app.css` galeery 版 834-869；对应 gallery/01-home.png） ──
     // ⚠️ HEAD 的 `app.css:1379-1414` 已把 `.exam-card` 简化为纯白卡（去掉 ::before 左条、
@@ -1010,14 +1014,14 @@ object CCGlass {
     /** 图标盒 26 × 22px */
     val IconBoxWidth = 26.dp
     val IconBoxHeight = 22.dp
-    /** 背景 rgba(255,255,255,0.72) */
-    val Background = Color(0xB8FFFFFF)
+    /** 背景 rgba(255,255,255,0.80)（v0.3.5 app.css:1247） */
+    val Background = Color(0xCCFFFFFF)
     /** 描边 rgba(255,255,255,0.78) */
     val Border = Color(0xC7FFFFFF)
-    /** backdrop-filter blur(26px) */
-    val BlurRadiusDp = 26.dp
-    /** saturate(190%) */
-    const val Saturate = 1.90f
+    /** backdrop-filter blur(14px)（v0.3.5 app.css:1248） */
+    val BlurRadiusDp = 14.dp
+    /** saturate(150%)（v0.3.5 app.css:1249） */
+    const val Saturate = 1.50f
     /** 外投影 0 12px 32px rgba(24,30,56,.13) */
     val ShadowColor = Color(0x21181E38)
     val ShadowElevation = 12.dp

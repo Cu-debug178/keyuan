@@ -17,6 +17,17 @@ class UpdateManifestTest {
         assertNull(parseManifest("""{"stable":{"versionName":"1.0.0"}}""", false)?.best)
     }
 
+    @Test fun realV0_3_5ManifestBeatsInstalledV0_3_4AndEqualsSelf() {
+        val stable035 = """{"versionName":"0.3.5","versionCode":41,"apkUrl":"https://github.com/q/project/releases/v0.3.5.apk","sha256":"f8c0","channel":"stable"}"""
+        val raw035 = """{"stable":$stable035,"beta":{"versionName":"0.2.3-beta.5","versionCode":29,"apkUrl":"https://github.com/q/project/releases/b.apk"}}"""
+        val best = parseManifest(raw035, false, "0.3.4", 40)?.best
+        assertEquals("0.3.5", best?.versionName)
+        assertEquals(41L, best?.versionCode)
+        assertNull(parseManifest(raw035, false, "0.3.5", 41)?.best)
+        // 同版本号但 versionCode 更高仍视为可升级（参考端 `pickBestRelease` 语义）
+        assertEquals("0.3.5", parseManifest(raw035, false, "0.3.5", 40)?.best?.versionName)
+    }
+
     @Test fun apkHashMatchesKnownSha256AndChangesOnTampering() {
         val apk = java.io.File.createTempFile("campus-update-test-", ".apk")
         try {

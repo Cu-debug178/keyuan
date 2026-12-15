@@ -218,7 +218,8 @@ fun StudyScreen(
         val headerTitle = when (activeTab) {
             StudyTab.CLASSROOMS -> "空闲教室"
             StudyTab.SCHEDULE -> "课表"
-            else -> "学习"
+            StudyTab.EXAMS -> "考试"
+            StudyTab.CHAOXING -> "学习通"
         }
         val headerSubtitle = when (activeTab) {
             StudyTab.CLASSROOMS -> classroomSubtitle
@@ -272,7 +273,7 @@ fun StudyScreen(
                         color = CCThemeColor.irisTint,
                     ) {
                         Text(
-                            text = "学习通",
+                            text = "打开 App",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = CCThemeColor.iris,

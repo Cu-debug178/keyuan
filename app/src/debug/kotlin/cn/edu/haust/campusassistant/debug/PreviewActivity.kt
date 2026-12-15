@@ -1209,8 +1209,9 @@ private fun PreviewTabBarShowcase() {
         cn.edu.haust.campusassistant.core.design.component.GlassTabBar(
             items = listOf(
                 cn.edu.haust.campusassistant.core.design.component.TabItem("首页", CCIcons.Home),
-                cn.edu.haust.campusassistant.core.design.component.TabItem("学习", CCIcons.Book),
-                cn.edu.haust.campusassistant.core.design.component.TabItem("通知", CCIcons.Bell),
+                cn.edu.haust.campusassistant.core.design.component.TabItem("学习通", CCIcons.Book),
+                cn.edu.haust.campusassistant.core.design.component.TabItem("资料", CCIcons.Folder),
+                cn.edu.haust.campusassistant.core.design.component.TabItem("充电桩", CCIcons.Bolt),
                 cn.edu.haust.campusassistant.core.design.component.TabItem("我的", CCIcons.User),
             ),
             selectedIndex = index,

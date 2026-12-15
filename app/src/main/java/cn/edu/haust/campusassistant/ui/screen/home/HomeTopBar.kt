@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -908,6 +909,9 @@ private fun HomeMapActions(
     modifier: Modifier = Modifier,
     campusLabel: String? = null,
     onCycleCampus: (() -> Unit)? = null,
+    /** 未读通知数（`Home.tsx:977-989` 新增的右上铃铛按钮红点，>99 显示 99+） */
+    noticeUnread: Int = 0,
+    onOpenNotices: (() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
     Column(
@@ -915,6 +919,36 @@ private fun HomeMapActions(
         verticalArrangement = Arrangement.spacedBy(MapActionsGap),
         horizontalAlignment = Alignment.End,
     ) {
+        // v0.3.5：`Home.tsx:977-989` 在刷新圆钮前新增通知铃铛（带未读红点）
+        if (onOpenNotices != null) {
+            Box {
+                CCIconButton(
+                    icon = CCIcons.Bell,
+                    contentDescription = if (noticeUnread > 0) "校园通知，$noticeUnread 条未读" else "校园通知",
+                    onClick = onOpenNotices,
+                )
+                if (noticeUnread > 0) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 4.dp, y = (-3).dp)
+                            .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .background(CCColor.NoticesDot)
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = if (noticeUnread > 99) "99+" else noticeUnread.toString(),
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            lineHeight = 17.sp,
+                        )
+                    }
+                }
+            }
+        }
         if (onRefresh != null) {
             val angle = rememberSpinAngle(active = refreshing && animateContent)
             CCIconButton(
@@ -1221,6 +1255,8 @@ fun HomeTopBar(
                         animateContent = animate,
                         campusLabel = campusLabel,
                         onCycleCampus = onCycleCampus,
+                        noticeUnread = unreadCount,
+                        onOpenNotices = onOpenNotices,
                     )
                 }
             }

@@ -37,7 +37,7 @@ import cn.edu.haust.campusassistant.core.design.token.*
 internal fun ChargeHeader(
     title: String,
     subtitle: String,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     onRefresh: () -> Unit,
     busy: Boolean = false,
 ) {

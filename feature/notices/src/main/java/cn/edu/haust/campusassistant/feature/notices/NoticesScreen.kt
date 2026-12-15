@@ -109,6 +109,8 @@ fun NoticesScreen(
     /** N-09：从首页单条通知直达时的目标 key（`NoticeItem.key`）。消费后回调 [onConsumedOpenKey]。 */
     openNoticeKey: String? = null,
     onConsumedOpenKey: () -> Unit = {},
+    /** v0.3.5：通知从底栏移为首页子页后，页头需要返回按钮（`App.tsx:2514` 的 `onBack={() => setSub(null)}`）。 */
+    onBack: (() -> Unit)? = null,
 ) {
     val state by repository.state.collectAsState()
     val userPrefs by prefs.preferences.collectAsState(initial = UserPreferences())
@@ -120,6 +122,7 @@ fun NoticesScreen(
         openNoticeKey = openNoticeKey,
         onConsumedOpenKey = onConsumedOpenKey,
         onRequestSchoolLogin = onRequestSchoolLogin,
+        onBack = onBack,
         onRefresh = { scope.launch { repository.refreshAll(userPrefs.subscribedColleges) } },
         onMarkRead = { key -> scope.launch { prefs.markNoticeRead(key) } },
         onMarkAllRead = { keys -> scope.launch { prefs.markAllNoticesRead(keys) } },
@@ -153,6 +156,8 @@ fun NoticesContent(
     loadImage: suspend (String, String?) -> ByteArray?,
     /** 仅 debug 预览：进入即打开学院选择器。 */
     initialShowCollegePicker: Boolean = false,
+    /** v0.3.5：页头返回按钮（通知子页）。null = 不显示（旧版作为一级 tab 时）。 */
+    onBack: (() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
@@ -222,6 +227,7 @@ fun NoticesContent(
                 "全部已读 · 共 ${visibleItems.size} 条"
             },
             onRefresh = onRefresh,
+            onBack = onBack,
             refreshBusy = state.busy,
             extra = if (unreadCount > 0) {
                 {

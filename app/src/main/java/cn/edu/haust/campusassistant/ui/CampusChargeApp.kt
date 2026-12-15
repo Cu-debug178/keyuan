@@ -15,11 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
@@ -50,6 +45,7 @@ import cn.edu.haust.campusassistant.PushCenter
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
 import cn.edu.haust.campusassistant.core.design.component.GlassTabBar
 import cn.edu.haust.campusassistant.core.design.component.TabItem
+import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
 import cn.edu.haust.campusassistant.core.design.token.CCColor
@@ -75,19 +71,18 @@ import cn.edu.haust.campusassistant.ui.screen.home.HomeScreen
 import cn.edu.haust.campusassistant.widget.CampusGlanceWidget
 
 object Routes {
-    // 一级 tab（契约 §2.1）
+    // 一级 tab（v0.3.5 五栏底栏：首页 / 学习通 / 资料 / 充电桩 / 我的）
     const val HOME = "home"
     const val STUDY = "study"
+    const val RESOURCES = "resources"
+    const val CHARGERS = "chargers"
+    const val MINE = "mine"
+
+    // 二级（课表 / 空教室 / 通知子页 / 地图 / 校园卡 / 充电站点）
     const val TIMETABLE = "timetable"
     const val CLASSROOM = "classroom"
     const val NOTICES = "notices"
-    const val MINE = "mine"
-
-    // 二级（充电桩业务）
-    const val CHARGERS = "chargers"
     const val MAP = "map"
-
-    // 二级（通知 / 校园卡，N-02）
     const val CARD = "card"
 
     const val STATION_DETAIL = "station/{provider}/{stationId}"
@@ -100,11 +95,13 @@ object Routes {
 
 private data class TabDef(val route: String, val label: String, val icon: ImageVector)
 
+/** 五栏底栏 —— 对齐参考端 v0.3.5 `App.tsx:134-140` 的 `NAV`。 */
 private val TABS = listOf(
-    TabDef(Routes.HOME, "首页", Icons.Filled.Home),
-    TabDef(Routes.STUDY, "学习", Icons.AutoMirrored.Filled.MenuBook),
-    TabDef(Routes.NOTICES, "通知", Icons.Filled.Notifications),
-    TabDef(Routes.MINE, "我的", Icons.Filled.Person),
+    TabDef(Routes.HOME, "首页", CCIcons.Home),
+    TabDef(Routes.STUDY, "学习通", CCIcons.Book),
+    TabDef(Routes.RESOURCES, "资料", CCIcons.Folder),
+    TabDef(Routes.CHARGERS, "充电桩", CCIcons.Bolt),
+    TabDef(Routes.MINE, "我的", CCIcons.User),
 )
 
 /** 软著/应用内名称：与参考端「科小喵」对齐（`Profile.tsx` / `Onboarding.tsx`）。 */
@@ -193,8 +190,6 @@ fun CampusChargeApp() {
     var studyTabRequestKey by remember { mutableIntStateOf(0) }
     /** DS-07：我的页子页状态（由 MineScreen 回调回传）—— 子页时隐藏底栏（参考端 `.mobile-nav.in-sub`）。 */
     var mineInSub by remember { mutableStateOf(false) }
-    // 联网恢复判断（配合上面的 LaunchedEffect）
-    var homeSheetShown by remember { mutableStateOf(true) }
 
     // D11：联网状态监听（ConnectivityManager 回调 → Campus.networkAvailableFlow）
     val mainContext = androidx.compose.ui.platform.LocalContext.current
@@ -393,6 +388,8 @@ fun CampusChargeApp() {
             onBindAccount = {
                 scope.launch {
                     prefs.setOnboardingCompleted(true)
+                    // v0.3.5：引导三出口都标记更新欢迎已读（参考端 `App.tsx:2000/2017/2034`）
+                    prefs.setReleaseWelcomeSeenVersion(welcomeVersion)
                     onboardingOpen = false
                     onboardingReplay = false
                 }
@@ -401,6 +398,7 @@ fun CampusChargeApp() {
             onStartDemo = {
                 scope.launch {
                     prefs.setOnboardingCompleted(true)
+                    prefs.setReleaseWelcomeSeenVersion(welcomeVersion)
                     onboardingOpen = false
                     onboardingReplay = false
                 }
@@ -408,6 +406,7 @@ fun CampusChargeApp() {
             onSkip = {
                 scope.launch {
                     prefs.setOnboardingCompleted(true)
+                    prefs.setReleaseWelcomeSeenVersion(welcomeVersion)
                     onboardingOpen = false
                     onboardingReplay = false
                 }
@@ -461,10 +460,14 @@ fun CampusChargeApp() {
                 studyTabRequestKey += 1
                 switchTab(Routes.STUDY)
             }
-            cn.edu.haust.campusassistant.feature.study.PushSchedule.ROUTE_NOTICES -> switchTab(Routes.NOTICES)
+            cn.edu.haust.campusassistant.feature.study.PushSchedule.ROUTE_NOTICES -> {
+                // v0.3.5：通知是首页子页（参考端 setTab('home') + setSub('notices')）
+                switchTab(Routes.HOME)
+                nav.navigate(Routes.NOTICES)
+            }
             cn.edu.haust.campusassistant.feature.study.PushSchedule.ROUTE_CHARGERS -> {
                 chargerOpenKey = null
-                nav.navigate(Routes.CHARGERS)
+                switchTab(Routes.CHARGERS)
             }
             else -> switchTab(Routes.HOME)
         }
@@ -479,6 +482,12 @@ fun CampusChargeApp() {
         if (route != null && TABS.any { it.route == route }) prefs.setLastTab(route)
     }
     BackHandler(enabled = showTabBar && currentRoute != Routes.HOME) { switchTab(Routes.HOME) }
+    // v0.3.5：通知从底栏改为首页子页，返回键与页头返回都回到首页（等价参考端 `if (sub) setSub(null)`）。
+    // 注意不能直接 switchTab(HOME)：restoreState=true 会把已保存的 NOTICES 一起恢复回来。
+    fun closeNoticesSub() {
+        if (!nav.popBackStack(Routes.HOME, inclusive = false)) switchTab(Routes.HOME)
+    }
+    BackHandler(enabled = currentRoute == Routes.NOTICES) { closeNoticesSub() }
 
     fun mainTab(target: String) {
         if (target == Routes.STUDY && (studyInitialTab != StudyTab.SCHEDULE || currentRoute != Routes.STUDY)) {
@@ -487,11 +496,7 @@ fun CampusChargeApp() {
         }
         switchTab(target)
     }
-    val onPageSwipe by androidx.compose.runtime.rememberUpdatedState<(Int) -> Unit> { step ->
-        val index = TABS.indexOfFirst { it.route == currentRoute }
-        TABS.getOrNull(index + step)?.let { mainTab(it.route) }
-    }
-    val stableSwipe: (Int) -> Unit = remember { { onPageSwipe(it) } }
+    // v0.3.5：移除主区域左右滑切底栏手势（参考端 App.tsx 删除 handleMainTouchStart/End）
     // 离开「我的」tab 时复位（MineScreen 会被组合销毁，但状态在根组合里要主动清）
     LaunchedEffect(currentRoute) {
         if (currentRoute != Routes.MINE) mineInSub = false
@@ -554,11 +559,6 @@ fun CampusChargeApp() {
         NavHost(
             navController = nav,
             startDestination = initialTab,
-            modifier = Modifier.tabPageSwipe(
-                showTabBar && (currentRoute != Routes.HOME || homeSheetShown) &&
-                    globalAuthTarget == null && powerPanel == null && !releaseWelcome,
-                stableSwipe,
-            ),
         ) {
             // ---- 一级 tab ----
             composable(Routes.HOME) {
@@ -585,7 +585,6 @@ fun CampusChargeApp() {
                     dormRoomLabel = dormState.room?.label,
                     dormPowerHint = if (dormState.refreshing) "正在查询电量…" else dormState.error,
                     refresh = { scope.launch { application.homeRefresh.refresh(userPrefs, force = true) } },
-                    onSheetExpandedChange = { homeSheetShown = it },
                     study = { nav.navigate(Routes.TIMETABLE) },
                     // D13：首页考试胶囊与考试倒计时卡都到「考试」列表（`App.tsx:2756`）
                     onOpenExam = {
@@ -603,21 +602,21 @@ fun CampusChargeApp() {
                         classroomInitBuilding = name.orEmpty()
                         nav.navigate(Routes.CLASSROOM)
                     },
-                    notices = { switchTab(Routes.NOTICES) },
+                    notices = { nav.navigate(Routes.NOTICES) },
                     // N-09：首页单条通知点击 → 通知页直达正文（先标已读）
                     onOpenNotice = { notice ->
                         noticeOpenKey = notice.id
-                        switchTab(Routes.NOTICES)
+                        nav.navigate(Routes.NOTICES)
                     },
                     // N-02：校园卡 tile → 校园卡页
                     onOpenCard = { nav.navigate(Routes.CARD) },
                     onOpenChargers = {
                         chargerOpenKey = null
-                        nav.navigate(Routes.CHARGERS)
+                        switchTab(Routes.CHARGERS)
                     },
                     onOpenChargerDetail = { rowKey ->
                         chargerOpenKey = rowKey
-                        nav.navigate(Routes.CHARGERS)
+                        switchTab(Routes.CHARGERS)
                     },
                     onOpenMap = { nav.navigate(Routes.MAP) },
                     sharedUserLocation = userLocation,
@@ -688,6 +687,7 @@ fun CampusChargeApp() {
                         onRequestSchoolLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
                         openNoticeKey = noticeOpenKey,
                         onConsumedOpenKey = { noticeOpenKey = null },
+                        onBack = { closeNoticesSub() },
                     )
                 }
             }
@@ -723,13 +723,17 @@ fun CampusChargeApp() {
                 }
             }
 
-            // ---- 充电桩二级页 ----
+            // v0.3.5：资料 tab 占位（批次 3 替换为 HekehuiHub 河科汇资料库）
+            composable(Routes.RESOURCES) {
+                Box(Modifier.padding(innerPadding)) {
+                    cn.edu.haust.campusassistant.ui.screen.ResourcesPlaceholder()
+                }
+            }
+
+            // ---- 充电桩一级 tab（v0.3.5 从二级页升为底栏独立入口）----
             composable(Routes.CHARGERS) {
                 Box(Modifier.padding(innerPadding)) {
                     ChargerListScreen(
-                        onBack = {
-                            if (chargerOpenKey != null) chargerOpenKey = null else nav.popBackStack()
-                        },
                         openKey = chargerOpenKey,
                         onOpenKey = { chargerOpenKey = it },
                         userLocation = userLocation,
@@ -848,10 +852,5 @@ private fun hasExistingUserData(prefs: UserPreferences): Boolean =
 /** 打开《河科大生存指北》—— 内置 WebView 不可用时退回系统浏览器。 */
 private fun openGuide(context: android.content.Context) {
     val url = "https://docs.qq.com/doc/DZlNsbmhTSXRuUURa"
-    runCatching {
-        context.startActivity(
-            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
-    }
+    cn.edu.haust.campusassistant.util.ExternalLinks.open(context, url)
 }
