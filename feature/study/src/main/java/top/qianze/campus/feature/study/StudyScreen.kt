@@ -2551,6 +2551,7 @@ private fun ChaoxingTabContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var webRequest by remember { mutableStateOf<ChaoxingWebPayload?>(null) }
+    var materialCourse by remember { mutableStateOf<ChaoxingCourse?>(null) }
 
     DashboardPanel(
         state = state,
@@ -2571,7 +2572,14 @@ private fun ChaoxingTabContent(
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 }
-                else -> webRequest = ChaoxingWebPayload(url, title.ifBlank { "学习通任务" }, downloadSubDir)
+                else -> {
+                    val selected = if (downloadSubDir.isNullOrBlank()) null else
+                        (state.chaoxing.courses + state.chaoxingExtraCourses).firstOrNull {
+                            ChaoxingParser.courseMaterialsUrl(it) == url
+                        }
+                    if (selected != null) materialCourse = selected
+                    else webRequest = ChaoxingWebPayload(url, title.ifBlank { "学习通任务" }, downloadSubDir)
+                }
             }
         },
         onLaunchApp = { launchChaoxingApp(context) },
@@ -2617,6 +2625,12 @@ private fun ChaoxingTabContent(
         onLoadActivities = { force -> scope.launch { repository.refreshChaoxingActivities(force) } },
         onLoadProgress = { force -> scope.launch { repository.refreshChaoxingProgress(force) } },
     )
+
+    materialCourse?.let { course ->
+        CourseMaterialsDialog(course, repository, onLogin = { materialCourse = null; onLogin() },
+            onOpenOfficialPage = { webRequest = ChaoxingWebPayload(it, course.courseName, course.courseName) },
+            onDismiss = { materialCourse = null })
+    }
 
     webRequest?.let { payload ->
         ChaoxingWebViewDialog(

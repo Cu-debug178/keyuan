@@ -1059,6 +1059,27 @@ private fun NoticeImage(
     var bitmap by remember(src) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var failed by remember(src) { mutableStateOf(false) }
     var loadingImage by remember(src) { mutableStateOf(true) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val media = top.qianze.campus.core.capability.CampusMedia
+    fun saveImage() {
+        val image = bitmap ?: return
+        scope.launch {
+            val saved = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val png = java.io.ByteArrayOutputStream()
+                    check(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, png))
+                    png.toByteArray().inputStream().use {
+                        media.savePicture(context, "校园通知-" + src.hashCode().toUInt() + ".png", "image/png", it)
+                    }
+                }.isSuccess
+            }
+            android.widget.Toast.makeText(context, if (saved) "已保存至相册" else "图片保存失败", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val requestSave = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { allowed -> if (allowed) saveImage() }
 
     LaunchedEffect(src, referer) {
         loadingImage = true
@@ -1102,14 +1123,18 @@ private fun NoticeImage(
             }
         }
         else -> {
-            androidx.compose.foundation.Image(
-                bitmap = bitmap!!.asImageBitmap(),
-                contentDescription = alt,
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(CCRadius.Thumb)),
-            )
+            Column {
+                androidx.compose.foundation.Image(
+                    bitmap = bitmap!!.asImageBitmap(),
+                    contentDescription = alt,
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(CCRadius.Thumb)),
+                )
+                TextButton({
+                    if (media.needsWritePermission(context)) requestSave.launch(media.LEGACY_STORAGE_PERMISSION)
+                    else saveImage()
+                }, Modifier.align(Alignment.End)) { Text("保存图片") }
+            }
         }
     }
 }

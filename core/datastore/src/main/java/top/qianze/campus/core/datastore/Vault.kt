@@ -81,6 +81,10 @@ class Vault(context: Context) {
                 KEY_CLASSROOM_TOKEN,
                 KEY_EAMS_META,
             ).forEach { prefs.remove(stringPreferencesKey(it)) }
+            CampusAccount.entries.forEach { realm ->
+                prefs.remove(stringPreferencesKey(realm.nameKey))
+                prefs.remove(stringPreferencesKey(realm.retryKey))
+            }
         }
     }
 

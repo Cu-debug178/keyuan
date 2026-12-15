@@ -645,6 +645,71 @@ class StudyRepository(
     }
 
     /** 刷新一次下载历史镜像（`AppPrefs` 是唯一真源；下载完成事件写回后调用）。 */
+    suspend fun courseMaterials(course: ChaoxingCourse, folderId: String, folderEnc: String): ChaoxingCourseMaterialsResult =
+        withContext(Dispatchers.IO) {
+            if (isExamSafeMode()) return@withContext ChaoxingCourseMaterialsResult(error = "考试安全模式已开启")
+            val url = ChaoxingParser.courseMaterialsUrl(course, folderId, folderEnc.ifBlank { course.enc })
+            try {
+                val response = http.get(url, mapOf("Referer" to ChaoxingParser.MOOC2_ORIGIN + "/"))
+                if (response.status == 401 || ChaoxingParser.isLoginUrl(response.finalUrl)) {
+                    return@withContext ChaoxingCourseMaterialsResult(authRequired = true)
+                }
+                require(response.status in 200..299)
+                val content = ChaoxingParser.parseMaterialsPage(response.body, course)
+                ChaoxingCourseMaterialsResult(
+                    loggedIn = true,
+                    courseId = course.courseId,
+                    clazzId = course.clazzId,
+                    folderId = folderId,
+                    items = content.items,
+                    fetchedAt = System.currentTimeMillis(),
+                    error = if (content.recognized) null else "未能识别课程资料页面",
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ChaoxingCourseMaterialsResult(error = "课程资料加载失败，请检查网络后再试")
+            }
+        }
+
+    suspend fun downloadCourseMaterial(context: android.content.Context, course: ChaoxingCourse, item: ChaoxingCourseMaterialItem):
+        ChaoxingDownloadRecord = withContext(Dispatchers.IO) {
+        check(!isExamSafeMode()) { "考试安全模式已开启" }
+        require(item.kind == "file")
+        var url = item.downloadUrl.ifBlank { ChaoxingParser.courseMaterialDownloadUrl(course, item.dataId) }
+        var referer = ChaoxingParser.MOOC2_ORIGIN + "/"
+        var fileName = item.name
+        if (item.objectId.matches(Regex("[a-fA-F0-9]{16,40}"))) {
+            runCatching {
+                val response = http.get("https://mooc1-1.chaoxing.com/ananas/status/" + item.objectId + "?flag=normal",
+                    mapOf("Referer" to referer))
+                val meta = Json.parseToJsonElement(response.body).jsonObject
+                val direct = sequenceOf("download", "pdf", "http").mapNotNull { key ->
+                    meta[key]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                }.firstOrNull()?.replaceFirst("http://", "https://")
+                if (direct != null) {
+                    val approved = top.qianze.campus.core.network.CampusDomainGuard.assertAllowed(direct)
+                    if (approved.host.endsWith(".chaoxing.com")) {
+                        url = approved.toString()
+                        fileName = meta["filename"]?.jsonPrimitive?.contentOrNull?.ifBlank { item.name } ?: item.name
+                        referer = "https://pan-yz.chaoxing.com/"
+                    }
+                }
+            }
+        }
+        var saved: top.qianze.campus.core.capability.CampusMedia.Saved? = null
+        http.download(url, referer) { mime, stream ->
+            saved = top.qianze.campus.core.capability.CampusMedia.saveDownload(context, fileName, course.courseName, mime, stream)
+        }
+        val file = checkNotNull(saved)
+        val record = ChaoxingDownloadRecord(
+            id = file.uri.toString(), fileName = file.name, courseName = course.courseName,
+            size = file.bytes, uri = file.uri.toString(), mimeType = file.mime, savedAt = System.currentTimeMillis(),
+        )
+        addChaoxingDownloadRecord(record)
+        record
+    }
+
     suspend fun reloadChaoxingDownloadHistory() = withContext(Dispatchers.IO) {
         val history = prefs.preferences.first().chaoxingDownloadHistory
         _state.update { it.copy(chaoxingDownloadHistory = history) }
@@ -883,6 +948,7 @@ class StudyRepository(
         http.cookieJar.clearHostSuffix("chaoxing.com")
         http.cookieJar.clearHostSuffix("xueyinonline.com")
         vault.write(Vault.KEY_CAMPUS_COOKIES, http.cookieJar.exportJson())
+        top.qianze.campus.core.datastore.CampusLoginMemory(vault).erase(top.qianze.campus.core.datastore.CampusAccount.CHAOXING)
         vault.write(Vault.KEY_CX_USER, null)
         vault.write(Vault.KEY_CX_PASS, null)
         snapshots.remove(KEY_CHAOXING)

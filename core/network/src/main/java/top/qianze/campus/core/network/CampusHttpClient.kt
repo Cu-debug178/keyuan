@@ -248,6 +248,22 @@ class CampusHttpClient internal constructor(
         }
     }
 
+    fun download(
+        rawUrl: String,
+        referer: String? = null,
+        write: (mime: String, stream: java.io.InputStream) -> Unit,
+    ) {
+        val headers = if (referer.isNullOrBlank()) emptyMap() else mapOf("Referer" to referer)
+        val req = request(rawUrl, headers).get().build()
+        follow(req, client).use { response ->
+            val mime = response.header("Content-Type").orEmpty().substringBefore(';').lowercase()
+            if (!response.isSuccessful || mime.startsWith("text/html") || response.body == null) {
+                throw IOException("该文件需要登录或无法下载")
+            }
+            response.body!!.byteStream().use { stream -> write(mime, stream) }
+        }
+    }
+
     fun postForm(
         rawUrl: String,
         fields: Map<String, String>,

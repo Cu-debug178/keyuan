@@ -69,6 +69,7 @@ class Campus : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val vault by lazy { Vault(this) }
+    val campusLogin by lazy { top.qianze.campus.core.datastore.CampusLoginMemory(vault) }
     val prefs by lazy { AppPrefs(this, top.qianze.campus.feature.notices.NoticeRegistry.COLLEGES.map { it.id }.toSet()) }
     val db by lazy { openSnapshots(this) }
     val noticeStore by lazy { openNoticeStore(this) }

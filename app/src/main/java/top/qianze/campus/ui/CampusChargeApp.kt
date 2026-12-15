@@ -160,6 +160,7 @@ fun CampusChargeApp() {
     /** C4：教室行点「定位」后要在首页地图选中并飞到该楼栋（`App.tsx:2611-2617` 的 mapFocusRoom）。 */
     var mapFocusRoom by remember { mutableStateOf<String?>(null) }
     var globalAuthTarget by remember { mutableStateOf<CampusAuthTarget?>(null) }
+    var silentCampusRecovery by remember { mutableStateOf(false) }
     var chargerOpenKey by remember { mutableStateOf<String?>(null) }
     /** N-09：首页单条通知点击后要在通知页直开的 key（`NoticeItem.key`）。 */
     var noticeOpenKey by remember { mutableStateOf<String?>(null) }
@@ -296,6 +297,23 @@ fun CampusChargeApp() {
         if (!isForeground || !networkAvailable) return@LaunchedEffect
         runCatching { application.study.refreshChaoxingOnResume(fromOnline = !wasOffline) }
         wasOffline = false
+    }
+
+    LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen,
+        studyState.eamsAuthRequired, studyState.chaoxingAuthRequired, userPrefs.chaoxingExamSafeMode) {
+        if (!isForeground || !networkAvailable || !onboardingInitialized || onboardingOpen || globalAuthTarget != null) return@LaunchedEffect
+        val account = top.qianze.campus.core.datastore.CampusAccount.SCHOOL
+        val chaoxing = top.qianze.campus.core.datastore.CampusAccount.CHAOXING
+        val target = when {
+            studyState.eamsAuthRequired && application.campusLogin.canRecover(account) -> CampusAuthTarget.EAMS
+            !userPrefs.chaoxingExamSafeMode && studyState.chaoxingAuthRequired &&
+                application.campusLogin.canRecover(chaoxing) -> CampusAuthTarget.CHAOXING
+            else -> null
+        }
+        if (target != null && globalAuthTarget == null) {
+            silentCampusRecovery = true
+            globalAuthTarget = target
+        }
     }
 
     // 课表 / 考试 / 学习通变化后自动重建推送排程
@@ -671,9 +689,12 @@ fun CampusChargeApp() {
         CampusWebAuthDialog(
             target = target,
             cookieJar = application.campusCookies,
-            onDismiss = { globalAuthTarget = null },
+            memory = application.campusLogin,
+            silentRecovery = silentCampusRecovery,
+            onDismiss = { globalAuthTarget = null; silentCampusRecovery = false },
             onAuthenticated = { classroomToken ->
                 globalAuthTarget = null
+                silentCampusRecovery = false
                 scope.launch {
                     when (target) {
                         CampusAuthTarget.EAMS -> {
