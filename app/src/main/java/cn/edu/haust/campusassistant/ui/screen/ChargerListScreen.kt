@@ -14,16 +14,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -31,7 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,11 +47,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -66,6 +71,7 @@ import cn.edu.haust.campusassistant.core.common.ChargeLiveIsland
 import cn.edu.haust.campusassistant.core.common.ChargeRows
 import cn.edu.haust.campusassistant.core.common.ChargeTrack
 import cn.edu.haust.campusassistant.core.design.component.CCIconButton
+import cn.edu.haust.campusassistant.core.design.component.CCCard
 import cn.edu.haust.campusassistant.core.design.component.CCEmpty
 import cn.edu.haust.campusassistant.core.design.component.CCPageHeader
 import cn.edu.haust.campusassistant.core.design.component.CCPrimaryButton
@@ -83,6 +89,7 @@ import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import cn.edu.haust.campusassistant.core.design.token.CCFontSize
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
+import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.ui.screen.home.CampusMapPois
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -105,10 +112,10 @@ import java.util.Locale
  * - 满载判定 `freePorts == 0`；`totalPorts == 0` 是「无口」不是满载；
  * - 设备统计以插口实时状态为准，绝不把不同设备的插口拍平。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChargerListScreen(
     onBack: () -> Unit,
-    onOpenMap: () -> Unit,
     only: Set<String>? = null,
     openKey: String? = null,
     onOpenKey: (String?) -> Unit = {},
@@ -492,194 +499,106 @@ fun ChargerListScreen(
     val freeSites = storeState.rows.count { it.freePorts > 0 }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        BackRow(if (only != null) "我的收藏" else "充电桩", onBack)
+        ChargeHeader(
+            title = if (only != null) "我的收藏" else "充电桩",
+            subtitle = "空闲 " + storeState.freePorts + " / " + storeState.totalPorts + " · " + rows.size + " 座站点",
+            onBack = onBack,
+            onRefresh = { scope.launch { app.chargeStore.refresh(); app.chargeStore.syncActions() } },
+            busy = storeState.loading,
+        )
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
+            contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 6.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // 缓存/过期提示（`ChargersPage.tsx` 的 cc-coverage）
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (isLocalCache) {
-                        InfoBanner(
-                            text = "${storeState.error ?: "网络刷新失败"}，当前显示本机离线缓存。",
-                            tone = CCColor.Charging,
-                        )
+                        InfoBanner((storeState.error ?: "网络刷新失败") + "，当前显示本机离线缓存。")
                     } else if (isBackendStale) {
-                        InfoBanner(
-                            text = "后端部分平台采集延迟，当前显示服务端上次同步数据。",
-                            tone = CCColor.Charging,
-                        )
+                        InfoBanner("后端部分平台采集延迟，当前显示服务端上次同步数据。")
                     } else if (storeState.error != null) {
-                        InfoBanner(text = storeState.error!!, tone = CCColor.Fault)
+                        InfoBanner(storeState.error!!)
                     }
 
-                    // 4 项概览（cc-kpi-grid）
+                    val subscriptionCount = subscriptions?.size ?: 0
+                    if (liveStatus.supported && subscriptionCount > 0 &&
+                        (!liveStatus.backgroundPollEnabled || !liveStatus.notificationsEnabled || !liveStatus.permissionGranted)
+                    ) {
+                        ChargeListBanner(CCIcons.Bell, "已订阅 $subscriptionCount 个空闲提醒 · 后台轮询未开启",
+                            "点此引导开启 15 分钟后台检测与通知权限，切出应用也能收到提醒",
+                            CCColor.Charging, { guide = GuideState.BackgroundPoll() })
+                    }
+                    val favoritesFree = resolvedRows.filter { it.freePorts > 0 && favorites?.contains(it.key) == true }
+                    if (favoritesFree.isNotEmpty()) {
+                        val names = favoritesFree.take(2).joinToString("、") { it.name }
+                        val more = if (favoritesFree.size > 2) " 等 " + favoritesFree.size + " 处" else ""
+                        ChargeListBanner(CCIcons.Bolt, "你收藏的站点现在有空闲",
+                            names + more + " · 共 " + favoritesFree.sumOf { it.freePorts } + " 个空闲口",
+                            CCColor.Available, { filter = "fav" })
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KpiCard("${storeState.rows.size}", "充电站", ink, grey, Modifier.weight(1f))
-                        KpiCard("${storeState.totalPorts}", "总接口", ink, grey, Modifier.weight(1f))
-                        KpiCard("${storeState.freePorts}", "空闲中", CCColor.Available, grey, Modifier.weight(1f))
-                        KpiCard("${storeState.chargingPorts}", "充电中", CCColor.Charging, grey, Modifier.weight(1f))
+                        KpiCard(storeState.rows.size.toString(), "充电站", ink, grey, Modifier.weight(1f))
+                        KpiCard(storeState.totalPorts.toString(), "总接口", ink, grey, Modifier.weight(1f))
+                        KpiCard(storeState.freePorts.toString(), "空闲中", CCColor.Available, CCColor.Available, Modifier.weight(1f))
+                        KpiCard(storeState.chargingPorts.toString(), "充电中", CCColor.Charging, CCColor.Charging, Modifier.weight(1f))
                     }
 
-                    // 遥测条（cc-telemetry）
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Box(
-                                Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isLocalCache) CCColor.Fault
-                                        else if (isBackendStale) CCColor.Charging
-                                        else CCColor.Available,
-                                    ),
-                            )
+                    val syncAccent = if (isLocalCache) CCColor.Fault else if (isBackendStale) CCColor.Charging else CCColor.Available
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically) {
+                            ChargePulse(syncAccent)
                             Text(
-                                text = if (isLocalCache) "本地离线缓存" else if (isBackendStale) "服务端缓存延迟" else "电桩遥测在线",
-                                fontSize = 12.sp,
-                                color = ink,
+                                if (isLocalCache) "本地离线缓存" else if (isBackendStale) "服务端缓存延迟" else "电桩遥测在线",
+                                fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
+                                color = if (dark) CCDarkColor.Slate else CCColor.Slate,
                             )
-                            if (syncClock.isNotEmpty()) {
-                                Text("· 更新于 $syncClock", fontSize = 11.sp, color = grey)
-                            }
-                            // 「N 秒前采集」（`ChargersPage.tsx:1603`）：仅服务端在线时展示，本地缓存没有 ageSec 语义
-                            if (!isLocalCache && storeState.ageSec != null) {
-                                Text("· ${storeState.ageSec}s 前采集", fontSize = 11.sp, color = grey)
-                            }
+                            if (syncClock.isNotEmpty()) Text("· 更新于 $syncClock", fontSize = 11.sp, color = grey)
+                            if (!isLocalCache) storeState.ageSec?.let { Text("· " + it + "s 前采集", fontSize = 11.sp, color = grey) }
                         }
-                        Text("${storeState.devices.size} 台设备", fontSize = 11.sp, color = grey)
+                        Text(storeState.devices.size.toString() + " 台设备", fontSize = 11.sp, color = grey)
                     }
 
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("搜索楼栋，如 乾园8 / 菁园") },
-                        leadingIcon = { Icon(CCIcons.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(CCRadius.Card),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    ChargeSearch(query) { query = it }
 
-                    // 筛选：收藏 / 全部 / 有空闲 / 四个运营商
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (only == null) {
-                            FilterChip(
-                                selected = filter == "fav",
-                                onClick = { filter = "fav" },
-                                // 计数徽章只在 >0 时出现（`ChargersPage.tsx:1631`），不显示「常用收藏 0」
-                                label = {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("常用收藏")
-                                        val favCount = favorites?.size ?: 0
-                                        if (favCount > 0) CountBadge("$favCount", orange = false)
-                                    }
-                                },
-                                leadingIcon = { Icon(CCIcons.Heart, contentDescription = null, modifier = Modifier.size(13.dp)) },
-                            )
-                        }
-                        FilterChip(
-                            selected = filter == "all",
-                            onClick = { filter = "all" },
-                            label = { Text("全部") },
-                        )
-                        FilterChip(
-                            selected = filter == "free",
-                            onClick = { filter = "free" },
-                            // 只在 >0 时显示橙色计数（`ChargersPage.tsx:1655`）
-                            label = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("有空闲")
-                                    if (freeSites > 0) CountBadge("$freeSites", orange = true)
-                                }
-                            },
-                        )
+                        if (only == null) ChargeChip("常用收藏", { filter = "fav" }, filter == "fav",
+                            icon = CCIcons.Heart, count = favorites?.size ?: 0, favorite = true)
+                        ChargeChip("全部", { filter = "all" }, filter == "all")
+                        ChargeChip("有空闲", { filter = "free" }, filter == "free", count = freeSites)
                         PROVIDER_CODES.forEach { code ->
-                            FilterChip(
-                                selected = filter == code,
-                                onClick = { filter = code },
-                                // 每个运营商带自己的语义圆点（`ChargersPage.tsx:1669`）
-                                label = {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(providerDot(code)),
-                                        )
-                                        Text(ChargeCore.providerLabel(code))
-                                    }
-                                },
-                            )
+                            ChargeChip(ChargeCore.providerLabel(code), { filter = code }, filter == code, dot = providerDot(code))
                         }
                     }
 
-                    // 排序（`cc-sort-row`）：排序段 + 定位测距 + 地图找桩 + 刷新
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
                         Text("排序", fontSize = 12.sp, color = grey)
-                        // 排序方式：参考端 `ChargersPage.tsx:1678` 的 LiquidSegmented（size=sm）
-                        CCSegmented(
-                            options = listOf(
-                                ChargeCore.SortMode.DISTANCE to "距离",
-                                ChargeCore.SortMode.FREE to "空闲数",
-                                ChargeCore.SortMode.ELAPSED to "已充时长",
-                            ),
-                            selected = sort,
-                            onSelect = { sort = it },
-                            modifier = Modifier.width(204.dp),
-                            size = CCSegmentSize.Sm,
+                        ChargeSegments(
+                            options = listOf(ChargeCore.SortMode.DISTANCE to "距离", ChargeCore.SortMode.FREE to "空闲数",
+                                ChargeCore.SortMode.ELAPSED to "已充时长"),
+                            current = sort,
+                            onChange = { sort = it },
+                            modifier = Modifier.weight(1f),
                         )
-                        // 「定位测距」按钮（`ChargersPage.tsx:1685-1698`）：调用方未提供时整块不渲染
                         if (onLocate != null) {
-                            FilterChip(
-                                selected = userLocation != null,
-                                onClick = onLocate,
-                                enabled = !locating,
-                                label = {
-                                    Text(
-                                        when {
-                                            locating -> "定位中…"
-                                            userLocation != null -> "已定位"
-                                            else -> "定位测距"
-                                        },
-                                    )
-                                },
-                                leadingIcon = { Icon(CCIcons.Pin, contentDescription = null, modifier = Modifier.size(13.dp)) },
-                            )
-                        }
-                        TextButton(onClick = onOpenMap) {
-                            Icon(CCIcons.Map, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("地图找桩")
-                        }
-                        TextButton(
-                            onClick = { scope.launch { app.chargeStore.refresh(); app.chargeStore.syncActions() } },
-                            enabled = !storeState.loading,
-                        ) {
-                            Icon(CCIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(if (storeState.loading) "刷新中" else "刷新")
+                            ChargeChip(if (locating) "定位中…" else if (userLocation != null) "已定位" else "定位测距",
+                                onLocate, selected = userLocation != null, enabled = !locating, icon = CCIcons.Pin)
                         }
                     }
 
                     when {
                         storeState.loading && storeState.rows.isEmpty() -> LoadingSkeleton()
-                        storeState.rows.isEmpty() -> CCEmpty(
-                            title = if (only != null) "还没有收藏充电楼栋" else "没有匹配的楼栋",
-                            sub = if (only != null) "进入任意楼栋详情点击「收藏站点」，方便下次一键查看。" else "换个关键词或筛选条件试试。",
-                            icon = CCIcons.Bolt,
+                        only == null && filter == "fav" && favorites == null -> CCEmpty(
+                            title = "收藏暂未同步",
+                            sub = "请点击右上角刷新重试。",
+                            icon = CCIcons.Heart,
                         )
                         rows.isEmpty() -> CCEmpty(
                             title = "没有匹配的楼栋",
@@ -856,34 +775,50 @@ private fun ChargeStationCard(
                     }
                 }
             }
+            val footBorder = if (dark) CCDarkColor.Hairline else CCColor.Hairline
+            val favBg = CCColor.Charging.copy(alpha = 0.10f)
+            val subBg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint
+            // `.cc-station-foot`：顶部 1px hairline；底色 chip 36% 混白；两等分按钮间 1px 分隔
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(width = 0.dp, color = Color.Transparent)
-                    .background(if (dark) CCDarkColor.ChipGround.copy(alpha = 0.4f) else CCColor.Chip.copy(alpha = 0.35f)),
+                    .background(if (dark) CCDarkColor.Chip.copy(alpha = 0.55f) else CCColor.Chip.copy(alpha = 0.36f)),
             ) {
-                FootButton(
-                    label = if (!favReady) "收藏未同步" else if (isFav) "已收藏" else "收藏站点",
-                    active = isFav,
-                    enabled = !busy && favReady,
-                    icon = CCIcons.Heart,
-                    modifier = Modifier.weight(1f),
-                    onClick = onToggleFavorite,
-                )
-                Box(Modifier.width(1.dp).height(40.dp).background(if (dark) CCDarkColor.Hairline else CCColor.Hairline))
-                FootButton(
-                    label = when {
-                        notifyDisabled -> "提醒未启用"
-                        !subReady -> "提醒未同步"
-                        isSubscribed -> "已订阅提醒"
-                        else -> "空闲了提醒我一次"
-                    },
-                    active = isSubscribed,
-                    enabled = !busy && subReady && !notifyDisabled,
-                    icon = CCIcons.Bell,
-                    modifier = Modifier.weight(1f),
-                    onClick = onToggleSubscribe,
-                )
+                Box(Modifier.fillMaxWidth().height(1.dp).background(footBorder))
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (dark) CCDarkColor.Chip.copy(alpha = 0.55f) else CCColor.Chip.copy(alpha = 0.36f)),
+            ) {
+                Box(Modifier.weight(1f).background(if (isFav) favBg else Color.Transparent)) {
+                    FootButton(
+                        label = if (!favReady) "收藏未同步" else if (isFav) "已收藏" else "收藏站点",
+                        active = isFav,
+                        enabled = !busy && favReady,
+                        icon = CCIcons.Heart,
+                        modifier = Modifier.fillMaxWidth(),
+                        activeColor = CCColor.Charging,
+                        onClick = onToggleFavorite,
+                    )
+                }
+                Box(Modifier.width(1.dp).height(42.dp).background(footBorder))
+                Box(Modifier.weight(1f).background(if (isSubscribed) subBg else Color.Transparent)) {
+                    FootButton(
+                        label = when {
+                            notifyDisabled -> "提醒未启用"
+                            !subReady -> "提醒未同步"
+                            isSubscribed -> "已订阅提醒"
+                            else -> "空闲了提醒我一次"
+                        },
+                        active = isSubscribed,
+                        enabled = !busy && subReady && !notifyDisabled,
+                        icon = CCIcons.Bell,
+                        modifier = Modifier.fillMaxWidth(),
+                        activeColor = if (dark) CCDarkColor.Iris else CCColor.Iris,
+                        onClick = onToggleSubscribe,
+                    )
+                }
             }
         }
     }
@@ -902,6 +837,7 @@ data class ChargeBackendDetail(
     val generatedAt: String?,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun StationDetailScreenV2(
     row: ChargeRows.Row,
@@ -923,6 +859,7 @@ private fun StationDetailScreenV2(
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val slate = if (dark) CCDarkColor.Slate else CCColor.Slate
     val devices = detail?.devices.orEmpty()
     val groups = remember(devices) { ChargeRows.deviceGroups(devices) }
     val connectors = remember(devices) {
@@ -948,113 +885,141 @@ private fun StationDetailScreenV2(
     } else {
         maxOf(0, totalPorts - freeTotal - chargingTotal)
     }
+    val jumpName = row.jumpName?.takeIf { it.isNotBlank() } ?: "对应小程序"
+    val wxAppId = row.jumpAppId?.takeIf { it.isNotBlank() }.orEmpty()
 
     Column(modifier = Modifier.fillMaxSize()) {
         // 页头全宽出血，内部自带 16dp 横向内边距（见 CCPageHeader）
         CCPageHeader(
             title = row.name,
-            subtitle = "${row.providerName} · ${row.distanceText}",
+            subtitle = buildString {
+                append(row.providerName)
+                row.zoneLabel?.let { append(" · ").append(it) }
+                append(" · ").append(row.distanceText)
+            },
             onBack = onBack,
             onRefresh = onRefresh,
+            refreshBusy = loading,
         )
         LazyColumn(
-            contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
+            contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 6.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
         ) {
+            // ── cc-site-summary ────────────────────────────────────────
             item {
-                SolidCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CCCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 15.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
                                 ProviderTag(row.provider)
                                 if (row.provider == "isfdz") MetaPill("快充兼容")
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Icon(CCIcons.Pin, contentDescription = null, modifier = Modifier.size(12.dp), tint = grey)
-                                Text(row.distanceText, fontSize = 11.sp, color = grey)
+                                Text(row.distanceText, fontSize = 12.sp, color = grey)
                             }
                         }
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(CCRadius.Thumb))
+                                .background(if (dark) CCDarkColor.Ground else CCColor.Ground)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("${groups.size} 台设备 · 共 $totalPorts 个充电口", fontSize = 12.sp, color = grey)
+                            Text("${groups.size.takeIf { it > 0 } ?: row.deviceCount} 台设备 · 共 $totalPorts 个充电口",
+                                fontSize = 12.sp, color = slate)
                             detail?.generatedAt?.let { Text("更新于 ${clockOf(it)}", fontSize = 11.sp, color = grey) }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SiteKpi("$freeTotal", "空闲可用", CCColor.Available, CCColor.Available.copy(alpha = 0.11f), Modifier.weight(1f))
-                            SiteKpi("$chargingTotal", "正在充电", CCColor.Charging, CCColor.Charging.copy(alpha = 0.11f), Modifier.weight(1f))
-                            SiteKpi("$offlineFaultTotal", "故障/离线", CCColor.Offline, if (dark) CCDarkColor.Chip else CCColor.Chip, Modifier.weight(1f))
+                            SiteKpi("$freeTotal", "空闲可用", CCColor.Available,
+                                CCColor.Available.copy(alpha = 0.11f), Modifier.weight(1f))
+                            SiteKpi("$chargingTotal", "正在充电", CCColor.Charging,
+                                CCColor.Charging.copy(alpha = 0.11f), Modifier.weight(1f))
+                            SiteKpi("$offlineFaultTotal", "故障/离线", CCColor.Offline,
+                                if (dark) CCDarkColor.Chip else CCColor.Chip, Modifier.weight(1f))
                         }
                     }
                 }
             }
-            item {
-                if (error.isNotEmpty()) {
-                    InfoBanner(text = error, tone = CCColor.Fault)
-                } else if (loading && detail == null) {
-                    InfoBanner(text = "正在获取实时插口数据…", tone = CCThemeColor.iris)
-                } else if (connectors.notice.isNotEmpty()) {
-                    InfoBanner(text = connectors.notice, tone = CCThemeColor.iris)
+            // ── coverage / 加载提示 ────────────────────────────────────
+            if (error.isNotEmpty() || connectors.notice.isNotEmpty()) {
+                item {
+                    InfoBanner(
+                        text = when {
+                            error.isNotEmpty() -> "$error。当前显示${if (detail != null) "上次详情" else "列表统计"}，请刷新重试。"
+                            else -> connectors.notice
+                        },
+                    )
                 }
             }
+            if (loading && detail == null) {
+                item {
+                    Text("正在获取实时插口数据…", fontSize = 11.sp, color = grey,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        textAlign = TextAlign.Center)
+                }
+            }
+            // ── cc-actions（必须 wrap，不能横向截断，app.css:4333）────
             item {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    FilterChip(
-                        selected = isFav,
-                        onClick = onToggleFavorite,
-                        enabled = !busy && favorites != null,
-                        label = { Text(if (!isFav) "收藏楼栋" else "已收藏") },
-                        leadingIcon = { Icon(CCIcons.Heart, contentDescription = null, modifier = Modifier.size(13.dp)) },
-                    )
-                    FilterChip(
-                        selected = isSub,
-                        onClick = onToggleSubscribe,
-                        enabled = !busy && subscriptions != null && !notifyDisabled,
-                        label = {
-                            Text(
-                                when {
-                                    notifyDisabled -> "提醒未启用"
-                                    subscriptions == null -> "提醒未同步"
-                                    isSub -> "已订阅提醒"
-                                    else -> "空了提醒我一次"
-                                },
-                            )
+                    ChargeChip(
+                        label = when {
+                            favorites == null -> "收藏未同步"
+                            isFav -> "已收藏"
+                            else -> "收藏楼栋"
                         },
-                        leadingIcon = { Icon(CCIcons.Bell, contentDescription = null, modifier = Modifier.size(13.dp)) },
+                        onClick = onToggleFavorite,
+                        selected = isFav,
+                        enabled = !busy && favorites != null,
+                        icon = CCIcons.Heart,
+                        favorite = true,
                     )
-                    TextButton(onClick = {
-                        val text = "${row.rawName}（${row.providerName}）${row.stationIds.joinToString(" / ")}"
-                        context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("充电站点", text))
-                        toast("已复制楼栋与设备号")
-                    }) {
-                        Icon(CCIcons.Copy, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("复制楼栋与设备号")
-                    }
-                    // 导航按钮无条件渲染（`ChargersPage.tsx:867-868`）：无坐标时内部走关键词搜索兜底
-                    TextButton(onClick = { navigateStation(context, row, amap = true) }) {
-                        Icon(Icons.Filled.Navigation, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("高德步行导航")
-                    }
-                    TextButton(onClick = { navigateStation(context, row, amap = false) }) { Text("百度步行导航") }
+                    ChargeChip(
+                        label = when {
+                            notifyDisabled -> "提醒未启用"
+                            subscriptions == null -> "提醒未同步"
+                            isSub -> "已订阅提醒"
+                            else -> "空了提醒我一次"
+                        },
+                        onClick = onToggleSubscribe,
+                        selected = isSub,
+                        enabled = !busy && subscriptions != null && !notifyDisabled,
+                        icon = CCIcons.Bell,
+                    )
+                    ChargeChip(
+                        label = "复制楼栋与设备号",
+                        onClick = {
+                            val text = "${row.rawName}（${row.providerName}）${row.stationIds.joinToString(" / ")}"
+                            context.getSystemService(ClipboardManager::class.java)
+                                .setPrimaryClip(ClipData.newPlainText("充电站点", text))
+                            toast("已复制楼栋与设备号")
+                        },
+                        icon = CCIcons.Copy,
+                    )
+                    ChargeChip("高德步行导航", { navigateStation(context, row, amap = true) })
+                    ChargeChip("百度步行导航", { navigateStation(context, row, amap = false) })
                 }
             }
             if (connectors.connectors.isNotEmpty()) {
+                // ── cc-legend ────────────────────────────────────────
                 item {
-                    SolidCard(modifier = Modifier.fillMaxWidth()) {
+                    CCCard(modifier = Modifier.fillMaxWidth()) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             LegendDot(CCColor.Available, "空闲 (可扫码)")
                             LegendDot(CCColor.Charging, "占用中 · 柱高=时长")
@@ -1087,43 +1052,35 @@ private fun StationDetailScreenV2(
                             "故障 ${counts["FAULT"] ?: 0} · 离线 ${counts["OFFLINE"] ?: 0} · 点击任意插口查看 12 小时进度与单口提醒",
                         fontSize = 11.sp,
                         color = grey,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
+            // ── cc-jump-card ───────────────────────────────────────────
             item {
-                SolidCard(modifier = Modifier.fillMaxWidth()) {
+                CCCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
-                        modifier = Modifier.padding(14.dp).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 15.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("去扫码充电", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = ink)
                             Text(
-                                // 参考端无引号（`ChargersPage.tsx:928`）
-                                "在 ${row.jumpName ?: "对应小程序"} 小程序扫码",
+                                "在 $jumpName 小程序扫码",
                                 fontSize = 11.sp,
                                 color = grey,
                                 modifier = Modifier.padding(top = 3.dp),
                             )
                         }
-                        row.jumpAppId?.takeIf { it.isNotBlank() }?.let { appId ->
-                            TextButton(onClick = {
-                                val uri = android.net.Uri.parse("weixin://dl/business/?appid=$appId")
-                                runCatching {
-                                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
-                                }.onFailure { toast("请在微信内搜索「${row.jumpName ?: "对应小程序"}」并扫码") }
-                            }) {
-                                Icon(CCIcons.External, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("打开小程序")
-                            }
-                        } ?: Text(
-                            // 兜底也要显示真实小程序名（`ChargersPage.tsx:934`）
-                            "请到 ${row.jumpName ?: "对应小程序"} 小程序扫码",
-                            fontSize = 11.sp,
-                            color = grey,
-                        )
+                        if (wxAppId.isNotEmpty()) {
+                            ChargeChip("打开小程序", {
+                                openMiniProgram(context, wxAppId, jumpName, toast)
+                            }, icon = CCIcons.External)
+                        } else {
+                            Text("请到 $jumpName 小程序扫码", fontSize = 11.sp, color = grey)
+                        }
                     }
                 }
             }
@@ -1167,6 +1124,16 @@ private fun navigateStation(context: android.content.Context, row: ChargeRows.Ro
     }
 }
 
+/** 打开对应小程序（`ChargersPage.tsx:731-744`）：无 appId / 打不开时提示到微信内搜索扫码。 */
+private fun openMiniProgram(context: android.content.Context, appId: String, jumpName: String, toast: (String) -> Unit) {
+    val uri = Uri.parse("weixin://dl/business/?appid=$appId")
+    val opened = runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+        true
+    }.getOrDefault(false)
+    if (!opened) toast("请在微信内搜索「$jumpName」并扫码")
+}
+
 /**
  * 设备卡（`PortBarGrid`）：每台设备一张，插口柱按实时状态着色，
  * 柱高 = 已充时长 / 12h（充电中），空闲/故障/离线满格或标记。
@@ -1176,22 +1143,23 @@ private fun DevicePortCard(device: ChargeRows.DeviceGroup, onOpenPort: (String, 
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val track = if (dark) CCDarkColor.Chip else CCColor.Chip
+    val track = if (dark) CCDarkColor.ChipGround else CCColor.ChipGround
     val compact = device.connectors.size < 6
-    SolidCard(modifier = Modifier.fillMaxWidth()) {
+    CCCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 12.dp)) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(device.stationId, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ink)
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(device.stationId, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ink,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     device.zone?.let { MetaPill(if (it == "north") "北侧区" else if (it == "south") "南侧区" else it) }
                 }
                 Surface(
-                    color = if (device.free > 0) CCColor.Available.copy(alpha = 0.13f) else track,
-                    shape = RoundedCornerShape(CCRadius.Full),
+                    color = if (device.free > 0) CCColor.Available.copy(alpha = 0.13f) else (if (dark) CCDarkColor.Chip else CCColor.Chip),
+                    shape = RoundedCornerShape(6.dp),
                 ) {
                     Text(
                         device.badge,
@@ -1202,40 +1170,40 @@ private fun DevicePortCard(device: ChargeRows.DeviceGroup, onOpenPort: (String, 
                     )
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            // 固定 5/6 列网格：用普通 Row 分行而不是 `LazyVerticalGrid`。
-            // 卡片本身位于外层 `LazyColumn` 的 item 内，嵌套 Lazy 组件会收到
-            // 无限高度约束并抛 `IllegalStateException`（实测 API 37 必崩）。
-            // 行数固定、每行 ≤6 个，`chunked` 的开销可以忽略。
-            val columns = if (compact) 5 else 6
-            device.connectors.chunked(columns).forEach { line ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    line.forEach { c ->
-                        Box(Modifier.weight(1f)) {
-                            PortColumn(
-                                connector = c,
-                                track = track,
-                                onOpen = { onOpenPort(device.stationId, c.connectorId) },
-                            )
+            // `.cc-port-grid`：ground 底 + 1px hairline 边框 + 圆角 13 + padding 10/8；
+            // 默认 10 列（compact 5 列），gap 8px 4px。卡片位于外层 LazyColumn，不能嵌套 Lazy 网格。
+            val columns = if (compact) 5 else 10
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(CCRadius.Picture))
+                    .background(if (dark) CCDarkColor.Ground else CCColor.Ground)
+                    .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, RoundedCornerShape(CCRadius.Picture))
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                device.connectors.chunked(columns).forEach { line ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        line.forEach { c ->
+                            Box(Modifier.weight(1f)) {
+                                PortColumn(connector = c, track = track, onOpen = { onOpenPort(device.stationId, c.connectorId) })
+                            }
                         }
+                        repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
                     }
-                    // 末行不足一列时补空位，保证列宽一致
-                    repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
                 }
-                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(2.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 9.dp, start = 2.dp, end = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(CCIcons.Clock, contentDescription = null, modifier = Modifier.size(12.dp), tint = grey)
-                    Text(device.footText(), fontSize = 11.sp, color = grey)
+                    Text(device.footText(), fontSize = 11.sp, color = grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 val rec = device.recommend()
                 if (rec.isNotEmpty()) {
@@ -1265,9 +1233,10 @@ private fun PortColumn(
         else -> 1f
     }
     val label = ChargeCore.pinLabel(connector.connectorId)
-    androidx.compose.foundation.layout.Column(
+    Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
             .clickableNoRipple(onClick = onOpen)
             .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1275,9 +1244,9 @@ private fun PortColumn(
     ) {
         Box(
             modifier = Modifier
-                .width(26.dp)
+                .width(18.dp)
                 .height(44.dp)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(5.dp))
                 .background(track),
             contentAlignment = Alignment.BottomCenter,
         ) {
@@ -1285,26 +1254,30 @@ private fun PortColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(fill.coerceIn(0.08f, 1f))
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(4.dp))
                     .background(color),
-            )
-            if (status == "FAULT") {
-                Text("!", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            } else if (status == "OFFLINE") {
-                Text("×", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                contentAlignment = Alignment.Center,
+            ) {
+                if (status == "FAULT") {
+                    Text("!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                } else if (status == "OFFLINE") {
+                    Text("×", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
         Text(
             label,
-            fontSize = 11.sp,
-            fontWeight = if (status == "AVAILABLE") FontWeight.Bold else FontWeight.Medium,
-            color = if (status == "AVAILABLE") CCColor.Available else if (status == "CHARGING") CCColor.Charging else CCColor.Grey,
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            fontWeight = if (status == "AVAILABLE") FontWeight.Bold else FontWeight.Normal,
+            color = if (status == "AVAILABLE") CCColor.Available else CCColor.Grey,
+            maxLines = 1,
         )
     }
 }
 
 // ══════════════════════════════════════════════════════════════════════════
-//  单口详情（`PortDetailView`）
+//  单口详情（`PortDetailView`，ChargersPage.tsx:285-618）
 // ══════════════════════════════════════════════════════════════════════════
 
 @Composable
@@ -1327,10 +1300,20 @@ private fun PortDetailScreenV2(
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val track = if (dark) CCDarkColor.Chip else CCColor.Chip
+    val slate = if (dark) CCDarkColor.Slate else CCColor.Slate
+    val ground = if (dark) CCDarkColor.Ground else CCColor.Ground
+    val chip = if (dark) CCDarkColor.Chip else CCColor.Chip
+    val hairline = if (dark) CCDarkColor.Hairline else CCColor.Hairline
     val status = ChargeCore.normalizeStatus(connector.status)
+    val isFree = status == "AVAILABLE"
+    val isCharging = status == "CHARGING"
     val portNo = ChargeCore.pinLabel(connector.connectorId)
-    val charge = ChargeCore.describeCharge(connector.elapsedMinutes)
+    // describeCharge 缺 elapsedMinutes 时回退 chargingSince（参考端 charge-core.ts:199-234）
+    val charge = ChargeCore.describeCharge(
+        connector.elapsedMinutes,
+        chargingSinceMillis = ChargeCore.parseChargingSinceMillis(connector.chargingSince),
+    )
+    val sinceClock = ChargeCore.chargingSinceClock(connector.chargingSince)
     val portKey = ChargeCore.notifyPortKeyOf(row.provider, deviceId, connector.connectorId)
     val isPortSubscribed = portKey.isNotEmpty() && subscriptions?.containsKey(portKey) == true
     val isLive = liveStatus.liveActive && ChargeLiveIsland.isSameTarget(
@@ -1338,20 +1321,22 @@ private fun PortDetailScreenV2(
         appTarget(deviceId, connector.connectorId, row),
     )
     val liveSupported = liveStatus.supported
-    val needNotif = liveStatus.supported && (!liveStatus.notificationsEnabled || !liveStatus.permissionGranted)
-    val needPromoted = liveStatus.supported && liveStatus.sdkInt >= 36 && !liveStatus.promotedAllowed
-    val color = when (status) {
+    val needPromoted = liveSupported && liveStatus.sdkInt >= 36 && !liveStatus.promotedAllowed
+    val statusLabel = ChargeCore.STATUS_LABELS[status] ?: "未知"
+    val statusColor = when (status) {
         "AVAILABLE" -> CCColor.Available
         "CHARGING" -> CCColor.Charging
         "FAULT" -> CCColor.Fault
         "OFFLINE" -> CCColor.Offline
         else -> CCColor.Unknown
     }
+    val jumpName = row.jumpName?.takeIf { it.isNotBlank() } ?: "对应小程序"
+    val hasWxAppId = !row.jumpAppId.isNullOrBlank()
 
     Column(modifier = Modifier.fillMaxSize()) {
         // 页头全宽出血，内部自带 16dp 横向内边距（见 CCPageHeader）
         CCPageHeader(
-            title = if (status == "AVAILABLE") "空闲可用" else if (status == "CHARGING") "充电详情" else "插口详情",
+            title = if (isFree) "空闲可用" else if (isCharging) "充电详情" else "插口详情",
             subtitle = "$deviceId · $portNo 号口",
             onBack = onBack,
             onRefresh = onRefresh,
@@ -1360,228 +1345,296 @@ private fun PortDetailScreenV2(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = CCSpace.Side, vertical = 8.dp),
+                .padding(horizontal = CCSpace.Side)
+                .padding(top = 6.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
         ) {
-            SolidCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("$deviceId · $portNo 号口", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = ink)
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Box(Modifier.size(6.dp).clip(CircleShape).background(color))
-                                Text("${row.providerName} · ${row.name}", fontSize = 12.sp, color = grey)
-                            }
-                        }
-                        Surface(color = color.copy(alpha = 0.12f), shape = RoundedCornerShape(CCRadius.Full)) {
-                            Row(
-                                Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Box(Modifier.size(7.dp).clip(CircleShape).background(color))
-                                Text(ChargeCore.STATUS_LABELS[status] ?: "未知", fontSize = 13.sp, color = color, fontWeight = FontWeight.SemiBold)
-                            }
+            // ── cc-port-strip ─────────────────────────────────────────
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ChargeStatusPill("校园充电实时同步", chip, slate, dot = CCColor.Available, pulse = true)
+                val pillBg = when (status) {
+                    "AVAILABLE" -> CCColor.Available.copy(alpha = 0.13f)
+                    "CHARGING" -> CCColor.Charging.copy(alpha = 0.13f)
+                    "FAULT" -> CCColor.Fault.copy(alpha = 0.13f)
+                    else -> chip
+                }
+                val pillFg = when (status) {
+                    "AVAILABLE", "CHARGING", "FAULT" -> statusColor
+                    else -> CCColor.Offline
+                }
+                ChargeStatusPill(statusLabel, pillBg, pillFg, dot = statusColor)
+            }
+
+            // ── cc-port-hero：整页只有这一张 hero 卡（ChargersPage.tsx:422-609）──
+            CCCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("$deviceId · $portNo 号口", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = ink)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(statusColor))
+                            Text("${row.providerName} · ${row.name}", fontSize = 12.sp, color = grey)
                         }
                     }
 
-                    if (status == "AVAILABLE") {
-                        Surface(
-                            color = CCColor.Available.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(CCRadius.Thumb),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("空闲可用", color = CCThemeColor.availableText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("插枪后扫码启动", color = CCThemeColor.availableText, fontSize = 12.sp)
+                    // ── cc-state-box ──────────────────────────────────────
+                    when {
+                        isFree -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(CCRadius.Tile))
+                                    .background(CCColor.Available.copy(alpha = 0.10f))
+                                    .padding(14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(
+                                        Modifier.size(14.dp).background(CCColor.Available.copy(alpha = .22f), CircleShape),
+                                        contentAlignment = Alignment.Center,
+                                    ) { Box(Modifier.size(8.dp).background(CCColor.Available, CircleShape)) }
+                                    Text("空闲可用", color = CCColor.Available, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                }
+                                MetaPill("插枪后扫码启动")
                             }
                         }
-                    } else if (status == "CHARGING") {
-                        Surface(
-                            color = CCColor.Charging.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(CCRadius.Thumb),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        isCharging -> {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(CCRadius.Tile))
+                                    .background(ground)
+                                    .border(1.dp, hairline, RoundedCornerShape(CCRadius.Tile))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("正在充电中", color = CCThemeColor.chargingText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                    Text(charge.elapsed, color = CCThemeColor.chargingText, fontSize = 12.sp)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Box(Modifier.size(8.dp).clip(CircleShape).background(CCColor.Charging))
+                                        Text("正在充电中", color = ink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    }
+                                    Box(
+                                        Modifier.clip(CircleShape).background(chip).padding(horizontal = 9.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(if (charge.minutes != null) charge.elapsed else "时长未知",
+                                            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                                    }
                                 }
-                                Row(verticalAlignment = Alignment.Bottom) {
+                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        charge.elapsed,
-                                        fontSize = 34.sp,
-                                        fontWeight = FontWeight.Black,
-                                        color = if (charge.overtime) CCThemeColor.faultText else ink,
+                                        if (charge.minutes != null) charge.elapsed else "时长未知",
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (charge.overtime) CCColor.Fault else CCColor.Available,
                                     )
-                                    Text(" / 12 小时", fontSize = 13.sp, color = grey)
+                                    Text("/ 12 小时", fontSize = 12.sp, color = grey, modifier = Modifier.padding(bottom = 2.dp))
                                 }
                                 Text(
                                     charge.sub,
                                     fontSize = 12.sp,
-                                    color = if (charge.overtime) CCThemeColor.faultText else CCThemeColor.chargingText,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (charge.overtime) CCColor.Fault else CCColor.Available,
                                 )
-                                OccTrack(percent = ChargeCore.capProgress(connector.elapsedMinutes).toInt(), tone = if (charge.overtime) "full" else "charging", track = track)
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                OccTrack(
+                                    percent = charge.percent,
+                                    tone = if (charge.overtime) "full" else "free",
+                                    track = if (dark) CCDarkColor.ChipGround else CCColor.ChipGround,
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("已走 ${charge.percent}%（按预计 12 小时算）", fontSize = 11.sp, color = grey)
                                     Text("预计最多充 12 小时", fontSize = 11.sp, color = grey)
                                 }
                             }
                         }
-                    } else {
-                        Surface(
-                            color = color.copy(alpha = 0.12f),
-                            shape = RoundedCornerShape(CCRadius.Thumb),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                "${ChargeCore.STATUS_LABELS[status] ?: "未知"} · 暂不可用",
-                                color = color,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                modifier = Modifier.padding(12.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            SolidCard(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.padding(14.dp).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (isPortSubscribed) "已盯着这个充电口" else "这个口空了提醒我一次",
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            color = ink,
-                        )
-                        Text(
-                            if (isPortSubscribed) "该插口变为可用时会发应用内通知" else "单口空闲监测 · 实时同步至自建后端",
-                            fontSize = 11.sp,
-                            color = grey,
-                        )
-                    }
-                    FilterChip(
-                        selected = isPortSubscribed,
-                        onClick = onTogglePortNotify,
-                        enabled = !notifyDisabled && subscriptions != null && portKey.isNotEmpty(),
-                        label = {
-                            Text(
-                                when {
-                                    notifyDisabled -> "提醒未启用"
-                                    subscriptions == null -> "未同步"
-                                    isPortSubscribed -> "取消提醒"
-                                    else -> "提醒我一次"
-                                },
-                            )
-                        },
-                        leadingIcon = { Icon(CCIcons.Bell, contentDescription = null, modifier = Modifier.size(13.dp)) },
-                    )
-                }
-            }
-
-            if (liveSupported) {
-                SolidCard(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier.padding(14.dp).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (isLive) "灵动岛充电实况运行中" else "灵动岛实况跟踪",
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                color = ink,
-                            )
-                            Text(ChargeLiveIsland.liveHint(liveStatus, isLive), fontSize = 11.sp, color = grey)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (isLive && needPromoted) {
-                                // 接上父级的「胶囊权限」引导（`ChargersPage.tsx:545-553`）
-                                TextButton(onClick = onOpenPromotedGuide, enabled = !liveBusy) { Text("胶囊权限", fontSize = 12.sp) }
+                        else -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(CCRadius.Tile))
+                                    .background(chip)
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(Modifier.size(8.dp).clip(CircleShape).background(statusColor))
+                                Text("$statusLabel · 暂不可用", color = slate, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                             }
-                            FilterChip(
-                                selected = isLive,
-                                enabled = !liveBusy,
-                                onClick = onToggleLive,
-                                label = { Text(ChargeLiveIsland.liveToggleLabel(liveStatus, isLive, liveBusy)) },
-                                leadingIcon = { Icon(CCIcons.Bolt, contentDescription = null, modifier = Modifier.size(13.dp)) },
-                            )
                         }
+                    }
+
+                    // ── cc-port-notify（单口提醒）─────────────────────────
+                    NotifyRow(
+                        title = if (isPortSubscribed) "已盯着这个充电口" else "这个口空了提醒我一次",
+                        hint = if (isPortSubscribed) "该插口变为可用时会发应用内通知" else "单口空闲监测 · 实时同步至自建后端",
+                    ) {
+                        val label = when {
+                            notifyDisabled -> "提醒未启用"
+                            subscriptions == null -> "未同步"
+                            isPortSubscribed -> "取消提醒"
+                            else -> "提醒我一次"
+                        }
+                        ChargeChip(
+                            label = label,
+                            onClick = onTogglePortNotify,
+                            selected = isPortSubscribed,
+                            enabled = !notifyDisabled && subscriptions != null && portKey.isNotEmpty(),
+                            icon = CCIcons.Bell,
+                        )
+                    }
+
+                    // ── cc-port-notify（灵动岛；仅设备支持时）─────────────
+                    if (liveSupported) {
+                        NotifyRow(
+                            title = if (isLive) "灵动岛充电实况运行中" else "灵动岛实况跟踪",
+                            hint = ChargeLiveIsland.liveHint(liveStatus, isLive),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (isLive && needPromoted) {
+                                    ChargeChip("胶囊权限", onOpenPromotedGuide, enabled = !liveBusy)
+                                }
+                                ChargeChip(
+                                    label = ChargeLiveIsland.liveToggleLabel(liveStatus, isLive, liveBusy),
+                                    onClick = onToggleLive,
+                                    selected = isLive,
+                                    enabled = !liveBusy,
+                                    icon = CCIcons.Bolt,
+                                )
+                            }
+                        }
+                    }
+
+                    // ── cc-telemetry-grid：两张 metric-box ────────────────
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MetricBox(
+                            title = "实时功率",
+                            value = connector.power?.let { "${it.toInt()}" } ?: "—",
+                            unit = "W",
+                            hint = if (connector.power != null) "平台实时回传" else "平台未提供实时功率",
+                            modifier = Modifier.weight(1f),
+                        )
+                        MetricBox(
+                            title = "起充参考",
+                            value = sinceClock.ifEmpty { statusLabel },
+                            unit = "",
+                            hint = if (sinceClock.isNotEmpty()) "采集器记录起充时刻" else "以现场设备指示灯为准",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    // ── cc-kv-list ────────────────────────────────────────
+                    ChargeInset(
+                        modifier = Modifier.fillMaxWidth(),
+                        roundness = CCRadius.Picture,
+                        color = ground,
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                        gap = 0.dp,
+                    ) {
+                        KvRow("端口编号", "$portNo 号口")
+                        KvDivider(hairline)
+                        KvRow("所属设备", deviceId)
+                        KvDivider(hairline)
+                        KvRow("已充时长", if (isCharging) ChargeCore.elapsedLabel(charge.minutes) else "未在充电")
+                        KvDivider(hairline)
+                        KvRow("所属站点", "${row.name}（${row.providerName}）")
+                    }
+
+                    // ── cc-port-cta：全宽主按钮（仅 jumpAppId 存在）+ 全宽次按钮 ──
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasWxAppId) {
+                            ChargePrimaryCta("⚡ 打开「$jumpName」去扫码") {
+                                val appId = row.jumpAppId.orEmpty()
+                                openMiniProgram(context, appId, jumpName, toast)
+                            }
+                        }
+                        ChargeSoftButton(
+                            text = "复制设备与插口号",
+                            icon = CCIcons.Copy,
+                            onClick = {
+                                val text = "${row.rawName}（${row.providerName}）设备 $deviceId · $portNo 号口"
+                                context.getSystemService(ClipboardManager::class.java)
+                                    .setPrimaryClip(ClipData.newPlainText("充电插口", text))
+                                toast("已复制设备与插口号")
+                            },
+                        )
                     }
                 }
             }
 
-            SolidCard(modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MetricBox(
-                        title = "实时功率",
-                        value = connector.power?.let { "${it.toInt()}" } ?: "—",
-                        unit = "W",
-                        hint = if (connector.power != null) "平台实时回传" else "平台未提供实时功率",
-                        modifier = Modifier.weight(1f),
-                    )
-                    MetricBox(
-                        title = "起充参考",
-                        value = if (status == "CHARGING") (ChargeCore.STATUS_LABELS[status] ?: "充电中") else (ChargeCore.STATUS_LABELS[status] ?: "未知"),
-                        unit = "",
-                        hint = "以现场设备指示灯为准",
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-
-            SolidCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    KvRow("端口编号", "$portNo 号口")
-                    KvRow("所属设备", deviceId)
-                    KvRow("已充时长", if (status == "CHARGING") ChargeCore.elapsedLabel(connector.elapsedMinutes) else "未在充电")
-                    KvRow("所属站点", "${row.name}（${row.providerName}）")
-                }
-            }
-
-            SolidCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("数据与时长说明", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = ink)
+            // ── cc-note-card（独立卡）──────────────────────────────────
+            CCCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Text("数据与时长说明", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = ink,
+                        modifier = Modifier.padding(bottom = 6.dp))
                     Text(
                         "已充时长由后端采集器按实际占用推算。「预计最多充 12 小时」为参考上界，实际拔枪时间可能更早，超过 12 小时的记录如实展示。",
                         fontSize = 12.sp,
                         color = grey,
-                        lineHeight = 18.sp,
+                        lineHeight = 20.sp,
                     )
                 }
             }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = {
-                    val text = "${row.rawName}（${row.providerName}）设备 $deviceId · $portNo 号口"
-                    context.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("充电插口", text))
-                    toast("已复制设备与插口号")
-                }) {
-                    Icon(CCIcons.Copy, contentDescription = null, modifier = Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("复制设备与插口号")
-                }
-                // 导航按钮无条件渲染（`ChargersPage.tsx:867-868`）：无坐标时内部走关键词搜索兜底
-                TextButton(onClick = { navigateStation(context, row, amap = true) }) { Text("高德步行导航") }
-                TextButton(onClick = { navigateStation(context, row, amap = false) }) { Text("百度步行导航") }
-                TextButton(onClick = { scanChargerQr(context) }) { Text("微信扫码") }
-            }
         }
+    }
+}
+
+@Composable
+private fun NotifyRow(
+    title: String,
+    hint: String,
+    trailing: @Composable () -> Unit,
+) {
+    val dark = LocalIsDark.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(CCRadius.Picture))
+            .background(if (dark) CCDarkColor.Ground else CCColor.Ground)
+            .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, RoundedCornerShape(CCRadius.Picture))
+            .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = ink)
+            Text(hint, fontSize = 11.sp, color = grey, lineHeight = 16.sp)
+        }
+        trailing()
+    }
+}
+
+@Composable
+private fun KvDivider(color: Color) {
+    Box(Modifier.fillMaxWidth().height(1.dp).background(color))
+}
+
+/** 全宽紫渐变主 CTA（`.primary` + `.cc-port-primary`；50dp 高）。 */
+@Composable
+private fun ChargePrimaryCta(text: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(CCRadius.Full)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .shadow(8.dp, shape, ambientColor = CCShadow.IrisColor, spotColor = CCShadow.IrisColor)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
+            .clickableNoRipple(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -1617,13 +1670,13 @@ private fun ProviderTag(provider: String) {
         "isfdz" -> CCColor.Charging to CCColor.Charging.copy(alpha = 0.14f)
         else -> CCThemeColor.slate to CCThemeColor.chip
     }
-    Surface(color = bg, shape = RoundedCornerShape(CCRadius.Full)) {
+    Surface(color = bg, shape = RoundedCornerShape(6.dp)) {
         Text(
             ChargeCore.providerLabel(provider),
             color = fg,
-            fontSize = 10.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
 }
@@ -1633,13 +1686,13 @@ private fun MetaPill(text: String) {
     val dark = LocalIsDark.current
     Surface(
         color = if (dark) CCDarkColor.Chip else CCColor.Chip,
-        shape = RoundedCornerShape(CCRadius.Full),
+        shape = RoundedCornerShape(6.dp),
     ) {
         Text(
             text,
-            color = if (dark) CCDarkColor.Grey else CCColor.Grey,
-            fontSize = 10.sp,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            color = if (dark) CCDarkColor.Slate else CCColor.Slate,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }
 }
@@ -1670,24 +1723,26 @@ private fun FootButton(
     enabled: Boolean,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     modifier: Modifier = Modifier,
+    activeColor: Color = CCColor.Charging,
     onClick: () -> Unit,
 ) {
     val dark = LocalIsDark.current
     val color = when {
         !enabled -> (if (dark) CCDarkColor.Faint else CCColor.Faint)
-        active -> CCColor.Charging
-        else -> if (dark) CCDarkColor.Ink else CCColor.Ink
+        active -> activeColor
+        else -> if (dark) CCDarkColor.Slate else CCColor.Slate
     }
     Row(
         modifier = modifier
+            .heightIn(min = 42.dp)
             .clickableNoRipple(enabled = enabled, onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp), tint = color)
-        Spacer(Modifier.width(5.dp))
-        Text(label, fontSize = 12.5.sp, color = color, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontSize = 12.sp, color = color, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium)
     }
 }
 
@@ -1695,45 +1750,72 @@ private fun FootButton(
 private fun KpiCard(value: String, label: String, valueColor: Color, labelColor: Color, modifier: Modifier) {
     SolidCard(modifier = modifier) {
         Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+            modifier = Modifier.heightIn(min = 66.dp).padding(vertical = 12.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
         ) {
-            Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = valueColor)
-            Text(label, fontSize = 11.sp, color = labelColor)
+            Text(value, fontSize = 21.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, color = valueColor)
+            Text(label, fontSize = 11.sp, lineHeight = 15.sp, color = labelColor)
         }
     }
 }
 
 @Composable
 private fun SiteKpi(value: String, label: String, valueColor: Color, bg: Color, modifier: Modifier) {
-    Surface(color = bg, shape = RoundedCornerShape(CCRadius.Thumb), modifier = modifier) {
+    val slate = if (LocalIsDark.current) CCDarkColor.Slate else CCColor.Slate
+    Surface(color = bg, shape = RoundedCornerShape(CCRadius.Picture), modifier = modifier) {
         Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+            modifier = Modifier.padding(vertical = 11.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Text(value, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = valueColor)
-            Text(label, fontSize = 11.sp, color = CCColor.Slate)
+            Text(value, fontSize = 24.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, color = valueColor)
+            Text(label, fontSize = 11.sp, color = slate)
         }
     }
 }
 
 @Composable
-private fun InfoBanner(text: String, tone: Color) {
+private fun InfoBanner(text: String, tone: Color? = null) {
     val dark = LocalIsDark.current
     SolidCard(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(tone))
-            Text(
-                text,
-                fontSize = 12.sp,
-                color = if (dark) CCDarkColor.Body else CCColor.Body,
-                lineHeight = 18.sp,
-            )
+        Text(
+            text,
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            fontSize = 13.sp,
+            color = tone ?: if (dark) CCDarkColor.Slate else CCColor.Slate,
+            lineHeight = 21.sp,
+        )
+    }
+}
+
+@Composable
+private fun ChargePulse(color: Color) {
+    Box(
+        Modifier.size(14.dp).background(color.copy(alpha = .22f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) { Box(Modifier.size(8.dp).background(color, CircleShape)) }
+}
+
+@Composable
+private fun ChargeListBanner(icon: ImageVector, title: String, text: String, tint: Color, open: () -> Unit) {
+    val dark = LocalIsDark.current
+    val fg = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val bg = androidx.compose.ui.graphics.lerp(if (dark) CCDarkColor.Card else CCColor.Card, tint, .1f)
+    val shape = RoundedCornerShape(CCRadius.Card)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(bg).border(1.dp, tint.copy(alpha = .24f), shape)
+            .clickableNoRipple(onClick = open).padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(30.dp).background(tint, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(16.dp), tint = Color.White)
         }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(text, color = tint, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(CCIcons.Arrow, null, Modifier.size(15.dp), tint = tint)
     }
 }
 
@@ -1746,32 +1828,36 @@ private fun LegendDot(color: Color, text: String) {
     }
 }
 
+/** `.cc-metric-box`（app.css:4283-4292）：ground 底 + 1px hairline 边框 + 12 padding + 13 圆角。 */
 @Composable
 private fun MetricBox(title: String, value: String, unit: String, hint: String, modifier: Modifier) {
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    Surface(
-        color = if (dark) CCDarkColor.ChipGround.copy(alpha = 0.5f) else CCColor.Chip.copy(alpha = 0.5f),
-        shape = RoundedCornerShape(CCRadius.Thumb),
-        modifier = modifier,
+    val shape = RoundedCornerShape(CCRadius.Picture)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(if (dark) CCDarkColor.Ground else CCColor.Ground)
+            .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, shape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, fontSize = 10.5.sp, color = grey)
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
-                if (unit.isNotEmpty()) Text(" $unit", fontSize = 12.sp, color = grey)
-            }
-            Text(hint, fontSize = 10.sp, color = grey)
+        Text(title, fontSize = 11.sp, color = grey)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
+            if (unit.isNotEmpty()) Text(" $unit", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = grey)
         }
+        Text(hint, fontSize = 11.sp, color = grey)
     }
 }
 
+/** `.cc-kv-row`（app.css:4304-4314）：上下 10dp、左灰右墨、右值右对齐可换行。 */
 @Composable
 private fun KvRow(label: String, value: String) {
     val dark = LocalIsDark.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1781,9 +1867,10 @@ private fun KvRow(label: String, value: String) {
             fontSize = 13.sp,
             color = if (dark) CCDarkColor.Ink else CCColor.Ink,
             fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.End,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 12.dp),
+            modifier = Modifier.weight(1f).padding(start = 12.dp),
         )
     }
 }

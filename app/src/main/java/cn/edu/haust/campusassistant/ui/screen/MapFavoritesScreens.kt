@@ -17,17 +17,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -62,7 +58,6 @@ import cn.edu.haust.campusassistant.core.common.MapSelection
 import cn.edu.haust.campusassistant.core.common.campusPoint
 import cn.edu.haust.campusassistant.core.common.distanceMeters
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
-import cn.edu.haust.campusassistant.core.design.component.SolidCard
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
@@ -428,51 +423,5 @@ fun MapScreen(onBack: () -> Unit, open: (String, String) -> Unit) {
                 TextButton(onClick = { consent = false }) { Text("暂不启用") }
             },
         )
-    }
-}
-
-@Composable
-fun FavoritesScreen(
-    back: () -> Unit,
-    map: () -> Unit,
-    open: (String, String) -> Unit,
-) {
-    val reminders = campus().reminders
-    val keys by reminders.favorites.collectAsState()
-    val subs by reminders.subscriptions.collectAsState()
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(Unit) { reminders.sync() }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (subs.isNotEmpty()) {
-            Box(Modifier.padding(horizontal = CCSpace.Side, vertical = 8.dp)) {
-                SolidCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text("进行中的空闲提醒（${subs.size}）", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        LazyColumn(Modifier.heightIn(max = 140.dp)) {
-                            items(subs.entries.toList(), key = { it.key }) { entry ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(entry.value.trim(), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                    TextButton(onClick = { scope.launch { reminders.cancel(entry.key) } }) {
-                                        Icon(Icons.Filled.NotificationsOff, contentDescription = null, modifier = Modifier.size(15.dp))
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("取消")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        ChargerListScreen(onBack = back, onOpenMap = map, only = keys)
     }
 }

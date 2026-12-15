@@ -209,6 +209,31 @@ object ChargeCore {
     )
 
     /**
+     * 解析 ISO-8601 起充时刻（`connector.chargingSince`，如 `2026-12-14T08:00:00+08:00`）。
+     *
+     * 对应参考端 `charge-core.ts:207-209` 的 `Date.parse(connector.chargingSince)`：
+     * 解析失败或空串返回 null，**绝不编造**起充时刻。
+     */
+    fun parseChargingSinceMillis(iso: String?): Long? {
+        val raw = iso?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return runCatching { java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli() }.getOrNull()
+    }
+
+    /**
+     * 起充参考的 HH:mm 文案（`PortDetailView` 的 `formatClock(connector.chargingSince)`）。
+     * 无起充时刻 / 解析失败返回空串，由调用方回退显示状态名 +「以现场设备指示灯为准」。
+     */
+    fun chargingSinceClock(iso: String?): String {
+        val raw = iso?.trim().orEmpty()
+        if (raw.isEmpty()) return ""
+        return runCatching {
+            val t = java.time.OffsetDateTime.parse(raw).toLocalTime()
+            String.format(java.util.Locale.US, "%02d:%02d", t.hour, t.minute)
+        }.getOrElse { "" }
+    }
+
+    /**
      * 单插口时长口径（对齐小程序 `chargeTime.js` 与 CONTRACT §4.2）。
      *
      * @param elapsedMinutes 后端给的已充分钟；null 时回退 `chargingSince` 推算
@@ -257,7 +282,13 @@ object ChargeCore {
         var best: ChargeDescription? = null
         for (c in connectors) {
             if (c.status != "CHARGING") continue
-            val desc = describeCharge(c.elapsedMinutes, nowMillis = nowMillis)
+            // 参考端 `deviceLongestCharging` 把整个 connector 传给 describeCharge：
+            // elapsedMinutes 缺失时同样回退 chargingSince（`charge-core.ts:241`）。
+            val desc = describeCharge(
+                c.elapsedMinutes,
+                chargingSinceMillis = parseChargingSinceMillis(c.chargingSince),
+                nowMillis = nowMillis,
+            )
             val m = desc.minutes ?: continue
             if (m <= 0) continue
             if (best == null || m > (best.minutes ?: -1)) best = desc

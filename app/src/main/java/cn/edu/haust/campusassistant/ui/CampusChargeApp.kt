@@ -730,7 +730,6 @@ fun CampusChargeApp() {
                         onBack = {
                             if (chargerOpenKey != null) chargerOpenKey = null else nav.popBackStack()
                         },
-                        onOpenMap = { nav.navigate(Routes.MAP) },
                         openKey = chargerOpenKey,
                         onOpenKey = { chargerOpenKey = it },
                         userLocation = userLocation,
