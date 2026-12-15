@@ -79,6 +79,7 @@ import top.qianze.campus.core.design.component.SolidCard
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCThemeColor
 import top.qianze.campus.core.design.token.CCRadius
 import top.qianze.campus.core.design.token.CCSpace
 import top.qianze.campus.core.network.CampusCookieJar
@@ -244,26 +245,26 @@ fun StudyScreen(
                         Surface(
                             onClick = { chaoxingSettingsOpen = true },
                             shape = RoundedCornerShape(14.dp),
-                            color = CCColor.IrisTint,
+                            color = CCThemeColor.irisTint,
                         ) {
                             Text(
                                 text = if (ignoredCount > 0) "设置($ignoredCount)" else "设置",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = CCColor.Iris,
+                                color = CCThemeColor.iris,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             )
                         }
                         Surface(
                             onClick = { launchChaoxingApp(appContext) },
                             shape = RoundedCornerShape(14.dp),
-                            color = CCColor.IrisTint,
+                            color = CCThemeColor.irisTint,
                         ) {
                             Text(
                                 text = "学习通",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = CCColor.Iris,
+                                color = CCThemeColor.iris,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             )
                         }
@@ -316,7 +317,7 @@ fun StudyScreen(
                                     text = tab.label,
                                     fontSize = 13.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) CCColor.Iris else grey,
+                                    color = if (selected) CCThemeColor.iris else grey,
                                 )
                             }
                         }
@@ -602,7 +603,7 @@ fun ScheduleTabContent(
                                     selectedDay = todayWd
                                 },
                                 shape = RoundedCornerShape(CCRadius.Full),
-                                color = CCColor.IrisTint,
+                                color = CCThemeColor.irisTint,
                             ) {
                                 Text(
                                     text = "回本周",
@@ -621,7 +622,7 @@ fun ScheduleTabContent(
                                     scope.launch { onPersistWeekendPref(next) }
                                 },
                                 shape = RoundedCornerShape(CCRadius.Full),
-                                color = if (showWeekends) CCColor.IrisTint else (if (dark) CCDarkColor.Chip else CCColor.Chip),
+                                color = if (showWeekends) CCThemeColor.irisTint else CCThemeColor.chip,
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
@@ -673,7 +674,7 @@ fun ScheduleTabContent(
                                                 .heightIn(min = 44.dp)
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .background(
-                                                    if (active) CCColor.IrisTint else (if (dark) CCDarkColor.Chip else CCColor.Chip),
+                                                    if (active) CCThemeColor.irisTint else CCThemeColor.chip,
                                                 )
                                                 .then(
                                                     if (active) Modifier.border(1.dp, accent, RoundedCornerShape(12.dp))
@@ -988,7 +989,7 @@ fun ScheduleTabContent(
                                     color = ink,
                                 )
                                 Surface(
-                                    color = if (activeUnscheduled.isNotEmpty()) CCColor.IrisTint else CCColor.Chip,
+                                    color = if (activeUnscheduled.isNotEmpty()) CCThemeColor.irisTint else CCThemeColor.chip,
                                     shape = RoundedCornerShape(CCRadius.Full),
                                 ) {
                                     Text(
@@ -1053,7 +1054,7 @@ fun ScheduleTabContent(
                                     Surface(
                                         onClick = { showAllExtras = !showAllExtras },
                                         shape = RoundedCornerShape(CCRadius.Full),
-                                        color = if (dark) CCDarkColor.Chip else CCColor.Chip,
+                                        color = CCThemeColor.chip,
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Text(
@@ -1078,7 +1079,7 @@ fun ScheduleTabContent(
             item {
                 Surface(
                     onClick = { showConflicts = true },
-                    color = CCColor.ChargingBg,
+                    color = CCThemeColor.chargingBg,
                     shape = RoundedCornerShape(CCRadius.Tile),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -1087,21 +1088,21 @@ fun ScheduleTabContent(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(CCIcons.Warning, contentDescription = null, tint = CCColor.ChargingText, modifier = Modifier.size(16.dp))
+                        Icon(CCIcons.Warning, contentDescription = null, tint = CCThemeColor.chargingText, modifier = Modifier.size(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "本周有 ${conflicts.size} 组课程冲突",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = CCColor.ChargingText,
+                                color = CCThemeColor.chargingText,
                             )
                             Text(
                                 text = "$conflictDays · 查看并确认安排",
                                 fontSize = 11.5.sp,
-                                color = CCColor.ChargingText,
+                                color = CCThemeColor.chargingText,
                             )
                         }
-                        Icon(CCIcons.Arrow, contentDescription = null, tint = CCColor.ChargingText, modifier = Modifier.size(14.dp))
+                        Icon(CCIcons.Arrow, contentDescription = null, tint = CCThemeColor.chargingText, modifier = Modifier.size(14.dp))
                     }
                 }
             }
@@ -1183,7 +1184,7 @@ private fun ScheduleEmptyCard(
                 Button(
                     onClick = onAction,
                     shape = RoundedCornerShape(CCRadius.Tile),
-                    colors = ButtonDefaults.buttonColors(containerColor = CCColor.Iris),
+                    colors = ButtonDefaults.buttonColors(containerColor = CCThemeColor.iris),
                 ) {
                     Text(actionLabel)
                 }
@@ -1307,7 +1308,7 @@ private fun DaySessionRow(
                             }
                         }
                         if (next) {
-                            Surface(color = CCColor.IrisTint, shape = RoundedCornerShape(CCRadius.Full)) {
+                            Surface(color = CCThemeColor.irisTint, shape = RoundedCornerShape(CCRadius.Full)) {
                                 Text(
                                     text = "下一节",
                                     fontSize = 11.sp,
@@ -1340,7 +1341,7 @@ private fun DaySessionRow(
                             Text(
                                 "同时段还有 ${sess.conflictIds.size} 门课",
                                 fontSize = 12.sp,
-                                color = CCColor.FaultText,
+                                color = CCThemeColor.faultText,
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
@@ -1410,7 +1411,7 @@ private fun WeekGrid(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(if (todayCell) CCColor.IrisTint else Color.Transparent),
+                        .background(if (todayCell) CCThemeColor.irisTint else Color.Transparent),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -1663,7 +1664,7 @@ private fun CourseDetailDialog(
                 if (conflicts.isNotEmpty()) {
                     Surface(
                         onClick = onConflict,
-                        color = CCColor.ChargingBg,
+                        color = CCThemeColor.chargingBg,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -1672,23 +1673,23 @@ private fun CourseDetailDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(CCIcons.Warning, contentDescription = null, tint = CCColor.ChargingText, modifier = Modifier.size(16.dp))
+                            Icon(CCIcons.Warning, contentDescription = null, tint = CCThemeColor.chargingText, modifier = Modifier.size(16.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "同一时段还有 ${conflicts.size} 门课",
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = CCColor.ChargingText,
+                                    color = CCThemeColor.chargingText,
                                 )
                                 Text(
                                     text = conflicts.map { it.courseName }.joinToString("、"),
                                     fontSize = 11.5.sp,
-                                    color = CCColor.ChargingText,
+                                    color = CCThemeColor.chargingText,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            Icon(CCIcons.Arrow, contentDescription = null, tint = CCColor.ChargingText, modifier = Modifier.size(13.dp))
+                            Icon(CCIcons.Arrow, contentDescription = null, tint = CCThemeColor.chargingText, modifier = Modifier.size(13.dp))
                         }
                     }
                 }
@@ -1865,10 +1866,10 @@ fun ExamsTabContent(
                         Spacer(Modifier.width(12.dp))
                         Surface(
                             color = when {
-                                days == null -> CCColor.Chip
-                                days < 0 -> CCColor.OfflineBg
-                                urgent -> CCColor.ExamUrgentCountBg
-                                else -> CCColor.IrisTint
+                                days == null -> CCThemeColor.chip
+                                days < 0 -> CCThemeColor.offlineBg
+                                urgent -> CCThemeColor.examUrgentCountBg
+                                else -> CCThemeColor.irisTint
                             },
                             shape = RoundedCornerShape(14.dp),
                         ) {
@@ -1887,9 +1888,9 @@ fun ExamsTabContent(
                                     fontSize = 18.sp,
                                     color = when {
                                         days == null -> grey
-                                        days < 0 -> CCColor.Offline
-                                        urgent -> CCColor.ExamUrgentTagFg
-                                        else -> CCColor.Iris
+                                        days < 0 -> CCThemeColor.offlineText
+                                        urgent -> CCThemeColor.examUrgentTagFg
+                                        else -> CCThemeColor.iris
                                     },
                                 )
                             }
@@ -2028,7 +2029,7 @@ fun ClassroomsPanel(
                         Button(
                             onClick = onLogin,
                             shape = RoundedCornerShape(CCRadius.Tile),
-                            colors = ButtonDefaults.buttonColors(containerColor = CCColor.Iris),
+                            colors = ButtonDefaults.buttonColors(containerColor = CCThemeColor.iris),
                         ) {
                             Text("去登录教务账号")
                         }
@@ -2100,7 +2101,7 @@ fun ClassroomsPanel(
                         onClick = { selectedSlots = ClassroomBrowser.toggleSlot(selectedSlots, slot.index) },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(CCRadius.Full),
-                        color = if (active) CCColor.Iris else (if (dark) CCDarkColor.Card else CCColor.Card),
+                        color = if (active) CCThemeColor.iris else CCThemeColor.card,
                     ) {
                         Box(
                             modifier = Modifier.padding(vertical = 8.dp),
@@ -2137,13 +2138,13 @@ fun ClassroomsPanel(
                 Surface(
                     onClick = { onlyLongFree = !onlyLongFree },
                     shape = RoundedCornerShape(CCRadius.Full),
-                    color = if (onlyLongFree) CCColor.AvailableBg else (if (dark) CCDarkColor.Card else CCColor.Card),
+                    color = if (onlyLongFree) CCThemeColor.availableBg else CCThemeColor.card,
                 ) {
                     Text(
                         text = if (onlyLongFree) "✓ 连空 2 节+" else "连空 2 节+",
                         fontSize = 11.8.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (onlyLongFree) CCColor.AvailableText else grey,
+                        color = if (onlyLongFree) CCThemeColor.availableText else grey,
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                     )
                 }
@@ -2383,15 +2384,15 @@ private fun ClassroomRow(
         Spacer(Modifier.width(10.dp))
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             val pillColor = when {
-                busyRow -> if (LocalIsDark.current) CCDarkColor.Chip else CCColor.Chip
-                statusAll -> CCColor.AvailableBg
-                statusLong -> CCColor.AvailableBg
-                else -> CCColor.IrisTint
+                busyRow -> CCThemeColor.chip
+                statusAll -> CCThemeColor.availableBg
+                statusLong -> CCThemeColor.availableBg
+                else -> CCThemeColor.irisTint
             }
             val pillText = when {
                 busyRow -> grey
-                statusAll || statusLong -> CCColor.AvailableText
-                else -> CCColor.Iris
+                statusAll || statusLong -> CCThemeColor.availableText
+                else -> CCThemeColor.iris
             }
             Surface(color = pillColor, shape = RoundedCornerShape(CCRadius.Full)) {
                 Text(
@@ -2416,7 +2417,7 @@ private fun ClassroomRow(
                             .background(if (free) Color(0xFF34D399) else Color(0x4794A3B8))
                             .then(
                                 if (selected) {
-                                    Modifier.border(1.dp, CCColor.Iris.copy(alpha = 0.35f), RoundedCornerShape(CCRadius.Full))
+                                    Modifier.border(1.dp, CCThemeColor.iris.copy(alpha = 0.35f), RoundedCornerShape(CCRadius.Full))
                                 } else Modifier
                             ),
                     )
@@ -2470,7 +2471,7 @@ private fun ClassroomPickerSheet(
                             Surface(
                                 onClick = { if (!active) onPickCampus(c) },
                                 shape = RoundedCornerShape(CCRadius.Full),
-                                color = if (active) CCColor.Iris else (if (dark) CCDarkColor.Chip else CCColor.Chip),
+                                color = if (active) CCThemeColor.iris else CCThemeColor.chip,
                             ) {
                                 Text(
                                     text = c,
@@ -2494,14 +2495,14 @@ private fun ClassroomPickerSheet(
                         Surface(
                             onClick = { onPickBuilding(b) },
                             shape = RoundedCornerShape(CCRadius.Tile),
-                            color = if (active) CCColor.IrisTint else Color.Transparent,
+                            color = if (active) CCThemeColor.irisTint else Color.Transparent,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 text = b,
                                 fontSize = 14.5.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) CCColor.Iris else ink,
+                                color = if (active) CCThemeColor.iris else ink,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
                             )
                         }
@@ -2660,7 +2661,7 @@ private fun AuthBannerCard(
     onAction: () -> Unit,
 ) {
     Surface(
-        color = CCColor.ChargingBg,
+        color = CCThemeColor.chargingBg,
         shape = RoundedCornerShape(CCRadius.Tile),
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -2671,7 +2672,7 @@ private fun AuthBannerCard(
         ) {
             Text(
                 text = message,
-                color = CCColor.ChargingText,
+                color = CCThemeColor.chargingText,
                 fontSize = 13.sp,
                 modifier = Modifier.weight(1f),
             )

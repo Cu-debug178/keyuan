@@ -113,7 +113,9 @@ fun OnboardingScreen(
     onStepChange: (Int) -> Unit = {},
 ) {
     val dark = LocalIsDark.current
-    val bg = if (dark) CCDarkColor.Ground else CCColor.Ground
+    // DS-17：画布渐变（`onboarding-oobe.css:793` linear-gradient(180deg, ground-top 0%, ground 44%)）
+    val (bgTop, bgRest) = top.qianze.campus.core.design.theme.GlassVisuals.canvasGradient(dark)
+    val bg = bgRest
     val tint = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
@@ -137,7 +139,15 @@ fun OnboardingScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(tint, bg, bg))),
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to bgTop,
+                        top.qianze.campus.core.design.theme.GlassVisuals.CANVAS_GRADIENT_STOP to bgRest,
+                        1f to bgRest,
+                    ),
+                ),
+            ),
     ) {
         Column(
             modifier = Modifier
@@ -541,7 +551,7 @@ private fun MiniMapShowcase(dark: Boolean) {
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(CCIcons.Pin, contentDescription = null, tint = CCColor.Iris, modifier = Modifier.size(13.dp))
+                Icon(CCIcons.Pin, contentDescription = null, tint = if (dark) CCDarkColor.Iris else CCColor.Iris, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(5.dp))
                 Column {
                     Text(demos[active].second, color = ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)

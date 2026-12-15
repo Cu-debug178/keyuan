@@ -19,6 +19,15 @@ enum class ThemeMode(val wire: String, val label: String) {
     companion object {
         fun fromWire(value: String?): ThemeMode =
             entries.find { it.wire == value } ?: SYSTEM
+
+        /**
+         * 主题选择器的固定展示顺序 —— 参考端 `InfoModals.tsx:163-168`
+         * 的 `THEME_CHOICES = [light, dark, system]`（DS-14）。
+         *
+         * 注意：这不是 `entries` 的声明顺序（枚举是 SYSTEM/LIGHT/DARK），
+         * 界面必须按本列表渲染，不能直接用 `entries`。
+         */
+        val pickerOrder: List<ThemeMode> = listOf(LIGHT, DARK, SYSTEM)
     }
 }
 

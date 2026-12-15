@@ -1,5 +1,6 @@
 package top.qianze.campus.core.design.theme
 
+import androidx.compose.ui.graphics.toArgb
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -68,5 +69,12 @@ class GlassVisualsTest {
         )
         assertTrue(GlassVisuals.ctaGlows(GlassMode.REFRACTION))
         assertFalse(GlassVisuals.ctaGlows(GlassMode.LITE))
+    }
+
+    @Test
+    fun `DS-16 dark sheet is 92 percent dark surface not light`() {
+        // 旧实现深色 sheet 写成 0xF0241A26（偏紫），参考端是 rgba(24,26,33,.92)
+        assertEquals(0xEB181A21.toInt(), GlassVisuals.sheetBackground(GlassMode.REFRACTION, dark = true).toArgb())
+        assertEquals(0xFA17161C.toInt(), GlassVisuals.sheetBackground(GlassMode.LITE, dark = true).toArgb())
     }
 }

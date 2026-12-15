@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.qianze.campus.core.design.theme.GlassVisuals
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
@@ -104,7 +105,10 @@ fun FocusCard(
 ) {
     val dark = LocalIsDark.current
     val shape = RoundedCornerShape(CCRadius.Card)
-    val decorations = remember(dark) { !dark }
+    // DS-04：深色下不再关闭装饰层（参考端深色保留同一套白色低透明度高光/圆环）
+    val decorations = GlassVisuals.focusCardDecorations(dark)
+    val gradient = GlassVisuals.focusCardGradient(dark)
+    val shadowColor = GlassVisuals.focusShadowColor(dark)
 
     Box(
         modifier = modifier
@@ -112,13 +116,13 @@ fun FocusCard(
             .shadow(
                 elevation = CCShadow.WashElevation,
                 shape = shape,
-                ambientColor = CCShadow.WashColor,
-                spotColor = CCShadow.WashColor,
+                ambientColor = shadowColor,
+                spotColor = shadowColor,
             )
             .clip(shape)
             .background(
                 Brush.linearGradient(
-                    colors = listOf(CCColor.WashTop, CCColor.WashBottom),
+                    colors = gradient,
                     start = Offset(0f, 0f),
                     // 170deg ≈ 从顶部略偏右往下；用画面高度作为终点即可读出方向
                     end = Offset(60f, 1000f),

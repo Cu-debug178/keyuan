@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -47,6 +50,7 @@ import top.qianze.campus.PushCenter
 import top.qianze.campus.core.datastore.UserPreferences
 import top.qianze.campus.core.design.component.GlassTabBar
 import top.qianze.campus.core.design.component.TabItem
+import top.qianze.campus.core.design.theme.GlassVisuals
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
@@ -173,6 +177,8 @@ fun CampusChargeApp() {
     }
     var showUpdate by remember { mutableStateOf(false) }
     var studyTabRequestKey by remember { mutableIntStateOf(0) }
+    /** DS-07：我的页子页状态（由 MineScreen 回调回传）—— 子页时隐藏底栏（参考端 `.mobile-nav.in-sub`）。 */
+    var mineInSub by remember { mutableStateOf(false) }
     // 联网恢复判断（配合上面的 LaunchedEffect）
     var wasOffline by remember { mutableStateOf(false) }
 
@@ -406,10 +412,33 @@ fun CampusChargeApp() {
         }
     }
 
-    val showTabBar = TABS.any { it.route == currentRoute }
+    val isTabRoot = TABS.any { it.route == currentRoute }
+    // DS-07：一级 tab 显示底栏；「我的」进入子页时底栏下移淡出（参考端 `App.tsx:2958`）
+    val inSub = currentRoute == Routes.MINE && mineInSub
+    val showTabBar = isTabRoot && !inSub
+    // 离开「我的」tab 时复位（MineScreen 会被组合销毁，但状态在根组合里要主动清）
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != Routes.MINE) mineInSub = false
+    }
 
+    // DS-17：画布渐变（`body { background: linear-gradient(180deg, ground-top 0%, ground 44%) }`）
+    // Scaffold 必须透明，否则会盖住底层渐变。
+    val (canvasTop, canvasRest) = GlassVisuals.canvasGradient(dark)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to canvasTop,
+                        GlassVisuals.CANVAS_GRADIENT_STOP to canvasRest,
+                        1f to canvasRest,
+                    ),
+                ),
+            ),
+    ) {
     Scaffold(
-        containerColor = if (dark) CCDarkColor.Ground else CCColor.Ground,
+        containerColor = Color.Transparent,
         snackbarHost = {
             if (banner.isNotEmpty()) {
                 Snackbar(Modifier.padding(16.dp)) { Text(banner) }
@@ -561,6 +590,7 @@ fun CampusChargeApp() {
             composable(Routes.MINE) {
                 Box(Modifier.padding(innerPadding)) {
                     MineScreen(
+                        onInSubChange = { mineInSub = it },
                         onReplayOnboarding = {
                             onboardingStep = 0
                             onboardingReplay = true
@@ -622,6 +652,8 @@ fun CampusChargeApp() {
                 }
             }
         }
+    }
+
     }
 
     globalAuthTarget?.let { target ->

@@ -41,6 +41,7 @@ import top.qianze.campus.core.design.icon.CCIcons
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCThemeColor
 import top.qianze.campus.core.design.token.CCFontSize
 import top.qianze.campus.core.design.token.CCMotion
 import top.qianze.campus.core.design.token.CCRadius
@@ -155,33 +156,33 @@ fun HomeExamCard(
     val barColor = if (urgent) {
         if (dark) CCDarkColor.ExamUrgentBar else CCColor.ExamUrgentBar
     } else {
-        if (dark) CCDarkColor.Iris else CCColor.Iris
+        CCThemeColor.iris
     }
     // `.exam-card-tag`：普通 = var(--tint)/var(--brand)；urgent = #ffe5e3/#cf2e33
     val tagBg = when {
         urgent && dark -> CCDarkColor.ExamUrgentTagBg
         urgent -> CCColor.ExamUrgentTagBg
         dark -> CCDarkColor.IrisTint
-        else -> CCColor.IrisTint
+        else -> CCThemeColor.irisTint
     }
     val tagFg = when {
         urgent && dark -> CCDarkColor.ExamUrgentTagFg
         urgent -> CCColor.ExamUrgentTagFg
         dark -> CCDarkColor.Iris
-        else -> CCColor.Iris
+        else -> CCThemeColor.iris
     }
     // `.exam-card-count`
     val countBg = when {
         urgent && dark -> CCDarkColor.ExamUrgentCountBg
         urgent -> CCColor.ExamUrgentCountBg
         dark -> CCDarkColor.IrisTint
-        else -> CCColor.IrisTint
+        else -> CCThemeColor.irisTint
     }
     val countFg = when {
         urgent && dark -> CCDarkColor.ExamUrgentTagFg
         urgent -> CCColor.ExamUrgentTagFg
         dark -> CCDarkColor.Iris
-        else -> CCColor.Iris
+        else -> CCThemeColor.iris
     }
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
@@ -438,13 +439,13 @@ fun HomeNoticeCard(
                             modifier = Modifier
                                 .size(36.dp)
                                 .clip(RoundedCornerShape(CCRadius.Thumb))
-                                .background(CCColor.HueBlueTint),
+                                .background(CCThemeColor.hueBlueTint),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = CCIcons.Bell,
                                 contentDescription = null,
-                                tint = if (dark) CCDarkColor.HueBlue else CCColor.HueBlue,
+                                tint = CCThemeColor.hueBlue,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -752,7 +753,7 @@ private fun DayRow(
 ) {
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val iris = if (dark) CCDarkColor.Iris else CCColor.Iris
+    val iris = CCThemeColor.iris
 
     val isCurrent = cls.phase == HomeClassPhase.CURRENT
     val isEnded = cls.phase == HomeClassPhase.ENDED

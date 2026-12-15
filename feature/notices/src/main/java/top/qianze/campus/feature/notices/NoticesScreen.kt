@@ -61,6 +61,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -77,9 +79,11 @@ import top.qianze.campus.core.design.component.CCSegmented
 import top.qianze.campus.core.design.component.ScreenHeader
 import top.qianze.campus.core.design.component.SolidCard
 import top.qianze.campus.core.design.icon.CCIcons
+import top.qianze.campus.core.design.theme.GlassVisuals
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCThemeColor
 import top.qianze.campus.core.design.token.CCRadius
 import top.qianze.campus.core.design.token.CCSpace
 import java.time.LocalDate
@@ -321,7 +325,7 @@ fun NoticesContent(
         // N-07：认证过期横幅（portal 与其它来源分开说明）
         if (state.error != null) {
             Surface(
-                color = CCColor.ChargingBg,
+                color = CCThemeColor.chargingBg,
                 shape = RoundedCornerShape(CCRadius.Tile),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -334,7 +338,7 @@ fun NoticesContent(
                 ) {
                     Text(
                         text = state.error.orEmpty(),
-                        color = CCColor.ChargingText,
+                        color = CCThemeColor.chargingText,
                         fontSize = 12.5.sp,
                         modifier = Modifier.weight(1f),
                     )
@@ -510,19 +514,17 @@ private fun NoticeRow(
                 .padding(14.dp),
             verticalAlignment = Alignment.Top,
         ) {
+            // DS-12：6dp 圆点、top 8dp；已读 alpha=0 完全隐藏；深色用 #8f85ff
             Box(
                 modifier = Modifier
-                    .padding(top = 6.dp)
-                    .size(8.dp)
+                    .padding(top = GlassVisuals.noticeDotTopDp.dp)
+                    .size(GlassVisuals.noticeDotSizeDp.dp)
+                    .graphicsLayer {
+                        alpha = GlassVisuals.noticeDotAlpha(read = !unread)
+                    }
                     .clip(CircleShape)
                     .background(
-                        when {
-                            !unread -> CCColor.Hairline
-                            college != null -> CCColor.HueTeal
-                            item.source == "jwc" -> CCColor.Iris
-                            item.source == "school" -> CCColor.HueBlue
-                            else -> CCColor.RoseInk
-                        },
+                        if (!unread) Color.Transparent else GlassVisuals.noticeDotColor(dark),
                     ),
             )
             Spacer(Modifier.width(10.dp))
@@ -550,11 +552,11 @@ private fun NoticeRow(
                             text = sourceName,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (college != null) CCColor.HueTeal else CCColor.Iris,
+                            color = if (college != null) CCThemeColor.hueTeal else CCThemeColor.iris,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(CCRadius.Full))
                                 .background(
-                                    if (college != null) CCColor.HueTealTint else CCColor.IrisTint,
+                                    if (college != null) CCThemeColor.hueTealTint else CCThemeColor.irisTint,
                                 )
                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                         )
@@ -601,7 +603,7 @@ private fun NoticeGroupHeader(
                     text = "全部已读",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = CCColor.Iris,
+                    color = CCThemeColor.iris,
                 )
             }
         }
@@ -713,20 +715,20 @@ private fun CollegeSubscriptionDialog(
                         text = "已选 ${draft.size} / ${NoticeRegistry.MAX_SUBSCRIBED_COLLEGES}",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = CCColor.Iris,
+                        color = CCThemeColor.iris,
                         modifier = Modifier
                             .clip(RoundedCornerShape(CCRadius.Full))
-                            .background(CCColor.IrisTint)
+                            .background(CCThemeColor.irisTint)
                             .padding(horizontal = 9.dp, vertical = 3.dp),
                     )
                     if (draft.isNotEmpty()) {
                         TextButton(onClick = { draft = emptyList() }) {
-                            Text("清空", fontSize = 12.5.sp, color = CCColor.Iris)
+                            Text("清空", fontSize = 12.5.sp, color = CCThemeColor.iris)
                         }
                     }
                 }
                 if (atLimit) {
-                    Text("已达订阅上限，取消一个选项后可继续选择。", fontSize = 12.sp, color = CCColor.RoseInk)
+                    Text("已达订阅上限，取消一个选项后可继续选择。", fontSize = 12.sp, color = CCThemeColor.roseInk)
                 }
                 if (matches.isEmpty()) {
                     Text("没有匹配的学院或书院", fontSize = 13.sp, color = grey)
@@ -743,7 +745,7 @@ private fun CollegeSubscriptionDialog(
                             text = group,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = CCColor.Iris,
+                            color = CCThemeColor.iris,
                             modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
                         )
                         // 两列网格（`college-grid` repeat(2, 1fr)、gap 7px）
@@ -807,7 +809,7 @@ private fun CollegeTile(
             .clip(RoundedCornerShape(CCRadius.Thumb))
             .background(
                 when {
-                    checked -> CCColor.IrisTint
+                    checked -> CCThemeColor.irisTint
                     dark -> CCDarkColor.Chip
                     else -> CCColor.Chip
                 },
@@ -830,7 +832,7 @@ private fun CollegeTile(
             Icon(
                 imageVector = CCIcons.Check,
                 contentDescription = "已订阅",
-                tint = CCColor.Iris,
+                tint = CCThemeColor.iris,
                 modifier = Modifier.size(15.dp),
             )
         }
@@ -905,7 +907,7 @@ private fun NoticeDetailDialog(
                             }
                         },
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "打开原文", tint = CCColor.Iris)
+                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "打开原文", tint = CCThemeColor.iris)
                     }
                 }
                 if (loading) {
@@ -1011,8 +1013,8 @@ private fun NoticeDetailDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Icon(Icons.Filled.AttachFile, contentDescription = null, tint = CCColor.Iris)
-                                    Text(att.name, fontSize = 14.sp, color = CCColor.Iris, modifier = Modifier.weight(1f))
+                                    Icon(Icons.Filled.AttachFile, contentDescription = null, tint = CCThemeColor.iris)
+                                    Text(att.name, fontSize = 14.sp, color = CCThemeColor.iris, modifier = Modifier.weight(1f))
                                 }
                             }
                         }
@@ -1033,12 +1035,12 @@ private fun NoticeFailureBlock(
     onOpenOriginal: () -> Unit,
 ) {
     Surface(
-        color = CCColor.ChargingBg,
+        color = CCThemeColor.chargingBg,
         shape = RoundedCornerShape(CCRadius.Tile),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(failure.message, color = CCColor.ChargingText, fontSize = 13.5.sp)
+            Text(failure.message, color = CCThemeColor.chargingText, fontSize = 13.5.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (failure.failure == "auth") {
                     OutlinedButton(onClick = onLogin) { Text("登录科大 VPN 后重试") }
@@ -1202,10 +1204,10 @@ private fun PullRefreshIndicator(
             CircularProgressIndicator(
                 modifier = Modifier.size(14.dp),
                 strokeWidth = 2.dp,
-                color = CCColor.Iris,
+                color = CCThemeColor.iris,
             )
             Spacer(Modifier.width(6.dp))
-            Text("正在刷新…", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CCColor.Iris)
+            Text("正在刷新…", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CCThemeColor.iris)
         } else {
             Text(
                 text = if (pullPx >= thresholdPx) "松开立即刷新" else "下拉刷新",

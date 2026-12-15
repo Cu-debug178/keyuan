@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import top.qianze.campus.core.capability.AndroidPlatformProbe
 import top.qianze.campus.core.capability.DeviceCapabilityManager
+import top.qianze.campus.core.capability.HapticPlayer
 import top.qianze.campus.core.common.ChargeLiveIsland
 import top.qianze.campus.core.common.ChargeTrack
 import top.qianze.campus.core.common.ChargeTrack as Track
@@ -73,6 +74,9 @@ class Campus : Application() {
 
     /** 设备能力检测唯一入口（业务层禁止写版本号分支，见契约 §10，由 `scripts/check_no_version_check.py` 守）。 */
     val capabilities by lazy { DeviceCapabilityManager(AndroidPlatformProbe(this)) }
+
+    /** 触觉反馈（DS-09）：设计系统通过 `LocalHaptics` 注入，注入点见 `MainActivity`。 */
+    val haptics by lazy { HapticsAdapter(HapticPlayer(this)) }
 
     /** 暴露给 UI 的 API level 数值（只用于向原生/状态对象传值，不做能力分支）。 */
     fun sdkInt(): Int = capabilities.sdkInt()

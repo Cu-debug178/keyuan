@@ -56,7 +56,9 @@ import top.qianze.campus.core.design.component.CCSettingDivider
 import top.qianze.campus.core.design.component.CCSwitch
 import top.qianze.campus.core.design.component.clickableNoRipple
 import top.qianze.campus.core.design.icon.CCIcons
+import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
+import top.qianze.campus.core.design.token.CCDarkColor
 import top.qianze.campus.core.design.token.CCRadius
 import top.qianze.campus.core.design.token.CCSpace
 import top.qianze.campus.ui.screen.campus
@@ -243,7 +245,12 @@ fun UpdateScreen(
                                 modifier = Modifier
                                     .size(88.dp)
                                     .clip(RoundedCornerShape(22.dp))
-                                    .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris))),
+                                    .background(
+                                        Brush.verticalGradient(
+                                            if (LocalIsDark.current) listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
+                                            else listOf(CCColor.IrisTop, CCColor.Iris),
+                                        ),
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Icon(CCIcons.Cat, contentDescription = null, tint = Color.White, modifier = Modifier.size(44.dp))

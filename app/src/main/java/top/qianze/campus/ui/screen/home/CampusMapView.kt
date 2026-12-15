@@ -186,15 +186,15 @@ fun CampusMapView(
             dots.forEach { (pin,p) ->
                 val point=position(p)
                 drawCircle(Color.White,if(pin.key==selectedId) 20.dp.toPx() else 15.dp.toPx(),point)
-                drawCircle(if(pin.count>0) CCColor.Iris else CCColor.Grey,13.dp.toPx(),point)
+                drawCircle(if(pin.count>0) if (dark) CCDarkColor.Iris else CCColor.Iris else CCColor.Grey,13.dp.toPx(),point)
                 val text=textMeasurer.measure(pin.count.toString(),style=TextStyle(color=Color.White,fontWeight=FontWeight.Bold,fontSize=11.sp))
                 drawText(text,topLeft=point-Offset(text.size.width/2f,text.size.height/2f))
             }
             user?.let {
                 val point=position(CampusMapData.project(it.first,it.second,campus.bounds))
-                drawCircle(CCColor.IrisTint,18.dp.toPx(),point)
+                drawCircle(if (dark) CCDarkColor.IrisTint else CCColor.IrisTint,18.dp.toPx(),point)
                 drawCircle(Color.White,8.dp.toPx(),point)
-                drawCircle(CCColor.Iris,6.dp.toPx(),point)
+                drawCircle(if (dark) CCDarkColor.Iris else CCColor.Iris,6.dp.toPx(),point)
             }
         }
     }

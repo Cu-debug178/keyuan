@@ -198,8 +198,8 @@ fun CCIconButton(
                 if (iris) Modifier.shadow(
                     elevation = CCShadow.IrisElevation,
                     shape = RoundedCornerShape(CCRadius.Full),
-                    ambientColor = CCShadow.IrisFloatColor,
-                    spotColor = CCShadow.IrisFloatColor,
+                    ambientColor = GlassVisuals.irisShadowColor(dark),
+                    spotColor = GlassVisuals.irisShadowColor(dark),
                 ) else Modifier
             )
             .pressScale(
@@ -358,6 +358,7 @@ fun <T> CCSegmented(
 ) {
     val dark = LocalIsDark.current
     val glassMode = LocalGlassMode.current
+    val haptics = top.qianze.campus.core.design.theme.LocalHaptics.current
     val refraction = glassMode == GlassMode.REFRACTION
     val trackBg = GlassVisuals.segmentedTrack(glassMode, dark)
     val borderColor = GlassVisuals.segmentedBorder(glassMode, dark)
@@ -490,7 +491,12 @@ fun <T> CCSegmented(
                         .weight(1f)
                         .height(buttonHeight)
                         .clip(trackShape)
-                        .clickablePressable(onClick = { if (!active) onSelect(value) }),
+                        .clickablePressable(onClick = {
+                            if (!active) {
+                                haptics.light()
+                                onSelect(value)
+                            }
+                        }),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -529,6 +535,7 @@ fun CCPrimaryButton(
     fullWidth: Boolean = true,
     enabled: Boolean = true,
 ) {
+    val dark = LocalIsDark.current
     val interaction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(CCRadius.Full)
     val height = if (fullWidth) 52.dp else 44.dp
@@ -539,8 +546,8 @@ fun CCPrimaryButton(
             .shadow(
                 elevation = CCShadow.IrisElevation,
                 shape = shape,
-                ambientColor = CCShadow.IrisFloatColor,
-                spotColor = CCShadow.IrisFloatColor,
+                ambientColor = GlassVisuals.irisShadowColor(dark),
+                spotColor = GlassVisuals.irisShadowColor(dark),
             )
             .clip(shape)
             .background(
@@ -630,6 +637,7 @@ fun CCFloatingAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val dark = LocalIsDark.current
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier = modifier
@@ -637,8 +645,8 @@ fun CCFloatingAction(
             .shadow(
                 elevation = CCShadow.IrisElevation,
                 shape = RoundedCornerShape(CCRadius.Full),
-                ambientColor = CCShadow.IrisFloatColor,
-                spotColor = CCShadow.IrisFloatColor,
+                ambientColor = GlassVisuals.irisShadowColor(dark),
+                spotColor = GlassVisuals.irisShadowColor(dark),
             )
             .clip(RoundedCornerShape(CCRadius.Full))
             .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
@@ -661,16 +669,25 @@ fun CCFloatingAction(
 // ══════════════════════════════════════════════════════════════════════════
 
 /**
- * 页面大标题 —— 逐条对应 `PageHeader`（`components/ui.tsx:6-62`）。
+ * 页面大标题 —— 1:1 移植参考端 `AppHeader`（`AppGlassKit.tsx:109-150` +
+ * `app-glass-kit.css:223-245`），由 `components/ui.tsx` 的 `PageHeader` 接线。
  *
- * 结构（`DESIGN.md §4 Top Bar`）：
+ * ## 结构（DS-08 / DS-11）
  * ```
- * 有返回：【◯返回】 日期眉标（13.5/600 Grey）       【◯刷新】【◯动作】
- *                  标题（31pt/700 Ink）
- *                  副标题（14/400 Grey）
- * 根页面：日期眉标在标题上方，右侧只有一个白色圆钮
+ * 有返回：【◯ 40dp 玻璃圆钮】  副标题（12.5sp Grey）       【◯刷新】【◯动作】
+ *                            标题（19.8sp / 720；根页 26.4sp）
+ * 根页面（subAbove）：副标题在标题上方，右侧只有玻璃圆钮
  * ```
- * `subAbove = true` 时眉标在标题上方（根页面），否则在下方（二级页）。
+ * ## 参数来源
+ * ```
+ * .ag-header-title          1.24rem ≈ 19.8sp，font-weight 720，letter-spacing -.02em
+ * .ag-header.is-root title   1.65rem ≈ 26.4sp
+ * .ag-header-sub            0.78rem ≈ 12.5sp，color var(--ag-text-2)
+ * .ag-btn-icon              40×40 玻璃圆钮，图标 19px
+ * .ag-header                底部 74% 实色 → 透明 的渐隐蒙版
+ * ```
+ * ⚠️ DESIGN.md 的「31px Screen Title」是旧版桌面页头；参考端已经换成 AppHeader，
+ * 按「视觉以参考实现为准」的裁决取 19.8 / 26.4。
  */
 @Composable
 fun CCPageHeader(
@@ -684,78 +701,107 @@ fun CCPageHeader(
     actionIcon: ImageVector = CCIcons.Info,
     actionLabel: String? = null,
     actionDot: Boolean = false,
+    refreshBusy: Boolean = false,
     extra: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val ink = if (dark) Color(0xFFF3F5F9) else Color(0xFF141720)
+    val grey = if (dark) Color(0xFF8E95A5) else Color(0xFF646C7E)
+    val surface = if (dark) Color(0xFF000000) else Color(0xFFF4F6FA)
+    val titleSize = if (subAbove) GlassVisuals.headerTitleRootSp else GlassVisuals.headerTitleSp
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            // `.ag-header` 底部渐隐：74% 实色 → 透明（让列表滚入时柔化）
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to surface,
+                        0.74f to surface,
+                        1f to Color.Transparent,
+                    ),
+                ),
+            )
+            .padding(top = 6.dp, bottom = 12.dp),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = if (subAbove) Alignment.Bottom else Alignment.Top,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(11.dp),
+            if (onBack != null) {
+                CCGlassIconButton(
+                    icon = CCIcons.Left,
+                    contentDescription = "返回",
+                    onClick = onBack,
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (onBack != null) {
-                    CCIconButton(
-                        icon = CCIcons.Left,
-                        contentDescription = "返回",
-                        onClick = onBack,
+                if (subAbove && subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        color = grey,
+                        fontSize = GlassVisuals.headerSubSp.sp,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Column {
-                    if (subAbove && subtitle != null) {
-                        Text(
-                            text = subtitle,
-                            color = grey,
-                            fontSize = CCFontSize.SubtitleAbove,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                            lineHeight = 18.sp,
-                        )
-                    }
+                Text(
+                    text = title,
+                    color = ink,
+                    fontSize = titleSize.sp,
+                    fontWeight = androidx.compose.ui.text.font.FontWeight(720),
+                    // 中文标题不加负字距（DESIGN.md §3）
+                    letterSpacing = 0.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subAbove && subtitle != null) {
                     Text(
-                        text = title,
-                        color = ink,
-                        fontSize = CCFontSize.ScreenTitle,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        // 中文标题不加负字距（DESIGN.md §3）
-                        letterSpacing = 0.sp,
-                        lineHeight = 36.sp,
+                        text = subtitle,
+                        color = grey,
+                        fontSize = GlassVisuals.headerSubSp.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    if (!subAbove && subtitle != null) {
-                        Text(
-                            text = subtitle,
-                            color = grey,
-                            fontSize = CCFontSize.Subtitle,
-                            lineHeight = 19.sp,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
                 }
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 extra?.invoke(this)
                 if (onRefresh != null) {
-                    CCIconButton(
+                    CCGlassIconButton(
                         icon = CCIcons.Refresh,
-                        contentDescription = "刷新数据",
+                        contentDescription = if (refreshBusy) "正在刷新" else "刷新数据",
                         onClick = onRefresh,
+                        enabled = !refreshBusy,
                     )
                 }
                 if (onAction != null) {
-                    CCIconButton(
-                        icon = actionIcon,
-                        contentDescription = actionLabel,
-                        onClick = onAction,
-                        showDot = actionDot,
-                    )
+                    Box {
+                        CCGlassIconButton(
+                            icon = actionIcon,
+                            contentDescription = actionLabel,
+                            onClick = onAction,
+                        )
+                        if (actionDot) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 7.dp, end = 7.dp)
+                                    .size(7.dp)
+                                    .clip(RoundedCornerShape(CCRadius.Full))
+                                    .background(CCColor.HueRose),
+                            )
+                        }
+                    }
                 }
             }
         }

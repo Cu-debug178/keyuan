@@ -7,9 +7,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -20,6 +24,7 @@ import top.qianze.campus.core.datastore.ThemeMode
 import top.qianze.campus.core.datastore.UserPreferences
 import top.qianze.campus.core.design.theme.CampusChargeTheme
 import top.qianze.campus.core.design.theme.GlassMode
+import top.qianze.campus.core.design.theme.LocalHaptics
 import top.qianze.campus.ui.CampusChargeApp
 import java.lang.ref.WeakReference
 import kotlin.coroutines.resume
@@ -73,8 +78,19 @@ class MainActivity : ComponentActivity() {
                 PrefGlassMode.REFRACTION -> GlassMode.REFRACTION
                 PrefGlassMode.LITE -> GlassMode.LITE
             }
-            CampusChargeTheme(darkTheme = darkTheme, glassMode = glassMode) {
-                CampusChargeApp()
+            // DS-02：系统栏图标随主题切换深浅（参考端 `theme.ts:39-47` 的 statusBar 同步）
+            LaunchedEffect(darkTheme) {
+                val controller = WindowInsetsControllerCompat(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !darkTheme
+                controller.isAppearanceLightNavigationBars = !darkTheme
+                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+            }
+            // DS-09：触觉反馈注入（设计系统只认接口，Android 实现收口在 :core:capability）
+            CompositionLocalProvider(LocalHaptics provides app.haptics) {
+                CampusChargeTheme(darkTheme = darkTheme, glassMode = glassMode) {
+                    CampusChargeApp()
+                }
             }
         }
     }

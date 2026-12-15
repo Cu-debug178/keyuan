@@ -75,6 +75,7 @@ import top.qianze.campus.core.design.icon.CCIcons
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCThemeColor
 import top.qianze.campus.core.design.token.CCFontSize
 import top.qianze.campus.core.design.token.CCMotion
 import top.qianze.campus.core.design.token.CCRadius
@@ -608,10 +609,10 @@ private fun HomeLeftStack(
             HomeCountPill(
                 icon = CCIcons.Book,
                 iconBg = CCColor.FpIndigoBg,
-                iconTint = CCColor.Iris,
+                iconTint = CCThemeColor.iris,
                 label = "学习通待办",
                 badgeText = todoCount.toString(),
-                badgeBg = CCColor.Iris,
+                badgeBg = CCThemeColor.iris,
                 badgeFg = Color.White,
                 onClick = onOpenDashboard,
             )

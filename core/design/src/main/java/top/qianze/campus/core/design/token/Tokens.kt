@@ -1,8 +1,10 @@
 package top.qianze.campus.core.design.token
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import top.qianze.campus.core.design.theme.LocalIsDark
 
 /**
  * 设计令牌 —— **唯一真源**：`harmony/ref-kexiaomiao/apps/web/src/styles/tokens.css`
@@ -160,6 +162,9 @@ object CCColor {
     val TabPillBottom = Color(0xD1ECEEFC)
     /** 滑块描边 rgba(79,70,229,0.12) */
     val TabPillBorder = Color(0x1F4F46E5)
+    /** 通知未读圆点 `.notice-item-dot { background: #2549e5 }`（app.css:608-616） */
+    val NoticeDot = Color(0xFF2549E5)
+
     /** 焦点卡内标签胶囊 rgba(255,255,255,0.20) */
     val FocusTagBg = Color(0x33FFFFFF)
     /** 焦点卡内嵌块 rgba(0,0,0,0.14) */
@@ -470,6 +475,26 @@ object CCDarkColor {
     /** 深色 onPrimary / onSecondary：tokens.css `--brand-ink: #0f1018` */
     val BrandInk = Color(0xFF0F1018)
 
+    // ── 状态语义色的深色文字档（DS-03）──────────────────────────────────
+    // 参考端 `.cc-status-pill` / `.cc-kpi-card` 在深色下直接用填充色当文字色
+    // （#34C759 / #FF9500 / #FF3B30），而不是浅色档的 #248A3D / #C93400 / #D70015
+    // —— 后者在 #1C1B22 上对比度不足 2:1。
+    val AvailableText = Color(0xFF34C759)
+    val ChargingText = Color(0xFFFF9500)
+    val FaultText = Color(0xFFFF3B30)
+    val OfflineText = Color(0xFF8E8E93)
+
+    // ── 学习通 Dashboard Hero 深色渐变（tokens.css dark `--warn-from/to`、`--power-from/to`）──
+    val HeroUrgentFrom = Color(0xFF8C3B44)
+    val HeroUrgentTo = Color(0xFFB34D57)
+    val HeroClearFrom = Color(0xFF1B5E66)
+    val HeroClearTo = Color(0xFF267C85)
+
+    /** 深色状态浅底：同样是 12% 叠加，在深色卡上会自然变暗 */
+    val AvailableBg = Color(0x2934C759)
+    val ChargingBg = Color(0x29FF9500)
+    val FaultBg = Color(0x29FF3B30)
+
     // ── 首页顶部悬浮栏的深色覆写（app.css:3059-3062、3135-3140、3171-3173） ──
     /** `[data-theme="dark"] .home-date-pill { background: rgba(28,27,34,.94) }` */
     val TopBarDatePillBg = Color(0xF01C1B22)
@@ -481,6 +506,103 @@ object CCDarkColor {
     val TopBarPillShadow = Color(0x70000000)
     /** 深色 `--ik-shadow-control: 0 2px 10px rgba(0,0,0,.32)` */
     val TopBarMorphOpenShadow = Color(0x52000000)
+}
+
+/**
+ * 语义色的明暗自动切换（DS-03）—— 供页面直接读取，避免每处手写
+ * `if (dark) CCDarkColor.X else CCColor.X` 时漏掉一路。
+ *
+ * 只收录「必须随明暗切换」的颜色。业务状态**填充色**（`CCColor.Available` 等）
+ * 不在这里：契约 §3.0.1 规定状态色不随明暗变化。
+ */
+object CCThemeColor {
+    /** 品牌主色：浅色 #5548d9 / 深色 #8f85ff（深色下在 #1c1b22 上对比度 > 4.5:1） */
+    val iris: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.Iris else CCColor.Iris
+
+    /** 品牌浅底：浅色 rgba(85,72,217,.1) / 深色 rgba(143,133,255,.16) */
+    val irisTint: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.IrisTint else CCColor.IrisTint
+
+    /** 卡片 / 次级容器底 */
+    val chip: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.Chip else CCColor.Chip
+
+    val card: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.Card else CCColor.Card
+
+    val slate: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.Slate else CCColor.Slate
+
+    val hairline: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.Hairline else CCColor.Hairline
+
+    /**
+     * 警示浅底（充电中橙）：浅色 12% / 深色 16%。
+     * 深色下浅底必须更亮一点才能在 #1c1b22 上被看出来。
+     */
+    val chargingBg: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.ChargingBg else CCColor.ChargingBg
+
+    /** 警示文字：浅色 #C93400（深红，用于白底）/ 深色 #FF9500（亮橙，用于深底） */
+    val chargingText: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.ChargingText else CCColor.ChargingText
+
+    /** 空闲浅底 */
+    val availableBg: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.AvailableBg else CCColor.AvailableBg
+
+    /** 空闲文字：浅色 #248A3D / 深色 #34C759 */
+    val availableText: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.AvailableText else CCColor.AvailableText
+
+    /** 故障浅底 / 文字 */
+    val faultBg: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.FaultBg else CCColor.FaultBg
+
+    val faultText: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.FaultText else CCColor.FaultText
+
+    val offlineBg: Color @Composable get() =
+        if (LocalIsDark.current) Color(0x298E8E93) else CCColor.OfflineBg
+
+    val offlineText: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.OfflineText else CCColor.Offline
+
+    /** 内容柔色：青 / 蓝 / 玫瑰（深色各有一档更亮的版本） */
+    val hueTeal: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.HueTeal else CCColor.HueTeal
+
+    val hueTealTint: Color @Composable get() =
+        if (LocalIsDark.current) Color(0x2958C4CC) else CCColor.HueTealTint
+
+    val hueBlue: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.HueBlue else CCColor.HueBlue
+
+    val hueBlueTint: Color @Composable get() =
+        if (LocalIsDark.current) Color(0x297AA0DB) else CCColor.HueBlueTint
+
+    val roseInk: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.HueRose else CCColor.RoseInk
+
+    /** 玫瑰柔底（`rgba(236,111,120,.13)`，深色 `rgba(242,131,140,.18)`） */
+    val roseTintSoft: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.HueRoseTint else CCColor.RoseTintSoft
+
+    /** 柔色 apricot（深色 #f2b45a） */
+    val hueApricot: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.HueApricot else CCColor.HueApricot
+
+    /** 考试安全模式按钮（浅色 #059669 / 深色亮绿 #34d399） */
+    val examSafeBtn: Color @Composable get() =
+        if (LocalIsDark.current) Color(0xFF34D399) else CCColor.ExamSafeBtn
+
+    /** 考试紧急红底（浅色 #FFE5E3 / 深色 rgba(255,118,118,.16)） */
+    val examUrgentCountBg: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.ExamUrgentCountBg else CCColor.ExamUrgentCountBg
+
+    val examUrgentTagFg: Color @Composable get() =
+        if (LocalIsDark.current) CCDarkColor.ExamUrgentTagFg else CCColor.ExamUrgentTagFg
 }
 
 /**
@@ -519,14 +641,21 @@ object CCShadow {
     val TabElevation = 6.dp
     val TabAlpha = 0.15f
 
-    /** 焦点卡彩色投影 rgba(161,131,180,.30) —— 注意这是**wash 紫**，不是 iris 紫 */
+    /**
+     * 焦点卡彩色投影 `--ik-shadow-wash: 0 8px 28px rgba(82,79,208,.28)`。
+     *
+     * DS-10 修正：此前登记成 rgba(161,131,180,.30)（`.power::after` 的玻璃圆斑色），
+     * 与 tokens.css 的 wash 投影不符。0.28 × 255 ≈ 71 → alpha `0x47`。
+     */
     val WashElevation = 8.dp
-    val WashColor = Color(0x4DA183B4)
+    val WashColor = Color(0x47524FD0)
+    /** 深色 `--ik-shadow-wash: 0 8px 24px rgba(0,0,0,.36)`（0.36×255≈92） */
+    val WashDarkColor = Color(0x5C000000)
     /** 兼容旧名 */
     val IrisElevation = 8.dp
     /** `--ik-shadow-iris` rgba(85,72,217,0.34) → 0x57 = 87/255 */
     val IrisColor = Color(0x575548D9)
-    /** DESIGN.md §6 Iris float rgba(94,85,214,.42) */
+    /** 深色 `--ik-shadow-iris: 0 4px 16px rgba(94,85,214,0.42)` */
     val IrisFloatColor = Color(0x6B5E55D6)
 
     val SheetElevation = 6.dp

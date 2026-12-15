@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,6 +46,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -184,6 +190,8 @@ fun MineScreen(
     onOpenUpdateSettings: (() -> Unit)? = null,
     onOpenGuide: (() -> Unit)? = null,
     onOpenNotificationSettings: () -> Unit = {},
+    /** DS-07：是否进入子页（`page != ROOT`）—— 根组合据此隐藏底栏（参考端 `.mobile-nav.in-sub`）。 */
+    onInSubChange: (Boolean) -> Unit = {},
 ) {
     val app = campus()
     val context = LocalContext.current
@@ -197,6 +205,9 @@ fun MineScreen(
     val liveStatus by app.chargeLive.statusFlow.collectAsState()
 
     var page by remember { mutableStateOf(ProfileSubPage.ROOT) }
+    // DS-07：把子页状态回传根组合（本页被组合销毁时也要复位）
+    LaunchedEffect(page) { onInSubChange(page != ProfileSubPage.ROOT) }
+    DisposableEffect(Unit) { onDispose { onInSubChange(false) } }
     var query by remember { mutableStateOf("") }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showResetDeviceConfirm by remember { mutableStateOf(false) }
@@ -345,7 +356,7 @@ fun MineScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(pal.canvas)
+            // DS-17：不整屏铺实色，让根组合的画布渐变透上来
             .verticalScroll(rememberScrollState())
             .padding(horizontal = CCSpace.Side, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -396,7 +407,12 @@ fun MineScreen(
                         modifier = Modifier
                             .size(54.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris))),
+                            .background(
+                                Brush.verticalGradient(
+                                    if (dark) listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
+                                    else listOf(CCColor.IrisTop, CCColor.Iris),
+                                ),
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(CCIcons.Cat, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
@@ -774,7 +790,9 @@ fun MineScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("选择适合现在的色调，所有页面即时更新。", color = pal.secondary, fontSize = 13.sp)
-                    ThemeMode.entries.forEach { mode ->
+                    // DS-14：顺序固定为「浅色 / 深色 / 跟随系统」（参考端 `InfoModals.tsx:163-168`）；
+                    // 点击后**不关闭弹窗**，留在同一弹窗里继续选玻璃质感。
+                    ThemeMode.pickerOrder.forEach { mode ->
                         val selected = prefs.themeMode == mode
                         PfChoiceRow(
                             label = mode.label,
@@ -786,7 +804,6 @@ fun MineScreen(
                             },
                             pal = pal,
                             onClick = {
-                                showThemeDialog = false
                                 scope.launch { app.prefs.setThemeMode(mode) }
                             },
                         )
@@ -1040,7 +1057,7 @@ private fun AboutSubPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(pal.canvas)
+            // DS-17：不整屏铺实色，让根组合的画布渐变透上来
             .verticalScroll(rememberScrollState())
             .padding(horizontal = CCSpace.Side, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1160,7 +1177,7 @@ private fun PrivacySubPage(onBack: () -> Unit, pal: PfPalette) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(pal.canvas)
+            // DS-17：不整屏铺实色，让根组合的画布渐变透上来
             .verticalScroll(rememberScrollState())
             .padding(horizontal = CCSpace.Side, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1219,11 +1236,12 @@ private fun PrivacySubPage(onBack: () -> Unit, pal: PfPalette) {
 
 @Composable
 private fun SupportSubPage(pal: PfPalette, onBack: () -> Unit) {
+    val dark = LocalIsDark.current
     // 本机没有 `reward-qr.jpg` / 赞赏码资源：按参考端 `REWARD_QR_IMAGE === null` 的占位分支实现
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(pal.canvas)
+            // DS-17：不整屏铺实色，让根组合的画布渐变透上来
             .verticalScroll(rememberScrollState())
             .padding(horizontal = CCSpace.Side, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1254,7 +1272,12 @@ private fun SupportSubPage(pal: PfPalette, onBack: () -> Unit) {
                     modifier = Modifier
                         .size(64.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris))),
+                        .background(
+                                Brush.verticalGradient(
+                                    if (dark) listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
+                                    else listOf(CCColor.IrisTop, CCColor.Iris),
+                                ),
+                            ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(CCIcons.Cat, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
@@ -1300,11 +1323,12 @@ private fun SupportSubPage(pal: PfPalette, onBack: () -> Unit) {
 
 @Composable
 private fun FeedbackSubPage(pal: PfPalette, onBack: () -> Unit, onToast: (String) -> Unit) {
+    val dark = LocalIsDark.current
     val context = LocalContext.current
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(pal.canvas)
+            // DS-17：不整屏铺实色，让根组合的画布渐变透上来
             .verticalScroll(rememberScrollState())
             .padding(horizontal = CCSpace.Side, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1352,7 +1376,12 @@ private fun FeedbackSubPage(pal: PfPalette, onBack: () -> Unit, onToast: (String
                         .fillMaxWidth()
                         .height(44.dp)
                         .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
+                        .background(
+                            Brush.verticalGradient(
+                                if (dark) listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
+                                else listOf(CCColor.IrisTop, CCColor.Iris),
+                            ),
+                        )
                         .clickableNoRipple {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("qq", QQ_GROUP_NUMBER))
@@ -1478,7 +1507,12 @@ private fun PfChoiceRow(
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) pal.badgeBg else pal.field)
             .border(1.dp, if (selected) pal.accent.copy(alpha = 0.4f) else Color.Transparent, RoundedCornerShape(14.dp))
-            .clickableNoRipple(onClick = onClick)
+            .semantics {
+                role = Role.RadioButton
+                contentDescription = label
+                stateDescription = if (selected) "已选中" else "未选中"
+            }
+            .clickableNoRipple(role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

@@ -30,6 +30,7 @@ import top.qianze.campus.core.design.component.SolidCard
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCThemeColor
 import top.qianze.campus.core.design.token.CCSpace
 
 /**
@@ -81,7 +82,7 @@ fun CardContent(
 ) {
     val dark = LocalIsDark.current
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val brand = CCColor.Iris
+    val brand = CCThemeColor.iris
 
     Column(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.padding(horizontal = CCSpace.Side, vertical = 12.dp)) {
@@ -112,7 +113,7 @@ fun CardContent(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(state.error.orEmpty(), color = CCColor.ChargingText, fontSize = 13.sp)
+                        Text(state.error.orEmpty(), color = CCThemeColor.chargingText, fontSize = 13.sp)
                         if (state.authRequired) {
                             TextButton(onClick = onRequestSchoolLogin) { Text("登录科大 VPN 后重试") }
                         }

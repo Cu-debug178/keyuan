@@ -27,7 +27,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -43,6 +45,7 @@ import top.qianze.campus.core.design.component.CCPillTone
 import top.qianze.campus.core.design.component.CCTextButton
 import top.qianze.campus.core.design.component.clickablePressable
 import top.qianze.campus.core.design.icon.CCIcons
+import top.qianze.campus.core.design.theme.GlassVisuals
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
@@ -108,6 +111,7 @@ fun HomeMapDock(
     onOpenClassroomsCapsule: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val dark = LocalIsDark.current
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -204,7 +208,8 @@ fun HomeMapDock(
                         .clip(RoundedCornerShape(CCRadius.Full))
                         .background(
                             Brush.linearGradient(
-                                listOf(CCColor.IrisTop, CCColor.Iris),
+                                if (dark) listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
+                                else listOf(CCColor.IrisTop, CCColor.Iris),
                             ),
                         )
                         .clickablePressable(onClick = onRequestFullSheet)
@@ -251,20 +256,46 @@ private fun SimplePoiCapsule(
         modifier = Modifier
             .height(40.dp)
             .then(
-                if (dark) Modifier
-                else Modifier.shadow(
-                    elevation = 6.dp,
-                    shape = shape,
-                    ambientColor = CCShadow.VioletGrey.copy(alpha = 0.15f),
-                    spotColor = CCShadow.VioletGrey.copy(alpha = 0.15f),
-                )
+                if (dark) {
+                    // DS-15：深色胶囊 0 8px 24px rgba(0,0,0,.45)（app.css:3718-3723）
+                    Modifier.shadow(
+                        elevation = 8.dp,
+                        shape = shape,
+                        ambientColor = CCDarkColor.DockCapsuleShadow,
+                        spotColor = CCDarkColor.DockCapsuleShadow,
+                    )
+                } else {
+                    Modifier.shadow(
+                        elevation = 6.dp,
+                        shape = shape,
+                        ambientColor = CCShadow.VioletGrey.copy(alpha = 0.15f),
+                        spotColor = CCShadow.VioletGrey.copy(alpha = 0.15f),
+                    )
+                }
             )
             .clip(shape)
-            .background(if (dark) CCDarkColor.CapsuleBg else CCColor.CapsuleBg)
+            .background(if (dark) CCDarkColor.DockCapsuleBg else CCColor.CapsuleBg)
             .border(
                 width = 1.dp,
-                color = if (dark) CCDarkColor.CapsuleBorder else CCColor.CapsuleBorder,
+                color = if (dark) CCDarkColor.DockCapsuleBorder else CCColor.CapsuleBorder,
                 shape = shape,
+            )
+            .then(
+                // 深色胶囊顶部 inset 1px 高光 rgba(255,255,255,.22)（app.css:3722）
+                if (dark) {
+                    Modifier.drawWithContent {
+                        drawContent()
+                        val h = 1.dp.toPx()
+                        drawLine(
+                            color = GlassVisuals.capsuleInnerHighlight,
+                            start = Offset(14.dp.toPx(), 0.5f),
+                            end = Offset(size.width - 14.dp.toPx(), 0.5f),
+                            strokeWidth = h,
+                        )
+                    }
+                } else {
+                    Modifier
+                },
             )
             .clickablePressable(onClick = onClick)
             .padding(start = 6.dp, end = 12.dp),
@@ -603,23 +634,43 @@ private fun PoiCapsule(
         modifier = base
             .height(height)
             .then(
-                if (dark) Modifier
-                else Modifier.shadow(
-                    elevation = if (expanded) 10.dp else 6.dp,
-                    shape = shape,
-                    ambientColor = CCShadow.VioletGrey.copy(alpha = if (expanded) 0.20f else 0.15f),
-                    spotColor = CCShadow.VioletGrey.copy(alpha = if (expanded) 0.20f else 0.15f),
-                )
+                if (dark) {
+                    // DS-15：深色胶囊底部 0 8px 24px rgba(0,0,0,.45)
+                    Modifier.shadow(
+                        elevation = if (expanded) 10.dp else 8.dp,
+                        shape = shape,
+                        ambientColor = CCDarkColor.DockCapsuleShadow,
+                        spotColor = CCDarkColor.DockCapsuleShadow,
+                    )
+                } else {
+                    Modifier.shadow(
+                        elevation = if (expanded) 10.dp else 6.dp,
+                        shape = shape,
+                        ambientColor = CCShadow.VioletGrey.copy(alpha = if (expanded) 0.20f else 0.15f),
+                        spotColor = CCShadow.VioletGrey.copy(alpha = if (expanded) 0.20f else 0.15f),
+                    )
+                }
             )
             .clip(shape)
-            .background(if (dark) CCDarkColor.CapsuleBg else CCColor.CapsuleBg)
+            .background(if (dark) CCDarkColor.DockCapsuleBg else CCColor.CapsuleBg)
             .border(
                 width = 1.dp,
-                color = if (dark) CCDarkColor.CapsuleBorder else CCColor.CapsuleBorder,
+                color = if (dark) CCDarkColor.DockCapsuleBorder else CCColor.CapsuleBorder,
                 shape = shape,
             )
             .then(if (!expanded) Modifier.clickablePressable(onClick = onExpand) else Modifier),
     ) {
+        // 深色胶囊顶部 inset 1px 高光 rgba(255,255,255,.22)（app.css:3722）
+        if (dark) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .padding(horizontal = 14.dp)
+                    .background(GlassVisuals.capsuleInnerHighlight),
+            )
+        }
         if (expanded) {
             // 展开：← 返回 + 横向 chip
             Row(

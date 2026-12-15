@@ -33,6 +33,7 @@ import top.qianze.campus.core.design.icon.CCIcons
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCThemeColor
 import top.qianze.campus.core.design.token.CCFontSize
 import top.qianze.campus.core.design.token.CCRadius
 import top.qianze.campus.core.design.token.CCShadow
@@ -298,7 +299,7 @@ private fun PowerCard(
                         Icon(
                             imageVector = CCIcons.Air,
                             contentDescription = null,
-                            tint = if (isGradient) Color.White else CCColor.HueTeal,
+                            tint = if (isGradient) Color.White else CCThemeColor.hueTeal,
                             modifier = Modifier.size(17.dp),
                         )
                         Text(
@@ -466,7 +467,7 @@ private fun PowerSegButton(
             tint = when {
                 onGradient && active -> CCColor.Ink      // 白底胶囊上必须用深色图标
                 onGradient -> Color.White
-                active -> CCColor.HueTeal
+                active -> CCThemeColor.hueTeal
                 else -> grey
             },
             modifier = Modifier.size(13.dp),
@@ -699,8 +700,8 @@ private fun GuideCard(
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val (bg, fg) = when (tone) {
-        GuideTone.Blue -> CCColor.HueBlueTint to CCColor.HueBlue
-        GuideTone.Teal -> CCColor.HueTealTint to CCColor.HueTeal
+        GuideTone.Blue -> CCThemeColor.hueBlueTint to CCThemeColor.hueBlue
+        GuideTone.Teal -> CCThemeColor.hueTealTint to CCThemeColor.hueTeal
     }
 
     CCCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {

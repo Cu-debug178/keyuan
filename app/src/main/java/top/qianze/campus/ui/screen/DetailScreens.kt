@@ -64,6 +64,7 @@ import top.qianze.campus.core.common.portLabel
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCThemeColor
 import top.qianze.campus.core.design.token.CCRadius
 import top.qianze.campus.core.design.token.CCSpace
 import top.qianze.campus.core.model.Connector
@@ -147,8 +148,8 @@ fun statusName(s: PortStatus): String = when (s) {
  */
 @Composable
 private fun AggregatePanel(free: Int, total: Int, charging: Int) {
-    val toneBg = if (free > 0) CCColor.AvailableBg else CCColor.ChargingBg
-    val toneFg = if (free > 0) CCColor.AvailableText else CCColor.ChargingText
+    val toneBg = if (free > 0) CCThemeColor.availableBg else CCThemeColor.chargingBg
+    val toneFg = if (free > 0) CCThemeColor.availableText else CCThemeColor.chargingText
     Surface(
         color = toneBg,
         shape = RoundedCornerShape(CCRadius.Thumb),
@@ -258,8 +259,8 @@ fun StationDetailScreen(
                                     ).joinToString(" · "),
                                 )
                             }
-                            val pillBg = if (freeSum > 0) CCColor.AvailableBg else CCColor.ChargingBg
-                            val pillFg = if (freeSum > 0) CCColor.AvailableText else CCColor.ChargingText
+                            val pillBg = if (freeSum > 0) CCThemeColor.availableBg else CCThemeColor.chargingBg
+                            val pillFg = if (freeSum > 0) CCThemeColor.availableText else CCThemeColor.chargingText
                             Surface(color = pillBg, shape = RoundedCornerShape(CCRadius.Full)) {
                                 Text(
                                     text = if (totalSum == 0) "暂无插口数据" else "$freeSum / $totalSum 空闲",
@@ -485,7 +486,7 @@ fun PortDetailScreen(
                 )
                 if (c.status == PortStatus.CHARGING) {
                     c.elapsedMinutes?.let { mins ->
-                        Text(elapsedCopy(mins), color = CCColor.ChargingText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(elapsedCopy(mins), color = CCThemeColor.chargingText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         val progress = (mins.toFloat() / 720f).coerceIn(0f, 1f)
                         Box(
                             modifier = Modifier
@@ -514,7 +515,7 @@ fun PortDetailScreen(
                         fontSize = 14.sp,
                     )
                 } else if (c.status == PortStatus.FAULT) {
-                    Text("设备上报故障，建议改选相邻空闲插口。", color = CCColor.FaultText, fontSize = 14.sp)
+                    Text("设备上报故障，建议改选相邻空闲插口。", color = CCThemeColor.faultText, fontSize = 14.sp)
                 } else {
                     Hint("插口当前离线或状态未知，请以现场指示灯为准。")
                 }
@@ -546,7 +547,7 @@ fun PortDetailScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(CCRadius.Tile),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (c.status == PortStatus.AVAILABLE) CCColor.Iris else CCColor.Offline,
+                        containerColor = if (c.status == PortStatus.AVAILABLE) CCThemeColor.iris else CCColor.Offline,
                         contentColor = Color.White,
                     ),
                 ) {
@@ -630,8 +631,8 @@ fun SubscriptionButtons(site: Station, port: Connector?) {
             modifier = Modifier.weight(1f),
             shape = RoundedCornerShape(CCRadius.Tile),
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (subscribed) CCColor.Chip else CCColor.Iris,
-                contentColor = if (subscribed) CCColor.Ink else Color.White,
+                containerColor = if (subscribed) CCThemeColor.chip else CCThemeColor.iris,
+                contentColor = if (subscribed) CCThemeColor.iris else Color.White,
             ),
         ) {
             Icon(

@@ -95,6 +95,8 @@ fun HomeSheet(
     Column(
         modifier = modifier
             .fillMaxSize()
+            // `.home-sheet-surface { background: var(--ik-ground) }` —— 抽屉是自己的不透明底，
+            // 不跟随画布渐变（DS-17 只作用于页面画布，不改变抽屉语义）
             .background(if (dark) CCDarkColor.Ground else CCColor.Ground),
     ) {
         // ── 拖拽手柄（`.home-sheet-handle-btn` + `.home-sheet-handle`）──

@@ -65,6 +65,7 @@ import top.qianze.campus.core.datastore.UserPreferences
 import top.qianze.campus.core.design.component.SolidCard
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
+import top.qianze.campus.core.design.token.CCThemeColor
 import top.qianze.campus.core.design.token.CCRadius
 import top.qianze.campus.core.design.token.CCSpace
 import top.qianze.campus.core.model.Station
@@ -356,12 +357,12 @@ fun MapScreen(onBack: () -> Unit, open: (String, String) -> Unit) {
                             Hint(meta)
                         }
                         Surface(
-                            color = if (selected.freePorts > 0) CCColor.AvailableBg else CCColor.ChargingBg,
+                            color = if (selected.freePorts > 0) CCThemeColor.availableBg else CCThemeColor.chargingBg,
                             shape = RoundedCornerShape(CCRadius.Full),
                         ) {
                             Text(
                                 text = "${selected.freePorts}/${selected.totalPorts} 空闲",
-                                color = if (selected.freePorts > 0) CCColor.AvailableText else CCColor.ChargingText,
+                                color = if (selected.freePorts > 0) CCThemeColor.availableText else CCThemeColor.chargingText,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),

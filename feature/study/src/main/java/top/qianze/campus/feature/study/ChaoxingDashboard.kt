@@ -72,6 +72,7 @@ import top.qianze.campus.core.design.icon.CCIcons
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCThemeColor
 import top.qianze.campus.core.design.token.CCRadius
 import top.qianze.campus.core.design.token.CCSpace
 import kotlin.math.roundToInt
@@ -408,6 +409,7 @@ fun DashboardPanel(
         loading = loading,
         examSafeMode = examSafeMode,
         inProgressCount = inProgressExams.size,
+        dark = LocalIsDark.current,
     )
 
     Box(Modifier.fillMaxSize()) {
@@ -493,8 +495,8 @@ fun DashboardPanel(
                                         courseError == "parse" -> "课程数据解析失败，请稍后重试"
                                         else -> "课程数据请求失败，请检查网络"
                                     },
-                                    bg = CCColor.IrisTint,
-                                    border = CCColor.Iris.copy(alpha = 0.26f),
+                                    bg = CCThemeColor.irisTint,
+                                    border = CCThemeColor.iris.copy(alpha = 0.26f),
                                     actionLabel = if (authRequired) "重新登录" else null,
                                     onAction = if (authRequired) onLogin else null,
                                 )
@@ -715,8 +717,8 @@ fun DashboardPanel(
                                             actError == "parse" -> "课程数据解析失败，请稍后重试"
                                             else -> "课程数据请求失败，请检查网络"
                                         },
-                                        bg = CCColor.IrisTint,
-                                        border = CCColor.Iris.copy(alpha = 0.26f),
+                                        bg = CCThemeColor.irisTint,
+                                        border = CCThemeColor.iris.copy(alpha = 0.26f),
                                         actionLabel = if (actAuth) "重新登录" else null,
                                         onAction = if (actAuth) onLogin else null,
                                     )
@@ -1162,41 +1164,42 @@ private fun dashboardBanner(
     loading: Boolean,
     examSafeMode: Boolean,
     inProgressCount: Int,
+    dark: Boolean,
 ): BannerSpec? {
     val dash = state.chaoxing
     if (examSafeMode) {
         return BannerSpec(
             text = "考试安全模式已开启：已暂停学习通同步、无感续登与内嵌打开（教务与电费正常）",
-            bg = CCColor.ExamSafeBg,
-            border = CCColor.ExamSafeBorder,
+            bg = if (dark) Color(0x2610B981) else CCColor.ExamSafeBg,
+            border = if (dark) Color(0x4D10B981) else CCColor.ExamSafeBorder,
             actionLabel = "关闭",
-            actionColor = CCColor.ExamSafeBtn,
+            actionColor = if (dark) Color(0xFF34D399) else CCColor.ExamSafeBtn,
             action = BannerAction.TOGGLE_SAFE_OFF,
         )
     }
     if (inProgressCount > 0 && (loggedIn || hasCachedData)) {
         return BannerSpec(
             text = "检测到 $inProgressCount 场正在进行/即将开考的考试，已自动暂停学习通无感续登；建议开启考试安全模式防多端异常",
-            bg = CCColor.ExamWarnBg,
-            border = CCColor.ExamWarnBorder,
+            bg = if (dark) Color(0x26F59E0B) else CCColor.ExamWarnBg,
+            border = if (dark) Color(0x52F59E0B) else CCColor.ExamWarnBorder,
             actionLabel = "开启保护",
-            actionColor = CCColor.ExamWarnBtn,
+            actionColor = if (dark) Color(0xFFFBBF24) else CCColor.ExamWarnBtn,
             action = BannerAction.TOGGLE_SAFE_ON,
         )
     }
     if (loading && hasCachedData && dash.authRequired) {
         return BannerSpec(
             text = "正在无感续登学习通…",
-            bg = CCColor.IrisTint,
-            border = CCColor.Iris.copy(alpha = 0.26f),
+            bg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint,
+            border = (if (dark) CCDarkColor.Iris else CCColor.Iris).copy(alpha = 0.26f),
             actionLabel = null,
         )
     }
     if (dash.authRequired && hasCachedData) {
         return BannerSpec(
             text = "学习通登录已过期，当前显示上次缓存",
-            bg = CCColor.IrisTint,
-            border = CCColor.Iris.copy(alpha = 0.26f),
+            bg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint,
+            border = (if (dark) CCDarkColor.Iris else CCColor.Iris).copy(alpha = 0.26f),
             actionLabel = "重新登录",
             action = BannerAction.LOGIN,
         )
@@ -1210,8 +1213,8 @@ private fun dashboardBanner(
         val reason = if (dash.error == "parse") "列表未能识别" else "网络请求失败"
         return BannerSpec(
             text = "$label$reason${if (hasCachedData) "，当前显示上次缓存" else "，请稍后重试"}",
-            bg = CCColor.IrisTint,
-            border = CCColor.Iris.copy(alpha = 0.26f),
+            bg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint,
+            border = (if (dark) CCDarkColor.Iris else CCColor.Iris).copy(alpha = 0.26f),
             actionLabel = if (loading) "刷新中" else "重试",
             action = BannerAction.REFRESH,
         )
@@ -1229,6 +1232,7 @@ private fun BannerRow(
     onAction: (() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
+    val resolvedActionColor = if (actionColor == CCColor.Iris) CCThemeColor.iris else actionColor
     Surface(
         color = bg,
         shape = RoundedCornerShape(14.dp),
@@ -1252,7 +1256,7 @@ private fun BannerRow(
                 Surface(
                     onClick = onAction,
                     shape = RoundedCornerShape(CCRadius.Full),
-                    color = actionColor,
+                    color = resolvedActionColor,
                 ) {
                     Text(
                         actionLabel,
@@ -1282,10 +1286,10 @@ private fun DashConnectCard(loading: Boolean, onLogin: () -> Unit, onLaunchApp: 
                 modifier = Modifier
                     .size(52.dp)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(CCColor.IrisTint),
+                    .background(CCThemeColor.irisTint),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(CCIcons.Grid, contentDescription = null, tint = CCColor.Iris, modifier = Modifier.size(26.dp))
+                Icon(CCIcons.Grid, contentDescription = null, tint = CCThemeColor.iris, modifier = Modifier.size(26.dp))
             }
             Text("连接超星学习通", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = cInk(dark))
             Text(
@@ -1299,7 +1303,7 @@ private fun DashConnectCard(loading: Boolean, onLogin: () -> Unit, onLaunchApp: 
             Surface(
                 onClick = onLogin,
                 shape = RoundedCornerShape(CCRadius.Full),
-                color = CCColor.Iris,
+                color = CCThemeColor.iris,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -1342,16 +1346,17 @@ private fun DashHero(
     courseName: String,
     onClick: () -> Unit,
 ) {
+    val dark = LocalIsDark.current
     val urgent = hero?.urgent == true
     val from = when {
-        hero == null -> CCColor.HeroClearFrom
-        urgent -> CCColor.HeroUrgentFrom
-        else -> CCColor.WashTop
+        hero == null -> if (dark) CCDarkColor.HeroClearFrom else CCColor.HeroClearFrom
+        urgent -> if (dark) CCDarkColor.HeroUrgentFrom else CCColor.HeroUrgentFrom
+        else -> if (dark) CCDarkColor.WashTop else CCColor.WashTop
     }
     val to = when {
-        hero == null -> CCColor.HeroClearTo
-        urgent -> CCColor.HueRose
-        else -> CCColor.WashBottom
+        hero == null -> if (dark) CCDarkColor.HeroClearTo else CCColor.HeroClearTo
+        urgent -> if (dark) CCDarkColor.HeroUrgentTo else CCColor.HueRose
+        else -> if (dark) CCDarkColor.WashBottom else CCColor.WashBottom
     }
     val shadowColor = when {
         hero == null -> CCColor.HeroShadowClear
@@ -1535,10 +1540,10 @@ private fun DashFilterPills(
             Surface(
                 onClick = { onSelect(value) },
                 shape = RoundedCornerShape(CCRadius.Full),
-                color = if (selected) CCColor.IrisTint else cCard(dark),
+                color = if (selected) CCThemeColor.irisTint else cCard(dark),
                 border = androidx.compose.foundation.BorderStroke(
                     1.dp,
-                    if (selected) CCColor.Iris.copy(alpha = 0.38f) else cLine(dark),
+                    if (selected) CCThemeColor.iris.copy(alpha = 0.38f) else cLine(dark),
                 ),
             ) {
                 Text(
@@ -1568,7 +1573,7 @@ private fun DashGroupHead(label: String, count: Int, urgent: Boolean) {
             color = if (urgent) cDanger(dark) else cGrey(dark),
         )
         Surface(
-            color = if (urgent) CCColor.RoseTintSoft else cRaised(dark),
+            color = if (urgent) CCThemeColor.roseTintSoft else cRaised(dark),
             shape = RoundedCornerShape(CCRadius.Full),
         ) {
             Text(
@@ -1701,10 +1706,10 @@ private fun DashTodoRow(
 }
 
 private fun badgeColors(level: String, dark: Boolean): Pair<Color, Color> = when (level) {
-    "urgent" -> CCColor.RoseTintSoft to cDanger(dark)
-    "soon" -> CCColor.HueApricot.copy(alpha = 0.16f) to cSport(dark)
+    "urgent" -> (if (dark) CCDarkColor.HueRoseTint else CCColor.RoseTintSoft) to cDanger(dark)
+    "soon" -> (if (dark) CCDarkColor.HueApricot else CCColor.HueApricot).copy(alpha = 0.16f) to cSport(dark)
     "done" -> cRaised(dark) to cGrey(dark)
-    else -> CCColor.IrisTint to cBrand(dark)
+    else -> (if (dark) CCDarkColor.IrisTint else CCColor.IrisTint) to cBrand(dark)
 }
 
 @Composable
@@ -1778,13 +1783,13 @@ private fun DashSyncBanner(text: String) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(CCColor.IrisTint)
+            .background(CCThemeColor.irisTint)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(CCColor.Iris))
-        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = CCColor.Iris)
+        Box(Modifier.size(8.dp).clip(CircleShape).background(CCThemeColor.iris))
+        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = CCThemeColor.iris)
     }
 }
 
@@ -1969,7 +1974,7 @@ private fun SwipeProgressCard(
                                 if (full) {
                                     listOf(CCColor.HeroClearFrom, cMech(dark))
                                 } else {
-                                    listOf(CCColor.WashTop, cBrand(dark))
+                                    listOf(if (dark) CCDarkColor.WashTop else CCColor.WashTop, cBrand(dark))
                                 },
                             ),
                         ),
@@ -2020,9 +2025,9 @@ private fun DashDownloadHistory(
                 ) {
                     val ext = Regex("\\.([a-z0-9]{1,6})$", RegexOption.IGNORE_CASE)
                         .find(rec.fileName)?.groupValues?.getOrNull(1)?.uppercase().orEmpty().ifBlank { "FILE" }
-                    Surface(color = CCColor.IrisTint, shape = RoundedCornerShape(8.dp)) {
+                    Surface(color = CCThemeColor.irisTint, shape = RoundedCornerShape(8.dp)) {
                         Box(Modifier.widthIn(min = 38.dp).height(26.dp), contentAlignment = Alignment.Center) {
-                            Text(ext.take(4), fontSize = 10.sp, fontWeight = FontWeight.Black, color = CCColor.Iris)
+                            Text(ext.take(4), fontSize = 10.sp, fontWeight = FontWeight.Black, color = CCThemeColor.iris)
                         }
                     }
                     Column(
@@ -2049,12 +2054,12 @@ private fun DashDownloadHistory(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Surface(onClick = { onOpen(rec) }, color = CCColor.ExamSafeBg, shape = RoundedCornerShape(CCRadius.Full)) {
+                    Surface(onClick = { onOpen(rec) }, color = if (LocalIsDark.current) Color(0x2610B981) else CCColor.ExamSafeBg, shape = RoundedCornerShape(CCRadius.Full)) {
                         Text(
                             "打开",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = CCColor.ExamSafeBtn,
+                            color = CCThemeColor.examSafeBtn,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         )
                     }
@@ -2174,12 +2179,12 @@ private fun DashCourseRows(courses: List<ChaoxingCourse>, muted: Boolean, onOpen
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (!muted) {
-                            Surface(color = CCColor.IrisTint, shape = RoundedCornerShape(6.dp)) {
+                            Surface(color = CCThemeColor.irisTint, shape = RoundedCornerShape(6.dp)) {
                                 Text(
                                     "本学期",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = CCColor.Iris,
+                                    color = CCThemeColor.iris,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                 )
                             }
@@ -2245,9 +2250,9 @@ private fun DashboardSettingsDialog(
                 ) {
                     // 1. 考试安全模式（绿色框）
                     Surface(
-                        color = CCColor.ExamSafeBg,
+                        color = if (dark) Color(0x2610B981) else CCColor.ExamSafeBg,
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CCColor.ExamSafeBorder),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, if (dark) Color(0x4D10B981) else CCColor.ExamSafeBorder),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -2266,7 +2271,7 @@ private fun DashboardSettingsDialog(
                                 Switch(
                                     checked = prefs.chaoxingExamSafeMode,
                                     onCheckedChange = onToggleExamSafeMode,
-                                    colors = SwitchDefaults.colors(checkedTrackColor = CCColor.ExamSafeBtn),
+                                    colors = SwitchDefaults.colors(checkedTrackColor = CCThemeColor.examSafeBtn),
                                 )
                             }
                             Text(
@@ -2324,7 +2329,7 @@ private fun DashboardSettingsDialog(
                                     onChanged(current.copy(ignoredCourses = next))
                                 },
                                 shape = RoundedCornerShape(CCRadius.Full),
-                                color = if (isIgnored) CCColor.Iris else cCard(dark),
+                                color = if (isIgnored) CCThemeColor.iris else cCard(dark),
                                 border = if (isIgnored) null else androidx.compose.foundation.BorderStroke(1.dp, cLine(dark)),
                             ) {
                                 Text(
@@ -2406,7 +2411,7 @@ private fun SettingSwitchRow(label: String, checked: Boolean, onCheckedChange: (
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = CCColor.Iris),
+            colors = SwitchDefaults.colors(checkedTrackColor = CCThemeColor.iris),
         )
     }
 }

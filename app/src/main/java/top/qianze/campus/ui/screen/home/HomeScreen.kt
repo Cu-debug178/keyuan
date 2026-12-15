@@ -487,8 +487,7 @@ fun HomeScreen(
 
     Box(
         modifier = Modifier
-            .fillMaxSize()
-            .background(if (dark) CCDarkColor.Ground else CCColor.Ground),
+            .fillMaxSize(),
     ) {
         // ══ 1. 地图背景层（Home.tsx:631-659）═══════════════════════════
         // Stage 2：换成 MapLibre Native 的 3D 矢量渲染（含 roofs/podiums、

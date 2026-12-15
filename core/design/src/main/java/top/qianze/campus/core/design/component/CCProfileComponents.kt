@@ -5,10 +5,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -31,6 +33,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +46,7 @@ import androidx.compose.ui.window.DialogProperties
 import top.qianze.campus.core.design.icon.CCIcons
 import top.qianze.campus.core.design.theme.GlassVisuals
 import top.qianze.campus.core.design.theme.LocalGlassMode
+import top.qianze.campus.core.design.theme.LocalHaptics
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
@@ -57,6 +65,12 @@ import top.qianze.campus.core.design.token.CCShadow
  * .ag-switch-thumb { 24×24 白圆，on 时 translateX(20px)，240ms spring }
  * .ag-switch:disabled { opacity: .42 }
  * ```
+ *
+ * ## DS-13 修正
+ * - 轨道色改回 `--ag-switch-off/on`（此前是 `#34343D / #D9DCE5`，与参考端不符）；
+ * - 补无障碍语义 `Role.Switch` + `stateDescription` + `contentDescription = label`；
+ * - `label` 参数此前完全没被使用，现在真正落到语义上；
+ * - 切换时触发 `haptic('light')`。
  */
 @Composable
 fun CCSwitch(
@@ -67,60 +81,75 @@ fun CCSwitch(
     enabled: Boolean = true,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val interaction = remember { MutableInteractionSource() }
     val offset by animateFloatAsState(
         targetValue = if (checked) 20f else 0f,
         animationSpec = tween(durationMillis = 240, easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
         label = "switch-thumb",
     )
-    val offBg = if (dark) Color(0xFF34343D) else Color(0xFFD9DCE5)
-    val onBg = if (dark) Color(0xFF5B78C7) else Color(0xFF5B78C7)
+    val track = GlassVisuals.switchTrack(checked, dark)
+    val glow = GlassVisuals.switchGlow(checked, dark)
+    val highlight = GlassVisuals.switchInnerHighlight(checked)
+    val shape = RoundedCornerShape(CCRadius.Full)
 
     Box(
         modifier = modifier
             .width(50.dp)
             .height(30.dp)
-            .clip(RoundedCornerShape(CCRadius.Full))
-            .background((if (checked) onBg else offBg).copy(alpha = if (enabled) 1f else 0.42f))
+            .clip(shape)
+            .background(track.copy(alpha = if (enabled) track.alpha else track.alpha * 0.42f))
             .then(
-                if (checked && enabled) {
-                    Modifier.shadowIfLight(dark, RoundedCornerShape(CCRadius.Full))
+                if (glow != null && enabled) {
+                    Modifier.shadow(
+                        elevation = 4.dp,
+                        shape = shape,
+                        ambientColor = glow,
+                        spotColor = glow,
+                    )
                 } else {
                     Modifier
                 },
             )
-            .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(CCRadius.Full))
-            .clickableNoRipple(enabled = enabled) { onChange(!checked) }
+            .border(1.dp, Color(0x14FFFFFF), shape)
+            .semantics {
+                role = Role.Switch
+                contentDescription = label
+                stateDescription = if (checked) "已开启" else "已关闭"
+            }
+            .clickableNoRipple(enabled = enabled, role = Role.Switch) {
+                haptics.light()
+                onChange(!checked)
+            }
             .padding(2.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
+        // `inset 0 1px 0 rgba(255,255,255,.24)`（仅选中态）
+        if (highlight != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .padding(horizontal = 8.dp)
+                    .background(highlight),
+            )
+        }
         Box(
             modifier = Modifier
                 .padding(start = offset.dp)
                 .size(24.dp)
                 .clip(RoundedCornerShape(CCRadius.Full))
-                .background(Color.White),
+                .background(Color.White)
+                .shadow(
+                    elevation = 2.dp,
+                    shape = RoundedCornerShape(CCRadius.Full),
+                    ambientColor = Color(0x47000000),
+                    spotColor = Color(0x47000000),
+                ),
         )
     }
 }
-
-private fun Modifier.shadowIfLight(dark: Boolean, shape: androidx.compose.ui.graphics.Shape): Modifier =
-    if (dark) this else this.androidxShadow(
-        elevation = 4.dp,
-        shape = shape,
-        color = Color(0x575B78C7),
-    )
-
-private fun Modifier.androidxShadow(
-    elevation: androidx.compose.ui.unit.Dp,
-    shape: androidx.compose.ui.graphics.Shape,
-    color: Color,
-): Modifier = this.shadow(
-    elevation = elevation,
-    shape = shape,
-    ambientColor = color,
-    spotColor = color,
-)
 
 /** 选择项（对应参考端 `AppActionOption`）。 */
 data class CCActionOption<T>(
@@ -130,11 +159,17 @@ data class CCActionOption<T>(
 )
 
 /**
- * 统一底部选择抽屉 —— 对应参考端 `AppActionSheet`（`app-glass-kit.css:454-570`）。
+ * 统一底部选择抽屉 —— 对应参考端 `AppActionSheet`（`app-glass-kit.css:454-600`，DS-16）。
  *
  * ```
- * 遮罩 rgba(0,0,0,.46) + blur(8px)；抽屉 28px 圆角、92% 白、blur(28px)；
- * 顶部 36×4 抓手；选项 16px 圆角，选中 = iris 浅底 + 描边 + 勾。
+ * 遮罩  rgba(0,0,0,.46) + backdrop-filter blur(8px)
+ * 抽屉  28px 圆角、rgba(255,255,255,.92)、border rgba(15,23,42,.08)、
+ *       box-shadow 0 24px 60px rgba(15,23,42,.28)、backdrop-filter blur(28px) saturate(180%)
+ * 深色  rgba(24,26,33,.92)、border rgba(255,255,255,.12)、shadow 0 24px 60px rgba(0,0,0,.65)
+ * 抓手  36×4、rgba(148,163,184,.38)
+ * 选项  padding 13/14、16px 圆角、gap 6px；
+ *       选中 background var(--ag-primary-soft) / border rgba(85,96,245,.25) / 文字 var(--ag-primary)
+ *       勾 18px
  * ```
  */
 @Composable
@@ -150,11 +185,13 @@ fun <T> CCActionSheet(
     if (!open) return
     val dark = LocalIsDark.current
     val glassMode = LocalGlassMode.current
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val haptics = LocalHaptics.current
+    val ink = if (dark) Color(0xFFF3F5F9) else Color(0xFF141720)
+    val grey = if (dark) Color(0xFF8E95A5) else Color(0xFF646C7E)
     val card = GlassVisuals.sheetBackground(glassMode, dark)
-    val activeBg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint
-    val activeFg = if (dark) CCDarkColor.Iris else CCColor.Iris
+    val primary = if (dark) Color(0xFF6C79FF) else Color(0xFF5560F5)
+    val primarySoft = if (dark) Color(0x2E6C79FF) else Color(0x245560F5)
+    val primaryBorder = if (dark) Color(0x406C79FF) else Color(0x405560F5)
     val refraction = GlassVisuals.drawsGlow(glassMode)
     val sheetShape = RoundedCornerShape(28.dp)
 
@@ -162,114 +199,153 @@ fun <T> CCActionSheet(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        // 遮罩：rgba(0,0,0,.46) + blur(8px) 的近似（整屏薄雾）
         Box(
             Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 24.dp),
+                .fillMaxSize()
+                .background(GlassVisuals.sheetScrim)
+                .clickableNoRipple(enabled = true) {
+                    haptics.light()
+                    onClose()
+                },
             contentAlignment = Alignment.BottomCenter,
         ) {
-            Box {
-                // 折射档：抽屉背后叠一层模糊光晕（sheet 的「液态折射」近似），lite 档不画
-                if (refraction) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .blur(14.dp)
-                            .clip(sheetShape)
-                            .background(if (dark) Color(0x66FFFFFF) else Color(0x99FFFFFF)),
-                    )
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 460.dp)
-                        .clip(sheetShape)
-                        .background(card)
-                        .border(1.dp, if (dark) Color(0x1FFFFFFF) else Color(0x140F172A), sheetShape)
-                        .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
-                ) {
-                Box(
-                    Modifier
-                        .padding(bottom = 10.dp)
-                        .size(width = 36.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(Color(0x6194A3B8)),
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 4.dp, end = 4.dp, bottom = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(title, color = ink, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
-                        if (!subtitle.isNullOrBlank()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(subtitle, color = grey, fontSize = 12.5.sp, lineHeight = 17.sp)
-                        }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Box {
+                    // 折射档：抽屉背后叠一层模糊光晕（sheet 的「液态折射」近似），lite 档不画
+                    if (refraction) {
+                        Box(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .blur(16.dp)
+                                .clip(sheetShape)
+                                .background(GlassVisuals.sheetBlurTint(dark)),
+                        )
                     }
-                    CCIconButton(
-                        icon = CCIcons.Close,
-                        contentDescription = "关闭",
-                        onClick = onClose,
-                        modifier = Modifier.size(34.dp),
-                    )
-                }
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    options.forEach { option ->
-                        val active = option.value == value
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 460.dp)
+                            .shadow(
+                                elevation = if (refraction) 24.dp else 12.dp,
+                                shape = sheetShape,
+                                ambientColor = if (dark) Color(0xB3000000) else Color(0x47181E38),
+                                spotColor = if (dark) Color(0xB3000000) else Color(0x47181E38),
+                            )
+                            .clip(sheetShape)
+                            .background(card)
+                            .border(
+                                1.dp,
+                                if (dark) Color(0x1FFFFFFF) else Color(0x140F172A),
+                                sheetShape,
+                            )
+                            .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .padding(bottom = 10.dp)
+                                .size(width = 36.dp, height = 4.dp)
+                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .background(Color(0x6194A3B8)),
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 2.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (active) activeBg else Color.Transparent)
-                                .border(
-                                    1.dp,
-                                    if (active) activeFg.copy(alpha = 0.25f) else Color.Transparent,
-                                    RoundedCornerShape(16.dp),
-                                )
-                                .clickablePressable {
-                                    onSelect(option.value)
-                                    onClose()
-                                }
-                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                                .padding(start = 4.dp, end = 4.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = option.label,
-                                    color = if (active) activeFg else ink,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                if (!option.description.isNullOrBlank()) {
+                                Text(title, color = ink, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
+                                if (!subtitle.isNullOrBlank()) {
                                     Spacer(Modifier.height(2.dp))
-                                    Text(option.description, color = grey, fontSize = 12.sp, lineHeight = 16.sp)
+                                    Text(subtitle, color = grey, fontSize = 12.5.sp, lineHeight = 17.sp)
                                 }
                             }
-                            if (active) {
-                                Icon(
-                                    imageVector = CCIcons.Check,
-                                    contentDescription = null,
-                                    tint = activeFg,
-                                    modifier = Modifier.size(16.dp),
-                                )
+                            CCIconButton(
+                                icon = CCIcons.Close,
+                                contentDescription = "关闭",
+                                onClick = onClose,
+                                modifier = Modifier.size(34.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 420.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            options.forEach { option ->
+                                val active = option.value == value
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (active) primarySoft else Color.Transparent)
+                                        .border(
+                                            1.dp,
+                                            if (active) primaryBorder else Color.Transparent,
+                                            RoundedCornerShape(16.dp),
+                                        )
+                                        .clickablePressable {
+                                            haptics.light()
+                                            onSelect(option.value)
+                                            onClose()
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = option.label,
+                                            color = if (active) primary else ink,
+                                            fontSize = 14.7.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        if (!option.description.isNullOrBlank()) {
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(option.description, color = grey, fontSize = 12.sp, lineHeight = 16.sp)
+                                        }
+                                    }
+                                    if (active) {
+                                        Icon(
+                                            imageVector = CCIcons.Check,
+                                            contentDescription = null,
+                                            tint = primary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
                 }
             }
         }
     }
 }
 
-/** 底部悬浮液态玻璃主 CTA（对应参考端 `FloatingGlassCta`，52dp 高胶囊）。 */
+/**
+ * 底部悬浮液态玻璃主 CTA（对应参考端 `FloatingGlassCta` / `.ag-btn-floatingCta`，
+ * `app-glass-kit.css:136-150`，DS-16）。
+ *
+ * ```
+ * height 52px; border-radius 999px; font-size .95rem; font-weight 640;
+ * background: var(--ag-cta-bg);
+ *   light: linear-gradient(180deg, rgba(88,108,224,.88), rgba(66,84,196,.92))
+ *   dark:  linear-gradient(180deg, rgba(72,92,146,.64), rgba(46,60,102,.72))
+ * color: var(--ag-cta-text); border: 1px solid rgba(255,255,255,.22);
+ * box-shadow: inset 0 1px 0 rgba(255,255,255,.34), 0 12px 32px rgba(15,23,42,.28);
+ * backdrop-filter: blur(22px) saturate(175%)
+ * ```
+ *
+ * Android 没有 backdrop-filter，用「半透明渐变 + 顶部 22dp blur 高光 + 内高光描边」
+ * 近似 `blur(22px)` 的湿润质感；lite 档保留同色渐变但去掉模糊层。
+ */
 @Composable
 fun CCFloatingCta(
     label: String,
@@ -278,56 +354,65 @@ fun CCFloatingCta(
     enabled: Boolean = true,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
 ) {
+    val dark = LocalIsDark.current
     val glassMode = LocalGlassMode.current
+    val haptics = LocalHaptics.current
     val shape = RoundedCornerShape(CCRadius.Full)
     val refraction = GlassVisuals.ctaGlows(glassMode)
+    val gradient = GlassVisuals.ctaGradient(dark)
+    val textColor = GlassVisuals.ctaTextColor(dark)
+    val shadowColor = if (dark) Color(0x73000000) else Color(0x47181E38)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(52.dp)
-            .then(
-                if (enabled && refraction) {
-                    Modifier.androidxShadow(CCShadow.IrisElevation, shape, CCShadow.IrisFloatColor)
-                } else if (enabled) {
-                    Modifier.androidxShadow(4.dp, shape, CCShadow.IrisFloatColor)
-                } else Modifier
+            .shadow(
+                elevation = if (enabled) 12.dp else 0.dp,
+                shape = shape,
+                ambientColor = shadowColor,
+                spotColor = shadowColor,
             )
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
-            .then(
-                // 折射档：顶部叠一层模糊高光（「湿润」反光），lite 档为纯品牌渐变
-                if (refraction) {
-                    Modifier.border(
-                        1.dp,
-                        Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color.Transparent)),
-                        shape,
-                    )
-                } else Modifier
-            )
-            .clickableNoRipple(enabled = enabled, onClick = onClick),
+            .background(Brush.verticalGradient(gradient), alpha = if (enabled) 1f else 0.56f)
+            .border(1.dp, GlassVisuals.ctaBorder, shape)
+            .clickableNoRipple(enabled = enabled, onClick = {
+                haptics.light()
+                onClick()
+            }),
         contentAlignment = Alignment.Center,
     ) {
+        // `inset 0 1px 0 rgba(255,255,255,.34)` 顶部内高光（始终保留）
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(1.dp)
+                .padding(horizontal = 14.dp)
+                .background(GlassVisuals.ctaInnerHighlight),
+        )
+        // 折射档：顶部叠一层 blur 高光（近似 backdrop-filter: blur(22px) saturate(175%)）
         if (refraction) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .height(24.dp)
+                    .height(22.dp)
                     .padding(horizontal = 28.dp)
-                    .blur(8.dp)
+                    .blur(10.dp)
                     .background(Color(0x33FFFFFF), shape),
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                Icon(icon, contentDescription = null, tint = textColor, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(7.dp))
             }
             Text(
                 text = label,
-                color = Color.White.copy(alpha = if (enabled) 1f else 0.6f),
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.SemiBold,
+                color = textColor.copy(alpha = if (enabled) 1f else 0.6f),
+                fontSize = 15.2.sp,
+                fontWeight = FontWeight(640),
             )
         }
     }

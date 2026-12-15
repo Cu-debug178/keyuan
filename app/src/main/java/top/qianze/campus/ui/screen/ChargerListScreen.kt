@@ -78,6 +78,7 @@ import androidx.compose.material.icons.filled.Navigation
 import top.qianze.campus.core.design.theme.LocalIsDark
 import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
+import top.qianze.campus.core.design.token.CCThemeColor
 import top.qianze.campus.core.design.token.CCFontSize
 import top.qianze.campus.core.design.token.CCRadius
 import top.qianze.campus.core.design.token.CCSpace
@@ -944,12 +945,14 @@ private fun StationDetailScreenV2(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        CCPageHeader(
-            title = row.name,
-            subtitle = "${row.providerName} · ${row.distanceText}",
-            onBack = onBack,
-            onRefresh = onRefresh,
-        )
+        Box(modifier = Modifier.padding(horizontal = CCSpace.Side)) {
+            CCPageHeader(
+                title = row.name,
+                subtitle = "${row.providerName} · ${row.distanceText}",
+                onBack = onBack,
+                onRefresh = onRefresh,
+            )
+        }
         LazyColumn(
             contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
@@ -990,9 +993,9 @@ private fun StationDetailScreenV2(
                 if (error.isNotEmpty()) {
                     InfoBanner(text = error, tone = CCColor.Fault)
                 } else if (loading && detail == null) {
-                    InfoBanner(text = "正在获取实时插口数据…", tone = CCColor.Iris)
+                    InfoBanner(text = "正在获取实时插口数据…", tone = CCThemeColor.iris)
                 } else if (connectors.notice.isNotEmpty()) {
-                    InfoBanner(text = connectors.notice, tone = CCColor.Iris)
+                    InfoBanner(text = connectors.notice, tone = CCThemeColor.iris)
                 }
             }
             item {
@@ -1342,12 +1345,14 @@ private fun PortDetailScreenV2(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        CCPageHeader(
-            title = if (status == "AVAILABLE") "空闲可用" else if (status == "CHARGING") "充电详情" else "插口详情",
-            subtitle = "$deviceId · $portNo 号口",
-            onBack = onBack,
-            onRefresh = onRefresh,
-        )
+        Box(modifier = Modifier.padding(horizontal = CCSpace.Side)) {
+            CCPageHeader(
+                title = if (status == "AVAILABLE") "空闲可用" else if (status == "CHARGING") "充电详情" else "插口详情",
+                subtitle = "$deviceId · $portNo 号口",
+                onBack = onBack,
+                onRefresh = onRefresh,
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -1388,8 +1393,8 @@ private fun PortDetailScreenV2(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("空闲可用", color = CCColor.AvailableText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                Text("插枪后扫码启动", color = CCColor.AvailableText, fontSize = 12.sp)
+                                Text("空闲可用", color = CCThemeColor.availableText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("插枪后扫码启动", color = CCThemeColor.availableText, fontSize = 12.sp)
                             }
                         }
                     } else if (status == "CHARGING") {
@@ -1404,22 +1409,22 @@ private fun PortDetailScreenV2(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text("正在充电中", color = CCColor.ChargingText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                    Text(charge.elapsed, color = CCColor.ChargingText, fontSize = 12.sp)
+                                    Text("正在充电中", color = CCThemeColor.chargingText, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text(charge.elapsed, color = CCThemeColor.chargingText, fontSize = 12.sp)
                                 }
                                 Row(verticalAlignment = Alignment.Bottom) {
                                     Text(
                                         charge.elapsed,
                                         fontSize = 34.sp,
                                         fontWeight = FontWeight.Black,
-                                        color = if (charge.overtime) CCColor.FaultText else ink,
+                                        color = if (charge.overtime) CCThemeColor.faultText else ink,
                                     )
                                     Text(" / 12 小时", fontSize = 13.sp, color = grey)
                                 }
                                 Text(
                                     charge.sub,
                                     fontSize = 12.sp,
-                                    color = if (charge.overtime) CCColor.FaultText else CCColor.ChargingText,
+                                    color = if (charge.overtime) CCThemeColor.faultText else CCThemeColor.chargingText,
                                 )
                                 OccTrack(percent = ChargeCore.capProgress(connector.elapsedMinutes).toInt(), tone = if (charge.overtime) "full" else "charging", track = track)
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1605,9 +1610,9 @@ private fun toneColor(tone: String): Color = when (tone) {
 private fun ProviderTag(provider: String) {
     val (fg, bg) = when (provider) {
         "zzsx" -> CCColor.Available to CCColor.Available.copy(alpha = 0.13f)
-        "leyaoyao", "lyy" -> CCColor.Iris to CCColor.IrisTint
+        "leyaoyao", "lyy" -> CCThemeColor.iris to CCThemeColor.irisTint
         "isfdz" -> CCColor.Charging to CCColor.Charging.copy(alpha = 0.14f)
-        else -> CCColor.Slate to CCColor.Chip
+        else -> CCThemeColor.slate to CCThemeColor.chip
     }
     Surface(color = bg, shape = RoundedCornerShape(CCRadius.Full)) {
         Text(
@@ -2034,8 +2039,8 @@ private fun GuideSecondary(text: String, enabled: Boolean = true, onClick: () ->
 /** 筛选胶囊里的计数徽章（`.cc-chip-count`，`ChargersPage.tsx:1631/1655`）。 */
 @Composable
 private fun CountBadge(text: String, orange: Boolean) {
-    val fg = if (orange) CCColor.Charging else CCColor.Iris
-    val bg = if (orange) CCColor.Charging.copy(alpha = 0.18f) else CCColor.IrisTint
+    val fg = if (orange) CCColor.Charging else CCThemeColor.iris
+    val bg = if (orange) CCColor.Charging.copy(alpha = 0.18f) else CCThemeColor.irisTint
     Box(
         modifier = Modifier
             .height(16.dp)
@@ -2050,10 +2055,11 @@ private fun CountBadge(text: String, orange: Boolean) {
 }
 
 /** 运营商圆点颜色（`.cc-chip-dot.is-*`）。 */
+@Composable
 private fun providerDot(code: String): Color = when (code) {
     "zzsx" -> Color(0xFF34C759)
     "cdz" -> Color(0xFF8E8E93)
-    "leyaoyao", "lyy" -> CCColor.Iris
+    "leyaoyao", "lyy" -> CCThemeColor.iris
     "isfdz" -> Color(0xFFFF9500)
     else -> CCColor.Offline
 }
