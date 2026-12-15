@@ -55,7 +55,7 @@ class ChargeBackendTest {
         private val worker = thread(isDaemon = true) {
             while (!server.isClosed) {
                 val socket = runCatching { server.accept() }.getOrNull() ?: break
-                runCatching { serve(socket) }
+                thread(isDaemon = true) { runCatching { serve(socket) } }
             }
         }
         val baseUrl: String get() = "http://127.0.0.1:${server.localPort}/api/v1/"
@@ -619,6 +619,191 @@ class ChargeBackendTest {
             val client = backend(server, active)
             assertEquals(ChargeBackend.StoredToken.Active(tokenZ), client.peekStoredToken())
             assertTrue("已有令牌时也不应触发任何网络请求", server.calls.isEmpty())
+        }
+    }
+
+    // ── TC-01 / TC-04 / TC-14 补全 ─────────────────────────────────────────
+
+    @Test
+    fun `register sends lowercase UUIDv4 deviceUid`() = runBlocking {
+        val server = TestServer { req ->
+            if (req.path.endsWith("/devices/register")) Reply(200, """{"deviceToken":"$tokenX","userId":1}""")
+            else Reply(200, """{"items":[]}""")
+        }
+        server.use {
+            val client = backend(server, MemoryStore())
+            client.fetchStations()
+            val reg = server.calls.first { it.path.endsWith("/devices/register") }
+            val uid = kotlinx.serialization.json.Json.parseToJsonElement(reg.body)
+                .jsonObject["deviceUid"]?.jsonPrimitive?.content.orEmpty()
+            assertTrue(
+                "uid=$uid",
+                Regex("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$").matches(uid),
+            )
+        }
+    }
+
+    @Test
+    fun `403 DEVICE_REVOKED is terminal and stale revoked response never overwrites rotated token`() = runBlocking {
+        val store = MemoryStore(ChargeBackend.Credential(tokenX, "11111111-1111-4111-8111-111111111111", 10))
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val server = TestServer { req ->
+            when {
+                req.path.endsWith("/devices/refresh") -> Reply(200, """{"deviceToken":"$tokenY"}""")
+                req.path.endsWith("/stations") -> {
+                    started.complete(Unit)
+                    runBlocking { gate.await() }
+                    Reply(403, """{"code":"DEVICE_REVOKED","error":"old token revoked"}""")
+                }
+                else -> Reply(200, """{"items":[]}""")
+            }
+        }
+        server.use {
+            val client = backend(server, store)
+            val staleJob = async { runCatching { client.fetchStations() }.exceptionOrNull() }
+            started.await()
+            client.rotateDeviceToken()
+            gate.complete(Unit)
+            val err = staleJob.await() as ChargeApiError
+            assertEquals(403, err.status)
+            assertEquals("DEVICE_REVOKED", err.code)
+            val state = client.deviceState()
+            assertTrue(state.activated)
+            assertFalse("旧令牌晚到的 403 revoked 不应吊销已轮换的新凭证", state.revoked)
+            assertEquals(tokenY, (store.value as ChargeBackend.Credential).token)
+        }
+
+        val store403 = MemoryStore(ChargeBackend.Credential(tokenX, "22222222-2222-4222-8222-222222222222", 20))
+        val server403 = TestServer { Reply(403, """{"code":"DEVICE_REVOKED","error":"banned"}""") }
+        server403.use {
+            val client = backend(server403, store403)
+            val err = runCatching { client.fetchStations() }.exceptionOrNull() as ChargeApiError
+            assertEquals(403, err.status)
+            assertEquals("DEVICE_REVOKED", err.code)
+            assertTrue(store403.value is ChargeBackend.Revoked)
+            val err2 = runCatching { client.fetchStations() }.exceptionOrNull() as ChargeApiError
+            assertEquals("DEVICE_REVOKED", err2.code)
+            assertEquals(1, server403.calls.size)
+        }
+    }
+
+    @Test
+    fun `in-flight credential swap throws 409 DEVICE_STATE_CHANGED`() = runBlocking {
+        val store = MemoryStore(ChargeBackend.Credential(tokenX, "33333333-3333-4333-8333-333333333333", 30))
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val proceed = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val server = TestServer { req ->
+            when {
+                req.path.endsWith("/devices/refresh") -> Reply(200, """{"deviceToken":"$tokenY"}""")
+                req.path.endsWith("/stations") -> {
+                    entered.complete(Unit)
+                    runBlocking { proceed.await() }
+                    Reply(200, """{"items":[]}""")
+                }
+                else -> Reply(200, """{"ok":true}""")
+            }
+        }
+        server.use {
+            val client = backend(server, store)
+            val reqJob = async { runCatching { client.fetchStations() }.exceptionOrNull() }
+            entered.await()
+            client.rotateDeviceToken()
+            proceed.complete(Unit)
+            val err = reqJob.await() as ChargeApiError
+            assertEquals(409, err.status)
+            assertEquals("DEVICE_STATE_CHANGED", err.code)
+        }
+    }
+
+    @Test
+    fun `concurrent 401 DEVICE_INVALID re-registers only once`() = runBlocking {
+        val store = MemoryStore(ChargeBackend.Credential(tokenX, "44444444-4444-4444-8444-444444444444", 40))
+        val firstBatchReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val firstCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val server = TestServer { req ->
+            when {
+                req.path.endsWith("/devices/register") -> Reply(200, """{"deviceToken":"$tokenY","userId":41}""")
+                req.headers["authorization"] == "Bearer $tokenX" -> {
+                    if (firstCalls.incrementAndGet() >= 2) firstBatchReady.complete(Unit)
+                    runBlocking { firstBatchReady.await() }
+                    Reply(401, """{"code":"DEVICE_INVALID"}""")
+                }
+                req.path.endsWith("/stations") -> Reply(200, """{"items":[]}""")
+                else -> Reply(200, """{"items":[]}""")
+            }
+        }
+        server.use {
+            val client = backend(server, store)
+            val results = listOf(
+                async { client.fetchStations() },
+                async { client.listFavorites() },
+            ).awaitAll()
+            assertEquals(1, server.calls.count { it.path.endsWith("/devices/register") })
+            assertEquals(0, (results[0] as ChargeBackend.StationList).items.size)
+            assertEquals(0, (results[1] as List<*>).size)
+        }
+    }
+
+    @Test
+    fun `invalid favorites or subscriptions payload throws INVALID_RESPONSE`() = runBlocking {
+        var mode = 0
+        val server = TestServer {
+            when (mode) {
+                0 -> Reply(200, """{"unexpected":true}""")
+                1 -> Reply(200, """{"items":[{"provider":"zzsx"}]}""")
+                else -> Reply(200, """{"items":[{"stationId":"S1"}]}""")
+            }
+        }
+        server.use {
+            val store = MemoryStore(ChargeBackend.Credential(tokenX, "55555555-5555-4555-8555-555555555555", 50))
+            val client = backend(server, store)
+            val e1 = runCatching { client.listFavorites() }.exceptionOrNull() as ChargeApiError
+            assertEquals("INVALID_RESPONSE", e1.code)
+            mode = 1
+            val e2 = runCatching { client.listFavorites() }.exceptionOrNull() as ChargeApiError
+            assertEquals("INVALID_RESPONSE", e2.code)
+            mode = 2
+            val e3 = runCatching { client.listNotifySubs() }.exceptionOrNull() as ChargeApiError
+            assertEquals("INVALID_RESPONSE", e3.code)
+        }
+    }
+
+    @Test
+    fun `poll false omits poll flags while site detail poll true and trackEvents send expected headers`() = runBlocking {
+        val server = TestServer { req ->
+            when {
+                req.path.endsWith("/site") -> Reply(200, """{"name":"乾园8","provider":"zzsx","devices":[]}""")
+                req.path.endsWith("/events") -> Reply(200, """{"ok":true,"accepted":1}""")
+                else -> Reply(200, """{"items":[]}""")
+            }
+        }
+        server.use {
+            val store = MemoryStore(ChargeBackend.Credential(tokenX, "66666666-6666-4666-8666-666666666666", 60))
+            val client = backend(server, store)
+
+            client.fetchStations(poll = false)
+            val stReq = server.calls.last()
+            assertNull(stReq.headers["x-poll"])
+            assertFalse(stReq.query.contains("poll="))
+
+            client.fetchSiteDetail("乾园8", "zzsx", poll = false)
+            val siteNoPoll = server.calls.last()
+            assertNull(siteNoPoll.headers["x-poll"])
+            assertFalse(siteNoPoll.query.contains("poll="))
+
+            client.fetchSiteDetail("乾园8", "zzsx", poll = true)
+            val sitePoll = server.calls.last()
+            assertEquals("1", sitePoll.headers["x-poll"])
+            assertTrue(sitePoll.query.contains("poll=1"))
+
+            val payload = kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"device":"android","source":"kexiaomiao-android","events":[{"id":"ev-1","name":"station_view","at":"2026-12-15T10:00:00Z"}]}""",
+            ) as JsonObject
+            assertTrue(client.trackEvents(payload).ok)
+            val evReq = server.calls.last()
+            assertEquals("kexiaomiao-android", evReq.headers["x-client-source"])
+            assertTrue(evReq.body.contains(""""source":"kexiaomiao-android""""))
         }
     }
 }

@@ -151,6 +151,22 @@ class ChargeCoreTest {
         assertEquals("充电时长未知", ChargeCore.elapsedLabel(null))
     }
 
+    @Test
+    fun `tc11 checks CAP_MINUTES elapsedLabel 60 and 720 zoneLabel and GCJ to WGS precision`() {
+        assertEquals(720, ChargeCore.CAP_MINUTES)
+        assertEquals("已充 1 小时 · 预计最多充 12 小时", ChargeCore.elapsedLabel(60))
+        assertEquals("已充 12 小时 · 预计最多充 12 小时", ChargeCore.elapsedLabel(720))
+        assertEquals("北区", ChargeCore.zoneLabel("north"))
+        assertEquals("南区", ChargeCore.zoneLabel("SOUTH"))
+        assertNull(ChargeCore.zoneLabel(null))
+        assertNull(ChargeCore.zoneLabel("west"))
+
+        // 乾园1号楼后端 GCJ-02 (112.427, 34.602028) 纠偏后应逼近实测 WGS-84 标定点 (112.42082, 34.60305)（<30m）
+        val wgs = ChargeCore.gcj02ToWgs84Coord(112.427, 34.602028)!!
+        val drift = ChargeCore.haversineMeters(wgs, 112.42082 to 34.60305)!!
+        assertTrue("drift=$drift", drift < 30.0)
+    }
+
     // ── 满载与占用率（CONTRACT §4.3）────────────────────────────────────
 
     @Test

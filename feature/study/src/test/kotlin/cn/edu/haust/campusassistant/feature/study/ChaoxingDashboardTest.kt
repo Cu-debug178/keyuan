@@ -767,4 +767,38 @@ class ChaoxingDashboardTest {
         assertEquals("", sanitizeSubDir("   "))
         assertTrue(sanitizeSubDir("x".repeat(80)).length <= 48)
     }
+
+    @Test
+    fun workExpiredPrefixIgnoreAndCourseListDeduplicationMatchReference() {
+        // isWorkExpired 三个边界（offline-unit-test.mjs:1815-1817）
+        val base = ChaoxingWork("作业", "1", "w1", "2", "", "未交", true, false, "操作系统", "")
+        assertFalse(ChaoxingParser.isWorkExpired(base.copy(leftTime = "12月1日截止提交")))
+        assertFalse(ChaoxingParser.isWorkExpired(base.copy(status = "待提交", leftTime = "0")))
+        assertTrue(ChaoxingParser.isWorkExpired(base.copy(status = "待提交", leftTime = "剩余0分钟")))
+
+        // 《…》与省略号前缀互匹配
+        val works = listOf(
+            base.copy(workId = "w1", course = "《数据结构与算法》"),
+            base.copy(workId = "w2", course = "大学物理"),
+        )
+        assertEquals(
+            listOf("w2"),
+            ChaoxingParser.filterWorksByIgnoredCourses(works, listOf("数据结构与算法...")).map { it.workId },
+        )
+
+        // parseCourseListJson 去重、跳过异常节点、容错空输入
+        val json = """
+            {"channelList":[
+              {"cataid":"100000002","content":{"cpi":"1","clazz":{"data":[{"id":"300"}]},"course":{"data":[{"id":"100","name":"操作系统","teacherfactor":"李老师"}]}}},
+              {"cataid":"100000002","content":{"cpi":"1","clazz":{"data":[{"id":"300"}]},"course":{"data":[{"id":"100","name":"操作系统重复"}]}}},
+              {"cataid":"100000009","content":{"cpi":"2","clazz":{"data":[{"id":"400"}]},"course":{"data":[{"id":"200","name":"应忽略栏目"}]}}},
+              {"cataid":"100000002","content":"bad"}
+            ]}
+        """.trimIndent()
+        val courses = ChaoxingParser.parseCourseListJson(json)
+        assertEquals(1, courses.size)
+        assertEquals("操作系统", courses.single().courseName)
+        assertTrue(ChaoxingParser.parseCourseListJson("").isEmpty())
+        assertTrue(ChaoxingParser.parseCourseListJson("{not-json").isEmpty())
+    }
 }

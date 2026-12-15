@@ -1,6 +1,8 @@
 package cn.edu.haust.campusassistant.core.datastore
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -92,8 +94,12 @@ data class UserPreferences(
 /**
  * 非敏感用户偏好（DataStore Preferences），与 Keystore 加密的 [Vault] 隔离存储。
  */
-class AppPrefs(context: Context, private val validCollegeIds: Set<String> = emptySet()) {
-    private val store = context.applicationContext.appPrefsStore
+class AppPrefs internal constructor(
+    private val store: DataStore<Preferences>,
+    private val validCollegeIds: Set<String> = emptySet(),
+) {
+    constructor(context: Context, validCollegeIds: Set<String> = emptySet()) :
+        this(context.applicationContext.appPrefsStore, validCollegeIds)
 
     val preferences: Flow<UserPreferences> = store.data.map { p ->
         val onboarding = readOnboardingVersion(p.asMap().mapKeys { it.key.name })
@@ -298,9 +304,9 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
         var eligible: UpdateSettings? = null
         store.edit { stored ->
             val current = UpdateSettings.fromJson(stored[K_UPDATE_SETTINGS])
-            if (current.autoCheck && current.lastAutoCheckDay != day) {
-                eligible = current
-                stored[K_UPDATE_SETTINGS] = current.copy(lastAutoCheckDay = day).toJson().toString()
+            current.claimDay(day)?.let { (prev, next) ->
+                eligible = prev
+                stored[K_UPDATE_SETTINGS] = next.toJson().toString()
             }
         }
         return eligible

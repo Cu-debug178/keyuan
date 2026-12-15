@@ -217,13 +217,30 @@ object BellSchedule {
         return 1
     }
 
+    /** 根据锚点周次与周一日期推导任意教学周（`targetWeek`）的周一日期。 */
+    fun mondayForWeek(
+        anchorWeek: Int,
+        anchorMondayIso: String,
+        targetWeek: Int,
+        today: LocalDate = LocalDate.now(),
+    ): LocalDate {
+        if (anchorWeek > 0 && anchorMondayIso.isNotBlank()) {
+            val base = runCatching { LocalDate.parse(anchorMondayIso) }.getOrNull()
+            if (base != null) return base.plusWeeks((targetWeek - anchorWeek).toLong())
+        }
+        return mondayOf(today).plusWeeks((targetWeek - 1).toLong())
+    }
+
     /**
-     * 解析教务周次表达式，如 `1-16周`、`1-15单周`、`2-16双周`、`1-4,6-10周`、`第13周`。
+     * 解析教务周次表达式，如 `1-16周`、`1-15单周`、`1-15周 (单)`、`2-16双周`、`1-4,6-10周`、`第13周`。
      */
     fun weeksInclude(expr: String, week: Int): Boolean {
         val clean = expr.trim()
         if (clean.isEmpty()) return true
-        val parts = clean.split(Regex("[,，、;；\\s]+")).map { it.trim() }.filter { it.isNotEmpty() }
+        val normalized = clean
+            .replace(Regex("\\s+(?=[(\\[（【]?[单双])"), "")
+            .replace(Regex("(?<=[单双])\\s+(?=\\d)"), "")
+        val parts = normalized.split(Regex("[,，、;；\\s]+")).map { it.trim() }.filter { it.isNotEmpty() }
         if (parts.isEmpty()) return true
         var parsedAny = false
         for (part in parts) {

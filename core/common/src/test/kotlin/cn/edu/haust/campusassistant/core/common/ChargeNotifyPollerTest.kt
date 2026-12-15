@@ -211,4 +211,42 @@ class ChargeNotifyPollerTest {
         assertTrue("横幅占用中不得 ACK，事件要留到下一轮", acked.isEmpty())
         assertEquals(emptyList<Long>(), ChargeNotifyPoller.foregroundBannerAck(emptyList(), false))
     }
+
+    @Test
+    fun `start stop restart and dispose lifecycle transitions behave consistently`() = runBlocking {
+        var pollCalls = 0
+        val acked = mutableListOf<Long>()
+        val poller = ChargeNotifyPoller(
+            poll = {
+                pollCalls++
+                listOf(event(10L + pollCalls))
+            },
+            ack = { acked.addAll(it) },
+            notify = { it.map { e -> e.id } },
+        )
+        assertFalse(poller.isRunning())
+        assertFalse(poller.isDisposed())
+
+        poller.start()
+        assertTrue(poller.isRunning())
+        val gen1 = poller.currentGeneration
+        assertEquals(listOf(11L), poller.tick())
+        assertEquals(listOf(11L), acked)
+
+        poller.stop()
+        assertFalse(poller.isRunning())
+        assertTrue(poller.currentGeneration > gen1)
+
+        poller.start()
+        assertTrue(poller.isRunning())
+        assertEquals(listOf(12L), poller.tick())
+
+        poller.dispose()
+        assertTrue(poller.isDisposed())
+        assertFalse(poller.isRunning())
+        poller.start()
+        assertFalse(poller.isRunning())
+        assertEquals(emptyList<Long>(), poller.tick())
+        assertEquals(2, pollCalls)
+    }
 }

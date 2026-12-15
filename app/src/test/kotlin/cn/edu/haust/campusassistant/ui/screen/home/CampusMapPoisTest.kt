@@ -484,6 +484,44 @@ class CampusMapPoisTest {
     }
 
     @Test
+    fun `kaiyuan room matching covers all 14 reference classroom cases`() {
+        val ky = listOf(
+            building("by", "博园", "dorm", center = 112.415 to 34.603),
+            building("g5", "公教5教学楼", "teaching"),
+            building("gk2", "工科2号楼", "teaching"),
+            building("gk6", "工科6号楼", "teaching"),
+            building("lib", "图书馆", "library"),
+            building("hosp", "校医院", "service"),
+            building("wk1", "文科1号楼", "teaching"),
+            building("eng", "工程试验中心", "lab"),
+            building("jy4", "嘉园4号楼", "dorm"),
+            building("jy6", "嘉园6号楼", "dorm"),
+            building("c_jy", "菁园餐厅", "dining"),
+            building("c_qy", "乾元餐厅", "dining"),
+            building("gym", "体育馆", "sports"),
+        )
+        val cases = listOf(
+            "博园" to "博园",
+            "开元公教5-515" to "公教5教学楼",
+            "计算机基础机房1(开元公教5-515)" to "公教5教学楼",
+            "开元工科6号楼工6-103多媒体" to "工科6号楼",
+            "电子技术实验室(开元工科2-307)" to "工科2号楼",
+            "河南科技大学图书馆" to "图书馆",
+            "校医院" to "校医院",
+            "文科一号楼203" to "文科1号楼",
+            "工程训练中心" to "工程试验中心",
+            "嘉园4号楼" to "嘉园4号楼",
+            "嘉园6号楼" to "嘉园6号楼",
+            "菁园餐厅" to "菁园餐厅",
+            "乾元餐厅" to "乾元餐厅",
+            "体育(1)" to "体育馆",
+        )
+        for ((input, expectedName) in cases) {
+            assertEquals("input=$input", expectedName, CampusMapPois.matchKaiyuanRoomToPlace(input, ky)?.name)
+        }
+    }
+
+    @Test
     fun `xiyuan institute aliases map to numbered buildings`() {
         val xy = listOf(
             xiyuanBuilding("x3", "3号楼", 112.3668 to 34.6662),

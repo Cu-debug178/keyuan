@@ -41,4 +41,38 @@ class DeviceAuthInterceptorTest {
     }
     @Test fun retriesOnlyOnce() = scenario("DEVICE_INVALID",3)
     @Test fun revocationIsTerminal() = scenario("DEVICE_REVOKED",1)
+
+    @Test
+    fun rejectsNonChargeHostBeforeReadingTokenOrTouchingNetwork() {
+        var readCalls = 0
+        var networkCalls = 0
+        val interceptor = DeviceAuthInterceptor(
+            base = okhttp3.HttpUrl.Builder()
+                .scheme("https")
+                .host("charge.qianze.top")
+                .encodedPath("/api/v1/")
+                .build(),
+            read = { readCalls++; "cc_dev_" + "x".repeat(43) },
+            save = {},
+        )
+        val client = okhttp3.OkHttpClient.Builder()
+            .addInterceptor(interceptor)
+            .addInterceptor { chain ->
+                networkCalls++
+                okhttp3.Response.Builder()
+                    .request(chain.request())
+                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .build()
+            }
+            .build()
+        val req = okhttp3.Request.Builder().url("https://jwc.haust.edu.cn/tzgg.htm").build()
+        val err = assertThrows(java.io.IOException::class.java) {
+            client.newCall(req).execute()
+        }
+        assertEquals("非充电服务地址", err.message)
+        assertEquals(0, readCalls)
+        assertEquals(0, networkCalls)
+    }
 }

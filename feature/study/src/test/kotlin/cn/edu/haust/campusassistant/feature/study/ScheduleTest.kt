@@ -277,4 +277,34 @@ class ScheduleTest {
         assertEquals(listOf(3, 5), ScheduleExtras.parsePeriodNumbers("3，5"))
         assertEquals("1-16周", ScheduleExtras.extractInlineWeeks("周一 1-2节 (1-16周)"))
     }
+
+    @Test
+    fun tc13WeeksIncludePeriod12EamsParsePeriodsAndCrossWeekMondayAnchor() {
+        assertTrue(BellSchedule.weeksInclude("第13周", 13))
+        assertFalse(BellSchedule.weeksInclude("第13周", 12))
+        assertTrue(BellSchedule.weeksInclude("1-15周(单)", 13))
+        assertFalse(BellSchedule.weeksInclude("1-15周(单)", 14))
+        assertTrue(BellSchedule.weeksInclude("1-15周 (单)", 13))
+        assertFalse(BellSchedule.weeksInclude("1-15周 (单)", 14))
+        assertTrue(BellSchedule.weeksInclude("双2-16", 10))
+        assertFalse(BellSchedule.weeksInclude("双2-16", 9))
+        assertTrue(BellSchedule.weeksInclude("双 2-16", 10))
+        assertTrue(BellSchedule.weeksInclude("12，14、16", 14))
+        assertFalse(BellSchedule.weeksInclude("12，14、16", 15))
+
+        assertEquals("20:40" to "21:25", BellSchedule.periodTime(12, LocalDate.of(2026, 11, 26)))
+
+        assertEquals(listOf(9, 10, 11, 12), EamsParser.parsePeriods("9 - 12"))
+        assertEquals(listOf(9, 10, 11, 12), EamsParser.parsePeriods("9 至 12节"))
+        assertEquals(listOf(10, 11, 12), EamsParser.parsePeriods("10-12节"))
+        assertEquals(listOf(1, 2, 9, 10, 11), EamsParser.parsePeriods("1, 2, 9 - 11"))
+
+        val sundayNight = LocalDate.of(2026, 11, 29)
+        val mondayEarly = LocalDate.of(2026, 11, 30)
+        val thursday = LocalDate.of(2026, 12, 3)
+        assertEquals(LocalDate.of(2026, 11, 23), BellSchedule.mondayOf(sundayNight))
+        assertEquals(14, BellSchedule.computeCurrentWeek(13, "2026-11-23", mondayEarly))
+        assertEquals(14, BellSchedule.computeCurrentWeek(13, "2026-11-23", thursday))
+        assertEquals(mondayEarly, BellSchedule.mondayForWeek(13, "2026-11-23", 14, mondayEarly))
+    }
 }

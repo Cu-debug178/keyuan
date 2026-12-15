@@ -484,12 +484,14 @@ fun ScheduleTabContent(
         }
     }
 
-    // 周一的真实日期（`App.tsx:1528-1543`）：锚点周一 + (选中周 - 当前周) 周
-    val anchorMonday = remember(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday, selectedWeek, currentWeek, today) {
-        val base = runCatching { LocalDate.parse(userPrefs.weekAnchorMonday) }.getOrNull()
-            ?: BellSchedule.mondayOf(today)
-        if (userPrefs.weekAnchorWeek > 0) base.plusWeeks((selectedWeek - currentWeek).toLong())
-        else base.plusWeeks((selectedWeek - 1).toLong())
+    // 周一的真实日期（`App.tsx:1528-1543`）：以锚点周一与锚点周次差推算选中周周一
+    val anchorMonday = remember(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday, selectedWeek, today) {
+        BellSchedule.mondayForWeek(
+            anchorWeek = userPrefs.weekAnchorWeek,
+            anchorMondayIso = userPrefs.weekAnchorMonday,
+            targetWeek = selectedWeek,
+            today = today,
+        )
     }
     fun dateFor(day: Int): LocalDate = anchorMonday.plusDays((day - 1).toLong())
     fun dateLabel(day: Int): String = "%d/%d".format(dateFor(day).monthValue, dateFor(day).dayOfMonth)

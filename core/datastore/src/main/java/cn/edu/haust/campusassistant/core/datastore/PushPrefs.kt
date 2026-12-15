@@ -164,6 +164,10 @@ data class UpdateSettings(
         put("ignoredVersion", ignoredVersion)
     }
 
+    /** 每日至多自动检查一次更新：若允许检查且当日未检查，则返回 `(原设置, 更新日后的新设置)`；否则返回 null。 */
+    fun claimDay(day: String): Pair<UpdateSettings, UpdateSettings>? =
+        if (autoCheck && lastAutoCheckDay != day) this to copy(lastAutoCheckDay = day) else null
+
     companion object {
         fun fromJson(raw: String?): UpdateSettings {
             if (raw.isNullOrBlank()) return UpdateSettings()

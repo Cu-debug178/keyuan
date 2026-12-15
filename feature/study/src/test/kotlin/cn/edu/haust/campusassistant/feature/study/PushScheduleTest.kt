@@ -208,4 +208,63 @@ class PushScheduleTest {
         assertEquals(null, PushSchedule.normalizeRoute(""))
         assertEquals(null, PushSchedule.normalizeRoute(null))
     }
+
+    @Test
+    fun `tc08 schedule routes merging across lunch and day splits bedtime and quiet restore`() {
+        val baseNow = ms(LocalDate.of(2026, 12, 14), 7, 0) // 周一 07:00
+        val table = CourseTableData(
+            courses = listOf(
+                CourseItem(
+                    no = "1", code = "MA101", name = "高等数学", teacher = "王教授", weeks = "1-16",
+                    slots = listOf(
+                        CourseSlot("1-16", 1, listOf(1, 2), "开元公教1-201"),
+                        CourseSlot("1-16", 1, listOf(3, 4, 5), "开元公教1-201"),
+                        CourseSlot("1-16", 2, listOf(1), "开元公教1-201"),
+                    ),
+                ),
+            ),
+            fetchedAt = 1L,
+        )
+        val exams = listOf(ExamItem(name = "高等数学", date = "2026-12-16", time = "09:00"))
+        val dash = ChaoxingDashboardData(
+            loggedIn = true,
+            works = listOf(ChaoxingWork("第5章作业", "c1", "w1", "cl1", "", "未交", true, false, "高等数学", "剩余3天")),
+            fetchedAt = baseNow,
+        )
+
+        val standardPrefs = PushPrefs(enabled = true, course = true, liveCourse = false, digest = true, exam = true, chaoxing = true)
+        val stdItems = PushSchedule.build(table, 15, exams, dash, standardPrefs, baseNow)
+        assertTrue(stdItems.any { it.channel == PushSchedule.CHANNEL_COURSE && it.route == PushSchedule.ROUTE_SCHEDULE })
+        assertTrue(stdItems.any { it.channel == PushSchedule.CHANNEL_EXAM && it.title.contains("考试提醒") && it.route == PushSchedule.ROUTE_EXAM })
+        assertTrue(stdItems.any { it.channel == PushSchedule.CHANNEL_EXAM && it.title.contains("第5章作业") && it.route == PushSchedule.ROUTE_DASHBOARD })
+
+        // 同日相邻短间隙(1-2 与 3-4)合并为 4 节且 11:40 下课，跨午休第 5 节与周二第 1 节各自独立成段
+        val livePrefs = PushPrefs(enabled = true, course = true, liveCourse = true, autoDnd = true, autoMuteMedia = true, quietDelayRestoreMinutes = 5, bedtime = true)
+        val sessions = PushSchedule.buildLiveSessions(table, 15, livePrefs, baseNow)
+        assertEquals(listOf(4, 1, 1), sessions.map { it.segments.size })
+        assertEquals(ms(LocalDate.of(2026, 12, 14), 11, 40), sessions[0].endAt)
+
+        // 课间刷新仍保留完整实况会话及相同 muteKey
+        val midBreak = PushSchedule.buildLiveSessions(table, 15, livePrefs, ms(LocalDate.of(2026, 12, 14), 8, 50))
+        assertEquals(sessions[0], midBreak[0])
+
+        // 仅开启睡前提醒仍可读取课表会话
+        val bedtimeOnly = livePrefs.copy(course = false, liveCourse = false, autoDnd = false, autoMuteMedia = false, bedtime = true)
+        assertEquals(sessions, PushSchedule.buildLiveSessions(table, 15, bedtimeOnly, baseNow))
+
+        // 静音延迟恢复边界：11:43 仍在 +5m 窗口内；11:45 到期（冬令时第 4 节 11:40 结束，+5m = 11:45）
+        val quietAt1143 = PushSchedule.buildLiveSessions(
+            table, 15,
+            livePrefs.copy(course = false, liveCourse = false, autoDnd = false, autoMuteMedia = true, bedtime = false, quietDelayRestoreMinutes = 5),
+            ms(LocalDate.of(2026, 12, 14), 11, 43),
+        )
+        assertEquals(sessions[0], quietAt1143[0])
+
+        val quietAt1145 = PushSchedule.buildLiveSessions(
+            table, 15,
+            livePrefs.copy(course = false, liveCourse = false, autoDnd = true, autoMuteMedia = false, bedtime = false, quietDelayRestoreMinutes = 5),
+            ms(LocalDate.of(2026, 12, 14), 11, 45),
+        )
+        assertEquals(sessions[1], quietAt1145[0])
+    }
 }

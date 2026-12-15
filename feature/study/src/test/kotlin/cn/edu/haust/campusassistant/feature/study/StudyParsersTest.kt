@@ -117,6 +117,51 @@ class StudyParsersTest {
         val run = ClassroomParser.describeFreeRun(merged[0].freeSlots, 0)
         assertEquals(2, run.spanCount)
         assertTrue(run.label.contains("1–4"))
+
+        // TC-09：六个时刻默认节次、findWeekForDate、normalizeApiDate、多教室自然排序与 5 槽向量
+        assertEquals(0, ClassroomParser.getDefaultSlotIndex(java.time.LocalTime.of(8, 30)))
+        assertEquals(1, ClassroomParser.getDefaultSlotIndex(java.time.LocalTime.of(10, 20)))
+        assertEquals(2, ClassroomParser.getDefaultSlotIndex(java.time.LocalTime.of(14, 15)))
+        assertEquals(3, ClassroomParser.getDefaultSlotIndex(java.time.LocalTime.of(16, 10)))
+        assertEquals(4, ClassroomParser.getDefaultSlotIndex(java.time.LocalTime.of(19, 5)))
+        assertEquals(0, ClassroomParser.getDefaultSlotIndex(java.time.LocalTime.of(21, 0)))
+
+        val weeks = listOf(
+            ClassroomWeek("14", "2026-12-07", "2026-12-13"),
+            ClassroomWeek("15", "2026-12-14", "2026-12-20"),
+        )
+        val hit = ClassroomParser.findWeekForDate(weeks, "2026-12-09")!!
+        assertEquals("14", hit.first.weekOfSemester)
+        assertEquals(3, hit.second)
+        assertEquals("14", ClassroomParser.findWeekForDate(weeks, "2026-12-28")!!.first.weekOfSemester)
+        assertEquals(null, ClassroomParser.findWeekForDate(emptyList(), "2026-12-09"))
+
+        val ts20261207 = java.time.LocalDate.of(2026, 12, 7)
+            .atStartOfDay(java.time.ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+        assertEquals("2026-12-07", ClassroomParser.normalizeApiDate((ts20261207 / 1000L).toString()))
+        assertEquals("2026-12-07", ClassroomParser.normalizeApiDate(ts20261207.toString()))
+        assertEquals("2026-12-09", ClassroomParser.normalizeApiDate("2026-12-09T00:00:00Z"))
+        assertEquals("", ClassroomParser.normalizeApiDate("  "))
+
+        val multi = ClassroomParser.mergeDaySlots(
+            listOf(
+                listOf(RawClassroomRecord("公教1", "1-201", "开元校区", "多媒体", 120)),
+                listOf(
+                    RawClassroomRecord("公教1", "1-201", "开元校区", "多媒体", 120),
+                    RawClassroomRecord("公教1", "1-101", "开元校区", "普通", 60),
+                ),
+                listOf(RawClassroomRecord("公教1", "1-201", "开元校区", "多媒体", 120)),
+                emptyList(),
+                listOf(RawClassroomRecord("公教1", "1-101", "开元校区", "普通", 60)),
+            ),
+            fallbackCampus = "开元校区",
+            fallbackBuilding = "公教1",
+        )
+        assertEquals(2, multi.size)
+        assertEquals("1-101", multi[0].classroom)
+        assertEquals(listOf(false, true, false, false, true), multi[0].freeSlots)
+        assertEquals("1-201", multi[1].classroom)
+        assertEquals(listOf(true, true, true, false, false), multi[1].freeSlots)
     }
 
     @Test

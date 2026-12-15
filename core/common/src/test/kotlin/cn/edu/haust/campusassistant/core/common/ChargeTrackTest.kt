@@ -246,4 +246,23 @@ class ChargeTrackTest {
         assertEquals(20, ids.size)
         assertTrue(ids.all { it.startsWith("ev-") })
     }
+
+    @Test
+    fun `payload serializes source for charge backend analytics`() = runBlocking {
+        val sent = mutableListOf<ChargeTrack.Payload>()
+        val tracker = ChargeTrack.Tracker(
+            send = { sent.add(it) },
+            storage = MemoryStorage(),
+            device = "android",
+            source = "kexiaomiao-android",
+            now = { 1_763_000_000_000L },
+        )
+        assertTrue(tracker.track("page_view", ChargeTrack.Opts(page = "app/chargers")))
+        tracker.flush()
+        val payload = sent.single()
+        assertEquals("kexiaomiao-android", payload.source)
+        assertEquals("android", payload.device)
+        val json = payload.toJson().toString()
+        assertTrue(json.contains(""""source":"kexiaomiao-android""""))
+    }
 }
