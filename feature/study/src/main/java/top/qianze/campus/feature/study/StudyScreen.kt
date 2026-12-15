@@ -35,7 +35,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -73,7 +72,6 @@ import top.qianze.campus.core.datastore.AppPrefs
 import top.qianze.campus.core.datastore.UserPreferences
 import top.qianze.campus.core.design.component.CCSegmentSize
 import top.qianze.campus.core.design.component.CCSegmented
-import top.qianze.campus.core.design.component.ScreenHeader
 import top.qianze.campus.core.design.icon.CCIcons
 import top.qianze.campus.core.design.component.SolidCard
 import top.qianze.campus.core.design.theme.LocalIsDark
@@ -213,87 +211,83 @@ fun StudyScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(horizontal = CCSpace.Side, vertical = 12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ScreenHeader(
-                    modifier = Modifier.weight(1f),
-                    title = when (activeTab) {
-                        StudyTab.CLASSROOMS -> "空闲教室"
-                        StudyTab.SCHEDULE -> "课表"
-                        else -> "学习"
-                    },
-                    subtitle = when (activeTab) {
-                        StudyTab.CLASSROOMS -> classroomSubtitle
-                        StudyTab.SCHEDULE -> scheduleSubtitle.ifBlank {
-                            state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } }
-                        }
-                        StudyTab.CHAOXING -> chaoxingSubtitle(state, userPrefs)
-                        else -> state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } }
-                    },
-                )
-                // D9：学习页头两个按钮「设置(N)」「学习通」（`Dashboard.tsx:742-755`）
-                if (activeTab == StudyTab.CHAOXING) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val ignoredCount = userPrefs.ignoredChaoxingCourses.size
-                        Surface(
-                            onClick = { chaoxingSettingsOpen = true },
-                            shape = RoundedCornerShape(14.dp),
-                            color = CCThemeColor.irisTint,
-                        ) {
-                            Text(
-                                text = if (ignoredCount > 0) "设置($ignoredCount)" else "设置",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = CCThemeColor.iris,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            )
-                        }
-                        Surface(
-                            onClick = { launchChaoxingApp(appContext) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = CCThemeColor.irisTint,
-                        ) {
-                            Text(
-                                text = "学习通",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = CCThemeColor.iris,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            )
-                        }
+        // 页头全宽出血（`.ag-header { margin: 0 -16px }`），内部自带 16dp 横向内边距。
+        // 深色下表面色是 #000000，若被外层 padding / weight 包住会变成硬边黑块。
+        val headerTitle = when (activeTab) {
+            StudyTab.CLASSROOMS -> "空闲教室"
+            StudyTab.SCHEDULE -> "课表"
+            else -> "学习"
+        }
+        val headerSubtitle = when (activeTab) {
+            StudyTab.CLASSROOMS -> classroomSubtitle
+            StudyTab.SCHEDULE -> scheduleSubtitle.ifBlank {
+                state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } }
+            }
+            StudyTab.CHAOXING -> chaoxingSubtitle(state, userPrefs)
+            else -> state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } }
+        }
+        val refreshHeader: () -> Unit = {
+            if (activeTab == StudyTab.CLASSROOMS) {
+                val meta = repository.state.value.classroomMeta
+                // C7：有 meta 时只重拉当天教室，不重置楼栋（`Classrooms.tsx:254-257`）
+                if (meta == null) scope.launch { repository.loadClassroomMeta(initialCampus) }
+                else classroomRefreshTick += 1
+            } else {
+                scope.launch {
+                    when (activeTab) {
+                        StudyTab.SCHEDULE, StudyTab.EXAMS -> repository.refreshEams()
+                        StudyTab.CHAOXING -> repository.refreshChaoxing()
+                        StudyTab.CLASSROOMS -> Unit
                     }
                 }
-                IconButton(
-                    onClick = {
-                        if (activeTab == StudyTab.CLASSROOMS) {
-                            val meta = repository.state.value.classroomMeta
-                            // C7：有 meta 时只重拉当天教室，不重置楼栋（`Classrooms.tsx:254-257`）
-                            if (meta == null) scope.launch { repository.loadClassroomMeta(initialCampus) }
-                            else classroomRefreshTick += 1
-                        } else {
-                            scope.launch {
-                                when (activeTab) {
-                                    StudyTab.SCHEDULE, StudyTab.EXAMS -> repository.refreshEams()
-                                    StudyTab.CHAOXING -> repository.refreshChaoxing()
-                                    StudyTab.CLASSROOMS -> Unit
-                                }
-                            }
-                        }
-                    },
-                ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = ink)
-                }
             }
+        }
+        top.qianze.campus.core.design.component.CCPageHeader(
+            title = headerTitle,
+            subtitle = headerSubtitle,
+            onRefresh = refreshHeader,
+            extra = if (activeTab == StudyTab.CHAOXING) {
+                {
+                    // D9：学习页头两个按钮「设置(N)」「学习通」（`Dashboard.tsx:742-755`）
+                    val ignoredCount = userPrefs.ignoredChaoxingCourses.size
+                    Surface(
+                        onClick = { chaoxingSettingsOpen = true },
+                        shape = RoundedCornerShape(14.dp),
+                        color = CCThemeColor.irisTint,
+                    ) {
+                        Text(
+                            text = if (ignoredCount > 0) "设置($ignoredCount)" else "设置",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CCThemeColor.iris,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                    Surface(
+                        onClick = { launchChaoxingApp(appContext) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = CCThemeColor.irisTint,
+                    ) {
+                        Text(
+                            text = "学习通",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CCThemeColor.iris,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+        )
 
-            Spacer(Modifier.height(10.dp))
-
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CCSpace.Side)
+                .padding(bottom = 12.dp),
+        ) {
             // 分段页签：课表 / 考试 / 空闲教室 / 学习通
             Surface(
                 color = if (dark) CCDarkColor.SegTrack else CCColor.SegTrack,

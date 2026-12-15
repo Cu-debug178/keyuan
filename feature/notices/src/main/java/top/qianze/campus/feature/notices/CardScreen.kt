@@ -1,7 +1,6 @@
 package top.qianze.campus.feature.notices
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,19 +84,18 @@ fun CardContent(
     val brand = CCThemeColor.iris
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.padding(horizontal = CCSpace.Side, vertical = 12.dp)) {
-            CCPageHeader(
-                title = "校园卡",
-                subtitle = when {
-                    state.busy && state.info?.balance == null -> "正在读取余额…"
-                    state.info?.balance != null -> "余额 ${cardBalanceText(state.info)}"
-                    else -> "暂无数据"
-                },
-                subAbove = false,
-                onBack = onBack,
-                onRefresh = onRefresh,
-            )
-        }
+        // 页头全宽出血，内部自带 16dp 横向内边距（见 CCPageHeader）
+        CCPageHeader(
+            title = "校园卡",
+            subtitle = when {
+                state.busy && state.info?.balance == null -> "正在读取余额…"
+                state.info?.balance != null -> "余额 ${cardBalanceText(state.info)}"
+                else -> "暂无数据"
+            },
+            subAbove = false,
+            onBack = onBack,
+            onRefresh = onRefresh,
+        )
 
         Column(
             modifier = Modifier

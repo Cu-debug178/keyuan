@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,7 +75,6 @@ import top.qianze.campus.core.datastore.AppPrefs
 import top.qianze.campus.core.datastore.UserPreferences
 import top.qianze.campus.core.design.component.CCSegmentSize
 import top.qianze.campus.core.design.component.CCSegmented
-import top.qianze.campus.core.design.component.ScreenHeader
 import top.qianze.campus.core.design.component.SolidCard
 import top.qianze.campus.core.design.icon.CCIcons
 import top.qianze.campus.core.design.theme.GlassVisuals
@@ -220,41 +218,34 @@ fun NoticesContent(
     val hasFilter = search.isNotBlank() || filter != "all"
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.padding(horizontal = CCSpace.Side, vertical = 12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ScreenHeader(
-                    title = "校园通知",
-                    subtitle = if (unreadCount > 0) {
-                        "$unreadCount 条未读"
-                    } else {
-                        "全部已读 · 共 ${visibleItems.size} 条"
-                    },
-                    // ScreenHeader 内部 fillMaxWidth；不约束宽度会把右侧图标挤出屏幕
-                    modifier = Modifier.weight(1f),
-                )
-                Row {
-                    if (unreadCount > 0) {
-                        IconButton(
-                            onClick = { onMarkAllRead(visibleItems.map { it.key }) },
-                        ) {
-                            Icon(Icons.Filled.DoneAll, contentDescription = "全部已读", tint = ink)
-                        }
-                    }
-                    IconButton(
-                        onClick = onRefresh,
-                        enabled = !state.busy,
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "刷新通知", tint = ink)
-                    }
+        // 页头全宽出血（`.ag-header { margin: 0 -16px }`），内部自带 16dp 横向内边距。
+        top.qianze.campus.core.design.component.CCPageHeader(
+            title = "校园通知",
+            subtitle = if (unreadCount > 0) {
+                "$unreadCount 条未读"
+            } else {
+                "全部已读 · 共 ${visibleItems.size} 条"
+            },
+            onRefresh = onRefresh,
+            refreshBusy = state.busy,
+            extra = if (unreadCount > 0) {
+                {
+                    top.qianze.campus.core.design.component.CCGlassIconButton(
+                        icon = Icons.Filled.DoneAll,
+                        contentDescription = "全部已读",
+                        onClick = { onMarkAllRead(visibleItems.map { it.key }) },
+                    )
                 }
-            }
+            } else {
+                null
+            },
+        )
 
-            Spacer(Modifier.height(10.dp))
-
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CCSpace.Side),
+        ) {
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },

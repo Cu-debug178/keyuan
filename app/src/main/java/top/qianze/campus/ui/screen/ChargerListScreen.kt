@@ -945,14 +945,13 @@ private fun StationDetailScreenV2(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.padding(horizontal = CCSpace.Side)) {
-            CCPageHeader(
-                title = row.name,
-                subtitle = "${row.providerName} · ${row.distanceText}",
-                onBack = onBack,
-                onRefresh = onRefresh,
-            )
-        }
+        // 页头全宽出血，内部自带 16dp 横向内边距（见 CCPageHeader）
+        CCPageHeader(
+            title = row.name,
+            subtitle = "${row.providerName} · ${row.distanceText}",
+            onBack = onBack,
+            onRefresh = onRefresh,
+        )
         LazyColumn(
             contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
@@ -1345,14 +1344,13 @@ private fun PortDetailScreenV2(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Box(modifier = Modifier.padding(horizontal = CCSpace.Side)) {
-            CCPageHeader(
-                title = if (status == "AVAILABLE") "空闲可用" else if (status == "CHARGING") "充电详情" else "插口详情",
-                subtitle = "$deviceId · $portNo 号口",
-                onBack = onBack,
-                onRefresh = onRefresh,
-            )
-        }
+        // 页头全宽出血，内部自带 16dp 横向内边距（见 CCPageHeader）
+        CCPageHeader(
+            title = if (status == "AVAILABLE") "空闲可用" else if (status == "CHARGING") "充电详情" else "插口详情",
+            subtitle = "$deviceId · $portNo 号口",
+            onBack = onBack,
+            onRefresh = onRefresh,
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()

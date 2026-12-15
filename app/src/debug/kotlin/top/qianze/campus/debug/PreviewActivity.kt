@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -979,10 +980,11 @@ private fun PreviewDesignSystem(mode: String) {
         when (mode) {
             "ds-theme-dialog" -> PreviewThemeDialog()
             "ds-switch" -> PreviewSwitchShowcase()
-            "ds-cta-sheet" -> PreviewCtaSheetShowcase()
+            "ds-cta-sheet" -> PreviewCtaSheetShowcase(showSheet = true)
+            "ds-cta" -> PreviewCtaSheetShowcase(showSheet = false)
             "ds-tabbar" -> PreviewTabBarShowcase()
             "ds-header" -> PreviewHeaderShowcase()
-            "ds-dark-home" -> PreviewHomeState("home-bath")
+            "ds-dark-home" -> PreviewHomeState("home-notice-read")
             "ds-dark-notices" -> PreviewNotices("notices")
             "ds-dark-workspace" -> PreviewDarkWorkspace()
             "ds-dark-charger" -> PreviewDarkCharger()
@@ -994,12 +996,7 @@ private fun PreviewDesignSystem(mode: String) {
 @Composable
 private fun PreviewDesignSystemHome() {
     val dark = LocalIsDark.current
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = CCSpace.Side, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    Column(Modifier.fillMaxSize()) {
         top.qianze.campus.core.design.component.CCPageHeader(
             title = "设计系统",
             subtitle = "P2 第五批 · DS-02..DS-17",
@@ -1008,6 +1005,12 @@ private fun PreviewDesignSystemHome() {
             onAction = {},
             actionLabel = "更多",
         )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CCSpace.Side),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
         top.qianze.campus.core.design.component.FocusCard(
             badge = "正在上课",
             timeText = "08:00–09:40",
@@ -1026,6 +1029,7 @@ private fun PreviewDesignSystemHome() {
                 fontSize = 13.sp,
             )
         }
+        }
     }
 }
 
@@ -1036,18 +1040,20 @@ private fun PreviewThemeDialog() {
     val prefs by app.prefs.preferences.collectAsState(initial = UserPreferences())
     var open by remember { mutableStateOf(true) }
     val dark = LocalIsDark.current
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = CCSpace.Side, vertical = 14.dp),
-    ) {
+    Column(Modifier.fillMaxSize()) {
         top.qianze.campus.core.design.component.CCPageHeader(
             title = "外观与主题",
             subtitle = "主题顺序：浅色 / 深色 / 跟随系统 · 点击不关闭弹窗",
             subAbove = false,
         )
-        if (!open) {
-            androidx.compose.material3.TextButton(onClick = { open = true }) { Text("重新打开主题弹窗") }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CCSpace.Side),
+        ) {
+            if (!open) {
+                androidx.compose.material3.TextButton(onClick = { open = true }) { Text("重新打开主题弹窗") }
+            }
         }
     }
     if (open) {
@@ -1103,56 +1109,77 @@ private fun PreviewSwitchShowcase() {
     val dark = LocalIsDark.current
     var a by remember { mutableStateOf(true) }
     var b by remember { mutableStateOf(false) }
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = CCSpace.Side, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
+    var seg by remember { mutableStateOf("日") }
+    Column(Modifier.fillMaxSize()) {
         top.qianze.campus.core.design.component.CCPageHeader(
-            title = "开关颜色",
+            title = "开关 / 分段",
             subtitle = "浅关 rgba(148,163,184,.34) / 浅开 #546fc6 · 深关 rgba(255,255,255,.16) / 深开 #5b78c7",
             subAbove = false,
         )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            top.qianze.campus.core.design.component.CCSwitch(
-                checked = a, onChange = { a = it }, label = "开启推送（开）",
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CCSpace.Side),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                top.qianze.campus.core.design.component.CCSwitch(
+                    checked = a, onChange = { a = it }, label = "开启推送（开）",
+                )
+                Text(if (a) "已开启" else "已关闭", color = if (dark) CCDarkColor.Ink else CCColor.Ink)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                top.qianze.campus.core.design.component.CCSwitch(
+                    checked = b, onChange = { b = it }, label = "开启推送（关）",
+                )
+                Text(if (b) "已开启" else "已关闭", color = if (dark) CCDarkColor.Ink else CCColor.Ink)
+            }
+            top.qianze.campus.core.design.component.CCSegmented(
+                options = listOf("日" to "日", "周" to "周"),
+                selected = seg,
+                onSelect = { seg = it },
+                modifier = Modifier.fillMaxWidth(),
             )
-            Text(if (a) "已开启" else "已关闭", color = if (dark) CCDarkColor.Ink else CCColor.Ink)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            top.qianze.campus.core.design.component.CCSwitch(
-                checked = b, onChange = { b = it }, label = "开启推送（关）",
+            top.qianze.campus.core.design.component.CCSegmented(
+                options = listOf("全部" to "全部", "未读" to "未读", "教务处" to "教务处", "全校" to "全校"),
+                selected = "全部",
+                onSelect = {},
+                modifier = Modifier.fillMaxWidth(),
+                size = top.qianze.campus.core.design.component.CCSegmentSize.Sm,
             )
-            Text(if (b) "已开启" else "已关闭", color = if (dark) CCDarkColor.Ink else CCColor.Ink)
         }
     }
 }
 
 @Composable
-private fun PreviewCtaSheetShowcase() {
-    var open by remember { mutableStateOf(true) }
+private fun PreviewCtaSheetShowcase(showSheet: Boolean) {
+    var open by remember { mutableStateOf(showSheet) }
     val dark = LocalIsDark.current
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = CCSpace.Side, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Column(Modifier.fillMaxSize()) {
         top.qianze.campus.core.design.component.CCPageHeader(
             title = "CTA / 选择抽屉",
             subtitle = "玻璃材质 · --ag-cta-bg · blur(22px) 近似",
             subAbove = false,
         )
-        if (!open) {
-            androidx.compose.material3.TextButton(onClick = { open = true }) { Text("重新打开选择抽屉") }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .padding(horizontal = CCSpace.Side)
+                .navigationBarsPadding()
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!open) {
+                androidx.compose.material3.TextButton(onClick = { open = true }) { Text("重新打开选择抽屉") }
+            }
+            Box(Modifier.weight(1f))
+            top.qianze.campus.core.design.component.CCFloatingCta(
+                label = "测试实时活动",
+                icon = CCIcons.Bolt,
+                onClick = {},
+            )
         }
-        Box(Modifier.weight(1f))
-        top.qianze.campus.core.design.component.CCFloatingCta(
-            label = "测试实时活动",
-            icon = CCIcons.Bolt,
-            onClick = {},
-        )
     }
     top.qianze.campus.core.design.component.CCActionSheet(
         open = open,
@@ -1202,12 +1229,7 @@ private fun PreviewTabBarShowcase() {
 @Composable
 private fun PreviewHeaderShowcase() {
     val dark = LocalIsDark.current
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = CCSpace.Side, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
+    Column(Modifier.fillMaxSize()) {
         top.qianze.campus.core.design.component.CCPageHeader(
             title = "校园通知",
             subtitle = "3 条未读",
@@ -1218,35 +1240,43 @@ private fun PreviewHeaderShowcase() {
             actionLabel = "更多",
             actionDot = true,
         )
-        top.qianze.campus.core.design.component.CCPageHeader(
-            title = "首页",
-            subtitle = "2026-12-15 周二",
-            subAbove = true,
-            onRefresh = {},
-        )
-        Text(
-            "标题 19.8sp（根页 26.4sp）/ 副标题 12.5sp / 圆钮 40dp 玻璃",
-            color = if (dark) CCDarkColor.Ink else CCColor.Ink,
-            fontSize = 12.sp,
-        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CCSpace.Side),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            top.qianze.campus.core.design.component.CCPageHeader(
+                title = "首页",
+                subtitle = "2026-12-15 周二",
+                subAbove = true,
+                onRefresh = {},
+            )
+            Text(
+                "标题 19.8sp（根页 26.4sp）/ 副标题 12.5sp / 圆钮 40dp 玻璃",
+                color = if (dark) CCDarkColor.Ink else CCColor.Ink,
+                fontSize = 12.sp,
+            )
+        }
     }
 }
 
 @Composable
 private fun PreviewDarkWorkspace() {
     val dark = LocalIsDark.current
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = CCSpace.Side, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Column(Modifier.fillMaxSize()) {
         top.qianze.campus.core.design.component.CCPageHeader(
             title = "学习",
             subtitle = "深色模式 · 2026-2027 学年 1 学期",
             subAbove = false,
             onRefresh = {},
         )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CCSpace.Side),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Surface(
                 color = top.qianze.campus.core.design.token.CCThemeColor.irisTint,
@@ -1299,18 +1329,14 @@ private fun PreviewDarkWorkspace() {
                 modifier = Modifier.padding(14.dp),
             )
         }
+        }
     }
 }
 
 @Composable
 private fun PreviewDarkCharger() {
     val dark = LocalIsDark.current
-    Column(
-        Modifier
-            .fillMaxSize()
-            .padding(horizontal = CCSpace.Side, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Column(Modifier.fillMaxSize()) {
         top.qianze.campus.core.design.component.CCPageHeader(
             title = "充电桩",
             subtitle = "开元校区 · 3 个站点",
@@ -1318,6 +1344,12 @@ private fun PreviewDarkCharger() {
             onBack = {},
             onRefresh = {},
         )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CCSpace.Side),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             listOf(
                 Triple("17", "空闲", CCColor.Available),
@@ -1376,6 +1408,7 @@ private fun PreviewDarkCharger() {
                     )
                 }
             }
+        }
         }
     }
 }

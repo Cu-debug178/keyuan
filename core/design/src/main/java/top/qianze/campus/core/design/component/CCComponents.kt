@@ -713,7 +713,10 @@ fun CCPageHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            // `.ag-header` 底部渐隐：74% 实色 → 透明（让列表滚入时柔化）
+            // `.ag-header { margin: 0 -16px; padding: 6px 16px 12px; }`
+            // 渐变底必须铺满整屏宽（出血），内容再内缩 16dp。
+            // 若调用方在带水平 padding 的容器里使用，深色 #000000 会只在内容列宽内
+            // 画成一个硬边矩形（DS 第五批截图暴露的缺陷）。
             .background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
@@ -723,6 +726,7 @@ fun CCPageHeader(
                     ),
                 ),
             )
+            .padding(horizontal = CCSpace.Side)
             .padding(top = 6.dp, bottom = 12.dp),
     ) {
         Row(
