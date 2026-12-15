@@ -19,6 +19,7 @@ import top.qianze.campus.core.datastore.Vault
 import top.qianze.campus.core.network.CampusCookieJar
 import top.qianze.campus.core.network.CampusHttpClient
 import top.qianze.campus.core.network.ChargeBackend
+import top.qianze.campus.feature.notices.CardRepository
 import top.qianze.campus.feature.notices.NoticeRepository
 import top.qianze.campus.feature.study.StudyRepository
 import kotlinx.serialization.json.JsonObject
@@ -114,6 +115,9 @@ class Campus : Application() {
     val charge by lazy { Charging(this) }
     val study by lazy { StudyRepository(campusHttp, db, vault, prefs) }
     val notices by lazy { NoticeRepository(campusHttp, noticeStore) }
+
+    /** N-02：校园卡余额（i 科大首页卡片，只读，不发起任何支付）。 */
+    val card by lazy { CardRepository(campusHttp, db) }
 
     val campusCookies by lazy {
         CampusCookieJar { serialized ->

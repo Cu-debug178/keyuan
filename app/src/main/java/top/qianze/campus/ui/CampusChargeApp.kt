@@ -52,11 +52,13 @@ import top.qianze.campus.core.design.token.CCColor
 import top.qianze.campus.core.design.token.CCDarkColor
 import top.qianze.campus.core.design.token.CCGlass
 import top.qianze.campus.core.design.token.CCMotion
+import top.qianze.campus.feature.notices.CardScreen
 import top.qianze.campus.feature.notices.NoticesScreen
 import top.qianze.campus.feature.study.CampusAuthTarget
 import top.qianze.campus.feature.study.CampusWebAuthDialog
 import top.qianze.campus.feature.study.StudyScreen
 import top.qianze.campus.feature.study.StudyTab
+import top.qianze.campus.ui.screen.CampusInAppWebDialog
 import top.qianze.campus.ui.screen.ChargerListScreen
 import top.qianze.campus.ui.screen.MapScreen
 import top.qianze.campus.ui.screen.MineScreen
@@ -78,6 +80,9 @@ object Routes {
     // 二级（充电桩业务）
     const val CHARGERS = "chargers"
     const val MAP = "map"
+
+    // 二级（通知 / 校园卡，N-02）
+    const val CARD = "card"
 
     const val STATION_DETAIL = "station/{provider}/{stationId}"
     fun stationDetail(provider: String, stationId: String) = "station/$provider/$stationId"
@@ -114,6 +119,7 @@ fun CampusChargeApp() {
     val charging = application.charge
     val studyRepo = application.study
     val noticeRepo = application.notices
+    val cardRepo = application.card
     val prefs = application.prefs
     val scope = rememberCoroutineScope()
 
@@ -121,6 +127,7 @@ fun CampusChargeApp() {
     val feed by charging.feed.collectAsState()
     val studyState by studyRepo.state.collectAsState()
     val noticesState by noticeRepo.state.collectAsState()
+    val cardState by cardRepo.state.collectAsState()
     // null = DataStore 尚未完成首读（用于引导门禁防首帧闪首页）
     val userPrefsOrNull by prefs.preferences.collectAsState(initial = null)
     val userPrefs = userPrefsOrNull ?: UserPreferences()
@@ -150,6 +157,20 @@ fun CampusChargeApp() {
     var mapFocusRoom by remember { mutableStateOf<String?>(null) }
     var globalAuthTarget by remember { mutableStateOf<CampusAuthTarget?>(null) }
     var chargerOpenKey by remember { mutableStateOf<String?>(null) }
+    /** N-09：首页单条通知点击后要在通知页直开的 key（`NoticeItem.key`）。 */
+    var noticeOpenKey by remember { mutableStateOf<String?>(null) }
+    /** N-06：应用内浏览器请求（原文 / 附件）。 */
+    var inAppBrowser by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    // N-06：把应用内浏览器实现注入 notices 模块（避免 feature:notices 依赖 app 层）
+    DisposableEffect(Unit) {
+        top.qianze.campus.feature.notices.noticesBrowserLauncher = { url, title ->
+            inAppBrowser = url to title
+        }
+        onDispose {
+            top.qianze.campus.feature.notices.noticesBrowserLauncher = null
+        }
+    }
     var showUpdate by remember { mutableStateOf(false) }
     var studyTabRequestKey by remember { mutableIntStateOf(0) }
     // 联网恢复判断（配合上面的 LaunchedEffect）
@@ -232,6 +253,7 @@ fun CampusChargeApp() {
         if (!onboardingInitialized || onboardingOpen) return@LaunchedEffect
         launch { studyRepo.loadCache() }
         launch { noticeRepo.loadCached() }
+        launch { cardRepo.loadCached() }
         launch { charging.refresh() }
         launch {
             reminders.sync()
@@ -431,11 +453,17 @@ fun CampusChargeApp() {
             // ---- 一级 tab ----
             composable(Routes.HOME) {
                 HomeScreen(
-                    state = feed.home(study = studyState, notices = noticesState, prefs = userPrefs),
+                    state = feed.home(
+                        study = studyState,
+                        notices = noticesState,
+                        prefs = userPrefs,
+                        card = cardState.info,
+                    ),
                     refresh = {
                         scope.launch {
                             launch { charging.refresh() }
                             launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
+                            launch { cardRepo.refresh() }
                         }
                     },
                     study = {
@@ -462,6 +490,13 @@ fun CampusChargeApp() {
                         switchTab(Routes.STUDY)
                     },
                     notices = { switchTab(Routes.NOTICES) },
+                    // N-09：首页单条通知点击 → 通知页直达正文（先标已读）
+                    onOpenNotice = { notice ->
+                        noticeOpenKey = notice.id
+                        switchTab(Routes.NOTICES)
+                    },
+                    // N-02：校园卡 tile → 校园卡页
+                    onOpenCard = { nav.navigate(Routes.CARD) },
                     onOpenChargers = {
                         chargerOpenKey = null
                         nav.navigate(Routes.CHARGERS)
@@ -508,6 +543,17 @@ fun CampusChargeApp() {
                     NoticesScreen(
                         repository = noticeRepo,
                         prefs = prefs,
+                        onRequestSchoolLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
+                        openNoticeKey = noticeOpenKey,
+                        onConsumedOpenKey = { noticeOpenKey = null },
+                    )
+                }
+            }
+            composable(Routes.CARD) {
+                Box(Modifier.padding(innerPadding)) {
+                    CardScreen(
+                        repository = cardRepo,
+                        onBack = { nav.popBackStack() },
                         onRequestSchoolLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
                     )
                 }
@@ -590,6 +636,7 @@ fun CampusChargeApp() {
                         CampusAuthTarget.EAMS -> {
                             launch { studyRepo.refreshEams() }
                             launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
+                            launch { cardRepo.refresh() }
                         }
                         CampusAuthTarget.CLASSROOM -> {
                             if (!classroomToken.isNullOrBlank()) studyRepo.saveClassroomToken(classroomToken)
@@ -599,6 +646,16 @@ fun CampusChargeApp() {
                     }
                 }
             },
+        )
+    }
+
+    // N-06：通知原文 / 附件的应用内浏览器
+    inAppBrowser?.let { (url, title) ->
+        CampusInAppWebDialog(
+            url = url,
+            title = title,
+            cookieJar = application.campusCookies,
+            onDismiss = { inAppBrowser = null },
         )
     }
 }

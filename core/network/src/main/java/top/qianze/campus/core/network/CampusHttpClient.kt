@@ -250,6 +250,35 @@ class CampusHttpClient(
         }
     }
 
+    /**
+     * 二进制 GET（N-01 通知正文图片）：与 [get] 同一台 OkHttp 客户端与同一道域名门禁，
+     * 返回 `(响应头, 字节)`；只允许白名单域名，未做任何缓存落盘。
+     */
+    fun getBytes(
+        rawUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long = 10_000L,
+    ): Pair<CampusHttpResponse, ByteArray> {
+        val url = CampusDomainGuard.assertAllowed(rawUrl)
+        val req = Request.Builder().url(url).apply {
+            headers.forEach { (k, v) -> header(k, v) }
+        }.get().build()
+        val callClient = if (timeoutMs == 15_000L) client else {
+            client.newBuilder().readTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
+        }
+        return callClient.newCall(req).execute().use { resp ->
+            val map = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
+            val meta = CampusHttpResponse(
+                status = resp.code,
+                finalUrl = resp.request.url.toString(),
+                body = "",
+                headers = map,
+            )
+            val body = resp.body?.bytes() ?: ByteArray(0)
+            meta to body
+        }
+    }
+
     fun postForm(
         rawUrl: String,
         fields: Map<String, String>,

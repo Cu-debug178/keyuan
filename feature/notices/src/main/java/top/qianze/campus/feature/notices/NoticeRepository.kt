@@ -11,31 +11,69 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import top.qianze.campus.core.database.CachedNotice
 import top.qianze.campus.core.database.CachedNoticeBody
 import top.qianze.campus.core.database.NoticeStore
 import top.qianze.campus.core.network.CampusHttpClient
+import top.qianze.campus.core.network.CampusHttpResponse
+
+/**
+ * 按来源独立聚合的认证结果（N-07，`notices.ts:1089-1102`）：
+ * 某个来源认证过期不能被其它来源的成功掩盖。
+ */
+data class NoticeAuthBySource(
+    /** 任来源认证失败时为 true。 */
+    val anyAuthRequired: Boolean = false,
+    /** 仅 portal（全校通知/校园新闻）认证失败。 */
+    val portalAuthRequired: Boolean = false,
+    /** 认证失败的来源 id 列表（`school` / `news` / `jwc` / 学院 id）。 */
+    val authFailedSources: List<String> = emptyList(),
+)
 
 data class NoticesUiState(
     val items: List<NoticeItem> = emptyList(),
     val busy: Boolean = false,
     val error: String? = null,
     val authRequired: Boolean = false,
+    /** N-07：portal 单独派生的认证失效标志（页面顶部横幅用）。 */
+    val portalAuthRequired: Boolean = false,
+    /** N-07：认证失败的来源 id 列表。 */
+    val authFailedSources: List<String> = emptyList(),
     val failedSources: List<String> = emptyList(),
     val lastSyncedAt: Long = 0L,
+    /** N-01：正文图片远程拉取器（由 app 层注入 CampusHttpClient；测试可为 null）。 */
+    val imageFetcher: suspend (String, String?) -> ByteArray? = { _, _ -> null },
 )
+
+/** 正文加载结果：成功时带 [NoticeBody]，失败时带机器可读原因（N-11）。 */
+sealed class NoticeBodyResult {
+    data class Success(val body: NoticeBody) : NoticeBodyResult()
+    /** `auth` = 需登录科大 VPN；`network` = 网络失败；`parse` = 页面没有核对到正文。 */
+    data class Failure(
+        val failure: String,
+        val message: String,
+        val sourceUrl: String = "",
+        val pageType: String = "unknown",
+    ) : NoticeBodyResult()
+}
 
 /**
  * 校园通知仓库：
  * - Room 端侧持久化（上限 300 条元数据 + 按需缓存的正文），离线状态与切换账号后均秒开；
- * - 支持全校通知 / 校园新闻（i 科大 portal-api）、教务处（直连→WebVPN 回退）及 30 所学院按需增量抓取。
+ * - 支持全校通知 / 校园新闻（i 科大 portal-api）、教务处（直连→WebVPN 回退）及 30 所学院按需增量抓取；
+ * - N-04：正文必须通过身份校验（标题 / 文章号 / 同域）才允许落缓存；
+ * - N-05：教务处正文带列表页 Referer，直连失败切 WebVPN；HTTP 失败时可由 app 层 WebView 引擎兜底；
+ * - N-07：认证失效按来源独立聚合，不被其它来源成功掩盖。
  */
 class NoticeRepository(
     private val http: CampusHttpClient,
@@ -47,7 +85,7 @@ class NoticeRepository(
     /** 清除本地通知缓存（「缓存管理」用；保留订阅学院偏好）。 */
     suspend fun clearAllCache() = withContext(Dispatchers.IO) {
         store.clearAll()
-        _state.value = NoticesUiState()
+        _state.value = NoticesUiState(imageFetcher = _state.value.imageFetcher)
     }
 
     suspend fun loadCached() = withContext(Dispatchers.IO) {
@@ -56,11 +94,20 @@ class NoticeRepository(
     }
 
     suspend fun refreshAll(collegeIds: Collection<String>) = withContext(Dispatchers.IO) {
-        _state.update { it.copy(busy = true, error = null, authRequired = false) }
+        _state.update {
+            it.copy(
+                busy = true,
+                error = null,
+                authRequired = false,
+                portalAuthRequired = false,
+                authFailedSources = emptyList(),
+            )
+        }
         val existingKeys = store.listKeys()
         val collected = mutableListOf<NoticeItem>()
         val failed = mutableListOf<String>()
-        var authHit = false
+        val authFailed = mutableListOf<String>()
+        var portalAuth = false
         var succeeded = 0
 
         coroutineScope {
@@ -71,7 +118,11 @@ class NoticeRepository(
             }
 
             val portalRes = portalJob.await()
-            if (portalRes.authRequired) authHit = true
+            if (portalRes.authRequired) {
+                portalAuth = true
+                authFailed.add("school")
+                authFailed.add("news")
+            }
             if (portalRes.ok) {
                 succeeded++
                 collected.addAll(portalRes.items)
@@ -80,7 +131,7 @@ class NoticeRepository(
             }
 
             val jwcRes = jwcJob.await()
-            if (jwcRes.authRequired) authHit = true
+            if (jwcRes.authRequired) authFailed.add("jwc")
             if (jwcRes.ok) {
                 succeeded++
                 collected.addAll(jwcRes.items)
@@ -89,6 +140,7 @@ class NoticeRepository(
             }
 
             for ((id, res) in collegeJobs.awaitAll()) {
+                if (res.authRequired) authFailed.add(id)
                 if (res.ok) {
                     succeeded++
                     collected.addAll(res.items)
@@ -104,9 +156,12 @@ class NoticeRepository(
             store.upsertNotices(merged.map { it.toEntity(now) }, NoticeRegistry.NOTICE_MAX_ITEMS)
         }
         val latest = store.listAll().map { it.toDomain() }
+        val anyAuth = authFailed.isNotEmpty()
         val errMsg = when {
-            succeeded == 0 && authHit -> "校园网统一身份认证已过期，当前展示本地离线缓存"
+            succeeded == 0 && anyAuth -> "校园网统一身份认证已过期，当前展示本地离线缓存"
             succeeded == 0 -> "暂时无法刷新校园通知，请检查网络连接"
+            portalAuth -> "全校通知需登录校园网后更新，已保留本地缓存"
+            anyAuth -> "部分来源需重新登录校园网（${authFailed.joinToString("、")}），已保留本地缓存"
             failed.isNotEmpty() -> "部分栏目未更新（${failed.joinToString("、")}），已保留本地缓存"
             else -> null
         }
@@ -115,44 +170,211 @@ class NoticeRepository(
                 items = latest,
                 busy = false,
                 error = errMsg,
-                authRequired = authHit && succeeded == 0,
+                authRequired = anyAuth,
+                portalAuthRequired = portalAuth,
+                authFailedSources = authFailed.distinct(),
                 failedSources = failed,
                 lastSyncedAt = if (succeeded > 0) System.currentTimeMillis() else it.lastSyncedAt,
             )
         }
     }
 
-    suspend fun loadBody(item: NoticeItem): Result<NoticeBody> = withContext(Dispatchers.IO) {
+    /** 保留旧签名（旧调用方/测试用）。 */
+    suspend fun loadBody(item: NoticeItem): Result<NoticeBody> =
+        when (val result = loadBodyDetailed(item)) {
+            is NoticeBodyResult.Success -> Result.success(result.body)
+            is NoticeBodyResult.Failure -> Result.failure(IllegalStateException(result.message))
+        }
+
+    /** N-04 / N-05 / N-11：带身份校验与失败原因分类的正文加载。 */
+    suspend fun loadBodyDetailed(item: NoticeItem): NoticeBodyResult = withContext(Dispatchers.IO) {
         val cached = store.getBody(item.key)
         if (cached != null) {
-            return@withContext Result.success(cached.toDomain())
+            val domain = cached.toDomain()
+            if (domain.articleOk()) return@withContext NoticeBodyResult.Success(domain)
         }
-        val candidates = buildList {
-            if (item.url.isNotBlank()) addAll(NoticeParser.buildCandidateUrls(item.url, preferVpn = false))
-            if (item.mirrorUrl.isNotBlank()) addAll(NoticeParser.buildCandidateUrls(item.mirrorUrl, preferVpn = true))
-        }.distinct()
+        val publicCollege = NoticeRegistry.getById(item.source) != null
+        val directCandidate = NoticeParser.toDirectUrl(item.url)
+        val vpnCandidate = NoticeParser.toWebVpnUrl(item.url)
+        val directValid = directCandidate.takeIf { it.startsWith("https://") } ?: ""
+        val vpnValid = vpnCandidate.takeIf { it.startsWith("https://") } ?: ""
 
-        var authHit = false
+        // 学院站优先直连；教务处/WebVPN 依赖的源优先 VPN；全校/新闻也先 VPN
+        val preferDirect = publicCollege
+        val primary = if (preferDirect) directValid.ifBlank { vpnValid } else vpnValid.ifBlank { directValid }
+        val secondary = if (preferDirect) {
+            if (vpnValid != primary) vpnValid else ""
+        } else {
+            if (directValid != primary) directValid else ""
+        }
+        val sourceUrl = primary.ifBlank { item.url }
+        if (sourceUrl.isBlank()) {
+            return@withContext NoticeBodyResult.Failure("parse", "通知链接不可用。")
+        }
+        val mirrorVpn = if (item.source == "jwc" && item.mirrorUrl.isNotBlank()) {
+            NoticeParser.toWebVpnUrl(item.mirrorUrl).takeIf { it.isNotBlank() && it != primary && it != secondary }
+        } else {
+            null
+        }
+
+        val candidates = listOfNotNull(primary.takeIf { it.isNotBlank() }, secondary.takeIf { it.isNotBlank() }, mirrorVpn)
+        var authHit: NoticeBodyResult.Failure? = null
+        var parseHit: NoticeBodyResult.Failure? = null
+        var networkHit: NoticeBodyResult.Failure? = null
+
         for (target in candidates) {
-            val resp = runCatching { http.get(target, timeoutMs = 12_000L) }.getOrNull() ?: continue
-            if (resp.status !in 200..299 || resp.body.isBlank()) continue
-            val parsed = NoticeParser.parseNoticeBodyHtml(resp.body, resp.finalUrl, item.title)
-            if (parsed.loginRequired) {
-                authHit = true
+            val mirrored = target == mirrorVpn
+            val viaVpn = NoticeParser.isWebVpnHost(target.toHttpUrlOrNull()?.host.orEmpty())
+            val referer = when {
+                mirrored -> ""
+                item.source == "jwc" -> if (viaVpn) NoticeParser.JWC_LIST_VPN else NoticeParser.JWC_LIST_DIRECT
+                publicCollege -> ""
+                else -> NoticeParser.PORTAL_URL
+            }
+            val headers = buildMap {
+                if (referer.isNotBlank()) put("Referer", referer)
+                if (viaVpn) {
+                    val cookie = http.cookieJar.cookieHeaderFor(target)
+                    if (cookie.isNotBlank()) put("Cookie", cookie)
+                }
+            }
+            val timeout = if (viaVpn) 6_000L else 4_500L
+            val resp = runCatching { http.get(target, headers = headers, timeoutMs = timeout) }.getOrNull()
+            if (resp == null) {
+                networkHit = networkHit ?: NoticeBodyResult.Failure("network", "网页加载失败，请检查网络后重试。", sourceUrl = target)
                 continue
             }
-            if (parsed.paragraphs.isNotEmpty() || parsed.images.isNotEmpty() || parsed.attachments.isNotEmpty()) {
-                val finalBody = parsed.copy(
-                    title = parsed.title.ifBlank { item.title },
-                    date = parsed.date.ifBlank { item.date },
-                    dept = parsed.dept.ifBlank { item.dept.ifBlank { item.sourceName } },
-                )
-                store.saveBody(finalBody.toEntity(item.key))
-                return@withContext Result.success(finalBody)
+            if (isAuthResponse(resp)) {
+                authHit = NoticeBodyResult.Failure("auth", "请先登录科大 VPN 后查看这条通知。", sourceUrl = target, pageType = "login")
+                continue
             }
+            if (resp.status !in 200..299) {
+                networkHit = networkHit ?: NoticeBodyResult.Failure("network", "网页加载失败，请检查网络后重试。", sourceUrl = target)
+                continue
+            }
+            val landed = resp.finalUrl.ifBlank { target }
+            // 学院站：落点必须仍是同域（或 WebVPN 代理域），否则视为被重定向到了登录/首页
+            if (publicCollege) {
+                val landedHost = landed.toHttpUrlOrNull()?.host.orEmpty()
+                val reqHost = target.toHttpUrlOrNull()?.host.orEmpty()
+                if (landedHost.isNotBlank() && reqHost.isNotBlank() &&
+                    landedHost != reqHost && !NoticeParser.isWebVpnHost(landedHost) &&
+                    NoticeParser.canonicalHost(landed) != NoticeParser.canonicalHost(target)
+                ) {
+                    parseHit = parseHit ?: NoticeBodyResult.Failure("parse", "未能识别正文。可在应用内打开原文查看。", sourceUrl = target, pageType = "content-unmatched")
+                    continue
+                }
+            }
+            val body = NoticeParser.parseNoticeBodyHtml(
+                resp.body,
+                landed,
+                identity = NoticeArticleIdentity(
+                    expectedTitle = item.title,
+                    expectedId = item.id,
+                    expectedUrl = if (mirrored) "" else item.url,
+                    publicCollege = publicCollege,
+                ),
+            )
+            if (body.pageType == "login") {
+                authHit = NoticeBodyResult.Failure("auth", "请先登录科大 VPN 后查看这条通知。", sourceUrl = target, pageType = "login")
+                continue
+            }
+            if (body.articleMatch && body.pageType == "article") {
+                val finalBody = body.copy(
+                    title = body.title.ifBlank { item.title },
+                    date = body.date.ifBlank { item.date },
+                    dept = body.dept.ifBlank { item.dept.ifBlank { item.sourceName } },
+                    sourceUrl = target,
+                    mirrored = mirrored,
+                )
+                // 只有身份核对通过才允许落缓存（N-04）
+                store.saveBody(finalBody.toEntity(item.key))
+                return@withContext NoticeBodyResult.Success(finalBody)
+            }
+            // HTTP + Jsoup 没匹配到正文：若页面是纯前端渲染（如 i 科大 portal），尝试 WebView 兜底
+            val webview = webviewBodyLoader
+            if (webview != null && !mirrored) {
+                val loaded = runCatching { webview(target, item.title) }.getOrNull()
+                if (loaded != null && loaded.articleMatch) {
+                    val finalBody = loaded.copy(
+                        title = loaded.title.ifBlank { item.title },
+                        date = loaded.date.ifBlank { item.date },
+                        dept = loaded.dept.ifBlank { item.dept.ifBlank { item.sourceName } },
+                        sourceUrl = target,
+                    )
+                    store.saveBody(finalBody.toEntity(item.key))
+                    return@withContext NoticeBodyResult.Success(finalBody)
+                }
+            }
+            parseHit = parseHit ?: NoticeBodyResult.Failure("parse", "未能识别正文。可在应用内打开原文查看。", sourceUrl = target, pageType = body.pageType)
         }
-        val msg = if (authHit) "该通知需登录后查看，请先完成统一身份认证" else "正文加载失败，可尝试在浏览器中打开原文"
-        Result.failure(IllegalStateException(msg))
+
+        val result: NoticeBodyResult = authHit ?: parseHit ?: networkHit
+            ?: NoticeBodyResult.Failure("network", "网络连接失败，请重新加载。", sourceUrl = sourceUrl)
+        if (result is NoticeBodyResult.Failure && result.failure == "auth") {
+            _state.update { it.copy(authRequired = true) }
+        }
+        result
+    }
+
+    /** 由 app 层注入的 WebView 正文抓取器（N-05 回退）：参数为 URL 与期望标题。 */
+    @Volatile
+    var webviewBodyLoader: (suspend (String, String) -> NoticeBody?)? = null
+
+    /**
+     * N-01：正文图片远程拉取（对应 `api.ts:121-164` 的 `fetchNoticeImageDataUrl`）。
+     *
+     * 手写 WebVPN/直连两条候选，带列表页 Referer 与 Cookie；只接受 image 类型与 ≤4.2MB 的响应。
+     * 失败返回 null（UI 显示「图片加载失败，可点击下方「打开原文」查看」，不伪造占位图）。
+     */
+    suspend fun fetchNoticeImage(url: String, referer: String?): ByteArray? = withContext(Dispatchers.IO) {
+        val input = url.trim()
+        if (input.isEmpty()) return@withContext null
+        val parsed = input.toHttpUrlOrNull() ?: return@withContext null
+        if (parsed.scheme != "https" || !parsed.host.endsWith(".haust.edu.cn")) return@withContext null
+        val alt = if (NoticeParser.isWebVpnHost(parsed.host)) {
+            NoticeParser.toDirectUrl(input)
+        } else {
+            NoticeParser.toWebVpnUrl(input)
+        }
+        val candidates = listOf(input, alt).filter { it.isNotBlank() }.distinct()
+        for (target in candidates) {
+            val headers = buildMap {
+                put("Accept", "image/*,*/*;q=0.8")
+                if (!referer.isNullOrBlank() && referer.startsWith("https://")) put("Referer", referer)
+                val cookie = http.cookieJar.cookieHeaderFor(target)
+                if (cookie.isNotBlank()) put("Cookie", cookie)
+            }
+            val pair = runCatching { http.getBytes(target, headers = headers, timeoutMs = 10_000L) }.getOrNull() ?: continue
+            val (resp, bytes) = pair
+            if (resp.status !in 200..299) continue
+            val contentType = resp.headers.entries.firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                ?.value?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+            if (!contentType.startsWith("image/")) continue
+            if (bytes.isEmpty() || bytes.size > MAX_NOTICE_IMAGE_BYTES) continue
+            return@withContext bytes
+        }
+        null
+    }
+
+    private fun NoticeBody.articleOk(): Boolean =
+        articleMatch && pageType == "article" &&
+            (paragraphs.isNotEmpty() || images.isNotEmpty() || attachments.isNotEmpty())
+
+    companion object {
+        /** `api.ts:119` 的 `MAX_NOTICE_IMAGE_BASE64_LEN = 5_600_000`（≈4.2MB 二进制）。 */
+        const val MAX_NOTICE_IMAGE_BYTES = 4_200_000
+    }
+
+    private fun isAuthResponse(resp: CampusHttpResponse): Boolean {
+        if (resp.status == 401 || NoticeParser.isLoginLandingUrl(resp.finalUrl)) return true
+        if (resp.status in 300..399) {
+            val loc = resp.headers.entries.firstOrNull { it.key.equals("Location", ignoreCase = true) }?.value.orEmpty()
+            if (loc.isNotBlank()) return NoticeParser.isLoginLandingUrl(loc)
+            val host = resp.finalUrl.toHttpUrlOrNull()?.host.orEmpty()
+            return NoticeParser.isWebVpnHost(host)
+        }
+        return false
     }
 
     private data class SourceFetchResult(
@@ -172,8 +394,15 @@ class NoticeRepository(
             val pages = mutableListOf<List<NoticeItem>>()
             for (pageNo in 1..maxPages) {
                 val url = "${NoticeParser.PORTAL_API_BASE}?kw=&columnId=$colId&pageNo=$pageNo&pageSize=20&loadContent=false&loadPicContents=true&sf_request_type=ajax"
-                val resp = runCatching { http.get(url, timeoutMs = 12_000L) }.getOrNull() ?: break
-                if (NoticeParser.isLoginLandingUrl(resp.finalUrl) || resp.status == 401 || resp.status == 403) {
+                val cookie = http.cookieJar.cookieHeaderFor(NoticeParser.PORTAL_ORIGIN + "/")
+                val headers = buildMap {
+                    if (cookie.isNotBlank()) put("Cookie", cookie)
+                    put("Referer", NoticeParser.PORTAL_URL)
+                    put("Accept", "application/json")
+                }
+                val resp = runCatching { http.get(url, headers = headers, timeoutMs = 8_000L) }.getOrNull() ?: break
+                // N-07：portal 响应需同时检查状态、跳转、JSON code/status/message 与 HTML 登录特征
+                if (isPortalAuthFailure(resp)) {
                     authRequired = true
                     break
                 }
@@ -191,6 +420,10 @@ class NoticeRepository(
         return SourceFetchResult(ok = okAny, items = allItems, authRequired = authRequired && !okAny)
     }
 
+    /** N-07：portal 认证失效判定，委托 [NoticeParser.isPortalAuthFailure] 以便单测。 */
+    private fun isPortalAuthFailure(resp: CampusHttpResponse): Boolean =
+        NoticeParser.isPortalAuthFailure(resp.status, resp.finalUrl, resp.body)
+
     private fun fetchJwc(existingKeys: Set<String>): SourceFetchResult {
         val hasCache = existingKeys.any { it.startsWith("jwc:") }
         val maxPages = if (hasCache) 1 else 3
@@ -201,13 +434,17 @@ class NoticeRepository(
             var nextUrl = entry
             for (pageNo in 1..maxPages) {
                 val resp = runCatching { http.get(nextUrl, timeoutMs = 10_000L) }.getOrNull() ?: break
-                if (NoticeParser.isLoginLandingUrl(resp.finalUrl)) {
+                if (NoticeParser.isLoginLandingUrl(resp.finalUrl) || resp.status == 401) {
                     authRequired = true
                     break
                 }
                 if (resp.status !in 200..299) break
                 val list = NoticeParser.parseJwcListHtml(resp.body, resp.finalUrl)
-                if (list.isEmpty()) break
+                if (list.isEmpty()) {
+                    // N-07：HTML 登录特征也要识别（列表页被替换成登录表单时不再静默返回空）
+                    if (RegexWriter.LOGIN_HTML_RE.containsMatchIn(resp.body)) authRequired = true
+                    break
+                }
                 pages.add(list)
                 if (pageNo >= maxPages) break
                 val nxt = NoticeParser.findNextPageUrl(resp.body, resp.finalUrl)
@@ -227,18 +464,26 @@ class NoticeRepository(
         val maxPages = if (hasCache) 1 else 3
         val pages = mutableListOf<List<NoticeItem>>()
         var nextUrl = college.listUrl
+        var authRequired = false
         for (pageNo in 1..maxPages) {
             val resp = runCatching { http.get(nextUrl, timeoutMs = 10_000L) }.getOrNull() ?: break
-            if (NoticeParser.isLoginLandingUrl(resp.finalUrl) || resp.status !in 200..299) break
+            if (NoticeParser.isLoginLandingUrl(resp.finalUrl) || resp.status == 401) {
+                authRequired = true
+                break
+            }
+            if (resp.status !in 200..299) break
             val list = NoticeParser.parseCollegeListHtml(resp.body, resp.finalUrl, college)
-            if (list.isEmpty()) break
+            if (list.isEmpty()) {
+                if (RegexWriter.LOGIN_HTML_RE.containsMatchIn(resp.body)) authRequired = true
+                break
+            }
             pages.add(list)
             if (pageNo >= maxPages) break
             val nxt = NoticeParser.findNextPageUrl(resp.body, resp.finalUrl)
             if (nxt.isBlank() || nxt == nextUrl) break
             nextUrl = nxt
         }
-        if (pages.isEmpty()) return SourceFetchResult(ok = false)
+        if (pages.isEmpty()) return SourceFetchResult(ok = false, authRequired = authRequired)
         val plan = NoticeParser.collectIncrementalPages(pages, existingKeys, maxPages)
         return SourceFetchResult(ok = true, items = plan.newItems)
     }
@@ -301,4 +546,23 @@ class NoticeRepository(
         }.getOrDefault(emptyList())
         return NoticeBody(title, date, dept, paras, imgs, atts, url, loginRequired = false)
     }
+}
+
+/** 共享正则（避免每个方法重复编译）。 */
+private object RegexWriter {
+    val LOGIN_HTML_RE = Regex("统一身份认证|请先登录|登录已过期|wengine_vpn_ticket")
+}
+
+/** 供 UI 层判断是否走应用内 WebView（N-06，`App.tsx:2252-2254`）。 */
+fun shouldOpenNoticeInApp(item: NoticeItem, sourceUrl: String): Boolean {
+    val target = sourceUrl.ifBlank { item.url }
+    return item.source == "jwc" ||
+        Regex("(?:-haust-edu-cn-s|webvpn|jwc)\\.haust\\.edu\\.cn", RegexOption.IGNORE_CASE).containsMatchIn(target)
+}
+
+/** 供 UI 层判断附件是否走应用内（`App.tsx:2299`）。 */
+fun shouldOpenAttachmentInApp(item: NoticeItem, attachmentUrl: String): Boolean {
+    val inAppSource = item.source == "jwc" ||
+        Regex("(?:-haust-edu-cn-s|webvpn|jwc)\\.haust\\.edu\\.cn", RegexOption.IGNORE_CASE).containsMatchIn(attachmentUrl)
+    return inAppSource || attachmentUrl.toHttpUrlOrNull()?.host.orEmpty().endsWith(".haust.edu.cn", ignoreCase = true)
 }

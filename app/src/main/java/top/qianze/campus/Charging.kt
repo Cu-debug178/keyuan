@@ -15,7 +15,9 @@ import top.qianze.campus.core.model.Connector
 import top.qianze.campus.core.model.PortStatus
 import top.qianze.campus.core.model.Station
 import top.qianze.campus.core.model.favKey
+import top.qianze.campus.feature.notices.CardInfo
 import top.qianze.campus.feature.notices.NoticesUiState
+import top.qianze.campus.feature.notices.NoticeRegistry
 import top.qianze.campus.feature.study.BellSchedule
 import top.qianze.campus.feature.study.ChaoxingParser
 import top.qianze.campus.feature.study.StudyUiState
@@ -67,6 +69,9 @@ fun ChargeRows.DeviceRow.toStation(userLocation: Pair<Double, Double>? = null): 
 
 val Station.key get() = favKey(provider, name.ifEmpty { id }, areaId)
 
+/** N-08：是否为学院来源（`NoticeRegistry` 的 30 个学院之一）。 */
+internal fun isCollegeNoticeSource(source: String): Boolean = NoticeRegistry.getById(source) != null
+
 fun groupByStation(items: List<Station>) = items.groupBy { it.key }.values.map { group ->
     val points = group.filter { it.latitude != null && it.longitude != null }
     val nearest = points.minByOrNull { it.distanceMeters ?: Double.MAX_VALUE }
@@ -83,6 +88,8 @@ fun groupByStation(items: List<Station>) = items.groupBy { it.key }.values.map {
         latitude = coordinate { it.latitude },
         longitude = coordinate { it.longitude },
         distanceMeters = group.mapNotNull { it.distanceMeters }.minOrNull(),
+        // MAP-06：聚合组内设备台数（原 group.first().copy 会丢掉）
+        deviceCount = group.size,
     )
 }.sortedWith(compareBy({ it.freePorts == 0 }, { it.distanceMeters ?: 999999.0 }))
 
@@ -104,6 +111,7 @@ data class Feed(
         prefs: UserPreferences = UserPreferences(),
         today: LocalDate = LocalDate.now(),
         now: LocalTime = LocalTime.now(),
+        card: CardInfo? = null,
     ): HomeUiState {
         val dayText = "周" + "一二三四五六日"[today.dayOfWeek.value - 1]
         val dateText = "${today.monthValue}月${today.dayOfMonth}日"
@@ -138,6 +146,8 @@ data class Feed(
                 phase = phase,
                 teacher = sess.teacher,
                 category = categoryOf(sess.courseName, sess.officialCategory),
+                startPeriod = sess.startPeriod,
+                endPeriod = sess.endPeriod,
             )
         }
 
@@ -176,8 +186,16 @@ data class Feed(
                 )
             }
 
-        val unreadNoticesAll = notices.items.filter { it.key !in prefs.readNoticeKeys }
-        val homeNotices = unreadNoticesAll.take(3).map { n ->
+        // N-08：首页未读只算「已订阅学院 + 核心来源」，取消订阅的学院不再计入
+        val subscribedSet = prefs.subscribedColleges.toSet()
+        val visibleNotices = notices.items.filter { n ->
+            !isCollegeNoticeSource(n.source) || n.source in subscribedSet
+        }
+        val unreadNoticesAll = visibleNotices.filter { it.key !in prefs.readNoticeKeys }
+        val homeNotices = unreadNoticesAll
+            .sortedByDescending { it.date }
+            .take(3)
+            .map { n ->
             val shortDate = Regex("\\d{4}-(\\d{2})-(\\d{2})").matchEntire(n.date)?.let {
                 "${it.groupValues[1].toInt()}月${it.groupValues[2].toInt()}日"
             } ?: n.date
@@ -219,10 +237,23 @@ data class Feed(
             chargerStale = stale && !localCache && devices.isNotEmpty(),
             chargerLocalCache = localCache && devices.isNotEmpty(),
             chargerLoading = busy,
-            cardBalance = null,
-            cardSyncText = null,
+            // N-02：校园卡 tile 展示真实余额；无数据保持 null（UI 显示「待同步」，不伪造）
+            cardBalance = card?.balance,
+            cardSyncText = card?.let(::cardTileSyncText),
         )
     }
+}
+
+/**
+ * 首页校园卡 tile 的同步文案（`Home.tsx:1737-1739` 的 `syncTime()`）。
+ *
+ * 有 `fetchedAt` 时显示「同步于 M/d HH:mm」，缺失时返回 null（UI 显示「尚未同步」）。
+ */
+internal fun cardTileSyncText(info: CardInfo): String? {
+    if (info.fetchedAt <= 0L) return null
+    val time = java.time.Instant.ofEpochMilli(info.fetchedAt)
+        .atZone(java.time.ZoneId.systemDefault())
+    return "同步于 ${time.monthValue}/${time.dayOfMonth} %02d:%02d".format(time.hour, time.minute)
 }
 
 /**

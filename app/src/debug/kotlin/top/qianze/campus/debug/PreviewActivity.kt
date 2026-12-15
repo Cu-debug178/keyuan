@@ -65,6 +65,8 @@ import top.qianze.campus.feature.study.ExamTableData
 import top.qianze.campus.feature.study.ScheduleTabContent
 import top.qianze.campus.feature.study.StudyUiState
 import top.qianze.campus.ui.screen.home.HomeScreen
+import top.qianze.campus.ui.screen.home.HomePoiFilter
+import top.qianze.campus.ui.screen.home.HomePreviewState
 import java.time.LocalDate
 
 /**
@@ -578,6 +580,15 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
                 onConsumeFocus = { focusRoom = null },
             )
         }
+        mode.startsWith("notices") || mode.startsWith("notice-") -> {
+            PreviewNotices(mode)
+        }
+        mode.startsWith("card") -> {
+            PreviewCard()
+        }
+        mode.startsWith("home-") -> {
+            PreviewHomeState(mode)
+        }
         mode.startsWith("schedule") -> {
             // 合成一个「第 16 教学周」的课表：锚点周一 = 2026-12-14
             val week = 16
@@ -680,6 +691,252 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
                     )
                 }
             }
+        }
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+//  P2 第四批验收：通知页 / 校园卡页 / 首页 map-render 合成数据预览
+// ══════════════════════════════════════════════════════════════════════════
+
+/** 一个合成通知的锚点日期（相对今天偏移，用于 N-13 分组）。 */
+private fun noticeItem(
+    source: String,
+    sourceName: String,
+    id: String,
+    title: String,
+    daysAgo: Int,
+    dept: String = sourceName,
+    today: LocalDate = LocalDate.of(2026, 12, 15),
+): top.qianze.campus.feature.notices.NoticeItem {
+    val date = today.minusDays(daysAgo.toLong()).toString()
+    val host = when (source) {
+        "jwc" -> "jwc.haust.edu.cn"
+        "school", "news" -> "i-haust-edu-cn-s.haust.edu.cn"
+        else -> "${source}.haust.edu.cn"
+    }
+    return top.qianze.campus.feature.notices.NoticeItem(
+        source = source,
+        sourceName = sourceName,
+        id = id,
+        title = title,
+        date = date,
+        dept = dept,
+        url = "https://$host/info/1024/$id.htm",
+    )
+}
+
+/** 合成通知集合：覆盖今天 / 近 7 天 / 更早三组，含已读与未读、学院与核心来源。 */
+private fun previewNotices(today: LocalDate = LocalDate.of(2026, 12, 15)): List<top.qianze.campus.feature.notices.NoticeItem> = listOf(
+    noticeItem("jwc", "教务处", "9001", "关于 2026-2027 学年第一学期期末考试安排的通知", 0, today = today),
+    noticeItem("school", "全校通知", "9002", "关于校园网核心设备维护期间访问异常的说明", 0, today = today),
+    noticeItem("rj", "软件学院", "9003", "软件学院 2026 届毕业设计答辩分组名单公布", 1, today = today),
+    noticeItem("dx", "信息学院", "9004", "信息工程学院实验室开放预约（第 16 教学周）", 3, today = today),
+    noticeItem("news", "校园新闻", "9005", "我校在第十七届“挑战杯”中获佳绩", 6, today = today),
+    noticeItem("cl", "材料学院", "9006", "材料科学与工程学院学术讲座通知", 12, today = today),
+    noticeItem("jwc", "教务处", "9007", "关于开展本学期教学检查的通知", 30, today = today),
+)
+
+private fun previewNoticeBodies(): Map<String, top.qianze.campus.feature.notices.NoticeBody> {
+    fun body(id: String, title: String, paras: List<String>, images: List<String> = emptyList(), atts: List<Pair<String, String>> = emptyList()) =
+        top.qianze.campus.feature.notices.NoticeBody(
+            title = title,
+            date = "2026-12-15",
+            dept = "教务处",
+            paragraphs = paras,
+            images = images,
+            attachments = atts.map { top.qianze.campus.feature.notices.NoticeAttachment(it.first, it.second) },
+            url = "https://jwc.haust.edu.cn/info/1024/$id.htm",
+            sourceUrl = "https://jwc.haust.edu.cn/info/1024/$id.htm",
+        )
+    return mapOf(
+        "jwc:9001" to body(
+            "9001",
+            "关于 2026-2027 学年第一学期期末考试安排的通知",
+            paras = listOf(
+                "各学院、各相关部门：",
+                "根据学校教学工作计划，2026-2027 学年第一学期期末考试将于第 17-18 教学周进行，具体安排见附件。",
+                "请各学院及时通知学生登录教务系统查询个人考试时间与考场，携带学生证按时参加考试。",
+                "考试期间请严格遵守考场纪律，严禁携带手机等电子设备进入考场。",
+            ),
+            images = listOf("https://jwc.haust.edu.cn/uploads/exam-arrangement.png"),
+            atts = listOf("2026-2027-1 期末考试安排表.pdf" to "https://jwc.haust.edu.cn/files/exam.pdf"),
+        ),
+        "school:9002" to body(
+            "9002",
+            "关于校园网核心设备维护期间访问异常的说明",
+            paras = listOf("维护时间：12 月 16 日 00:00–06:00。", "维护期间校园网访问可能中断，请提前保存数据。"),
+        ),
+        "rj:9003" to body("9003", "软件学院 2026 届毕业设计答辩分组名单公布", paras = listOf("答辩时间：12 月 20 日。")),
+        "dx:9004" to body("9004", "信息工程学院实验室开放预约（第 16 教学周）", paras = listOf("开放时间见表格。")),
+        "news:9005" to body("9005", "我校在第十七届“挑战杯”中获佳绩", paras = listOf("近日，第十七届“挑战杯”落下帷幕。")),
+        "cl:9006" to body("9006", "材料科学与工程学院学术讲座通知", paras = listOf("讲座主题：先进材料。")),
+        "jwc:9007" to body("9007", "关于开展本学期教学检查的通知", paras = listOf("检查时间：12 月 1 日–12 月 10 日。")),
+    )
+}
+
+/** 合成正文图片（N-01 验收：让 NoticeImage 走真实 BitmapFactory 解码并显示）。 */
+private fun previewPngBytes(): ByteArray? = runCatching {
+    val bmp = android.graphics.Bitmap.createBitmap(720, 360, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bmp)
+    canvas.drawColor(android.graphics.Color.rgb(242, 244, 248))
+    val paint = android.graphics.Paint().apply {
+        color = android.graphics.Color.rgb(85, 72, 217)
+        textSize = 44f
+        isAntiAlias = true
+    }
+    canvas.drawText("2026-2027-1 期末考试安排", 70f, 170f, paint)
+    paint.color = android.graphics.Color.rgb(31, 31, 36)
+    paint.textSize = 28f
+    canvas.drawText("第 17–18 教学周 · 具体安排见附件", 70f, 230f, paint)
+    val out = java.io.ByteArrayOutputStream()
+    bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out)
+    out.toByteArray()
+}.getOrNull()
+
+@Composable
+private fun PreviewNotices(mode: String) {
+    val dark = LocalIsDark.current
+    val today = remember { LocalDate.of(2026, 12, 15) }
+    val items = remember { previewNotices(today) }
+    val bodies = remember { previewNoticeBodies() }
+    // 已读：9004/9005/9006/9007 已读，其余未读（覆盖前缀「已读：/未读：」与未读数）
+    val readKeys = remember { setOf("dx:9004", "news:9005", "cl:9006", "jwc:9007") }
+    val state = remember {
+        top.qianze.campus.feature.notices.NoticesUiState(
+            items = items,
+            busy = false,
+            error = null,
+            authRequired = false,
+            lastSyncedAt = System.currentTimeMillis(),
+        )
+    }
+    val prefs = remember {
+        UserPreferences(
+            subscribedColleges = listOf("rj", "dx", "cl"),
+            readNoticeKeys = readKeys,
+        )
+    }
+    val openKey = when (mode) {
+        "notices-detail", "notices-detail-image", "notice-detail" -> "jwc:9001"
+        "notices-detail-auth" -> "school:9002"
+        else -> null
+    }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (dark) CCDarkColor.Ground else CCColor.Ground)
+            .statusBarsPadding(),
+    ) {
+        top.qianze.campus.feature.notices.NoticesContent(
+            state = state,
+            userPrefs = prefs,
+            openNoticeKey = openKey,
+            onConsumedOpenKey = {},
+            onRequestSchoolLogin = {},
+            onRefresh = {},
+            onMarkRead = {},
+            onMarkAllRead = {},
+            onSaveColleges = {},
+            loadBody = { item ->
+                if (mode == "notices-detail-auth") {
+                    top.qianze.campus.feature.notices.NoticeBodyResult.Failure(
+                        failure = "auth",
+                        message = "请先登录科大 VPN 后查看这条通知。",
+                        pageType = "login",
+                    )
+                } else {
+                    val b = bodies[item.key]
+                    if (b != null) top.qianze.campus.feature.notices.NoticeBodyResult.Success(b)
+                    else top.qianze.campus.feature.notices.NoticeBodyResult.Failure("parse", "未找到正文，可在应用内打开原文查看。", pageType = "content-unmatched")
+                }
+            },
+            loadImage = { url, _ ->
+                if (url.contains("exam-arrangement")) previewPngBytes() else null
+            },
+            initialShowCollegePicker = mode == "notices-picker",
+        )
+    }
+}
+
+@Composable
+private fun PreviewCard() {
+    val dark = LocalIsDark.current
+    val at = remember {
+        java.time.LocalDateTime.of(2026, 12, 15, 9, 5)
+            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+    }
+    val state = top.qianze.campus.feature.notices.CardUiState(
+        info = top.qianze.campus.feature.notices.CardInfo(balance = "86.40", fetchedAt = at),
+        busy = false,
+        error = null,
+        authRequired = false,
+        hasCache = true,
+    )
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(if (dark) CCDarkColor.Ground else CCColor.Ground)
+            .statusBarsPadding(),
+    ) {
+        top.qianze.campus.feature.notices.CardContent(
+            state = state,
+            onBack = {},
+            onRefresh = {},
+            onRequestSchoolLogin = {},
+        )
+    }
+}
+
+@Composable
+private fun PreviewHomeState(mode: String) {
+    val dark = LocalIsDark.current
+    val today = remember { LocalDate.of(2026, 12, 15) }
+    val state = remember {
+        val now = today.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val study = StudyUiState(courses = previewCourseTable(16, now))
+        val noticeItems = previewNotices(today)
+        val notices = top.qianze.campus.feature.notices.NoticesUiState(items = noticeItems)
+        // 「已全部已读」：所有通知 key 都进 readNoticeKeys → unreadCount = 0（N-10）
+        val prefs = if (mode == "home-notice-read") {
+            UserPreferences(readNoticeKeys = noticeItems.map { it.key }.toSet())
+        } else {
+            UserPreferences()
+        }
+        Feed().home(study = study, notices = notices, prefs = prefs, today = today)
+    }
+    val previewState = when (mode) {
+        "home-bath", "home-bath-selected" -> HomePreviewState(
+            sheetOpen = false,
+            expandedPoi = if (mode == "home-bath") HomePoiFilter.BATH else null,
+            selectedPlaceId = if (mode == "home-bath-selected") "poi-bath-jiayuan" else null,
+        )
+        "home-empty-capsule", "home-dock" -> HomePreviewState(sheetOpen = false)
+        "home-class-focus" -> HomePreviewState(sheetOpen = false, focusClass = true)
+        "home-notice-read" -> HomePreviewState(sheetOpen = true)
+        else -> null
+    }
+    Box(Modifier.fillMaxSize().background(if (dark) CCDarkColor.Ground else CCColor.Ground)) {
+        if (mode == "home-application-web") {
+            // 应用内原文：直接渲染正式 CampusInAppWebDialog，URL 用真实存在的教务处公告
+            top.qianze.campus.ui.screen.CampusInAppWebDialog(
+                url = "https://jwc.haust.edu.cn/tongzhigonggaodetail.jsp?urltype=news.NewsContentUrl&wbtreeid=1101&wbnewsid=19319",
+                title = "教务处通知原文",
+                cookieJar = remember { CampusCookieJar() },
+                onDismiss = {},
+            )
+        } else {
+            HomeScreen(
+                onOpenChargers = {},
+                onOpenMap = {},
+                state = state,
+                refresh = {},
+                study = {},
+                notices = {},
+                onOpenCard = {},
+                onOpenNotice = {},
+                previewState = previewState,
+            )
         }
     }
 }
