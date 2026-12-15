@@ -1,0 +1,171 @@
+package cn.edu.haust.campusassistant.feature.hekehui
+
+import android.annotation.SuppressLint
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import cn.edu.haust.campusassistant.core.capability.CampusMedia
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+
+/**
+ * 河科汇文档「应用内打开」—— 对应参考端 `SchoolBrowserPlugin.open({ url, title, downloadSubDir: '河科汇' })`。
+ *
+ * 与 [cn.edu.haust.campusassistant.ui.screen.CampusInAppWebDialog] 的区别：
+ * - 只允许 `https://files.luoyangcampus.cn/`（[HekehuiPure.isAllowedDocumentUrl]）；
+ * - 不注入任何校园 Cookie（文档在对象存储上，不需要凭据）；
+ * - WebView 下载走 [CampusMedia.saveDownload] 存到 `Download/科小喵/河科汇`。
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun HekehuiDocWebDialog(
+    url: String,
+    title: String,
+    onDismiss: () -> Unit,
+    onToast: (String) -> Unit = {},
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(true) }
+    var downloading by remember { mutableStateOf(false) }
+
+    fun download(target: String, suggestedName: String?, mime: String?) {
+        if (downloading) return
+        if (!HekehuiPure.isAllowedDocumentUrl(target)) {
+            onToast("不支持的文档来源地址")
+            return
+        }
+        downloading = true
+        scope.launch {
+            val name = (suggestedName ?: target.substringAfterLast('/').substringBefore('?'))
+                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                .take(80)
+                .ifBlank { "河科汇资料" }
+            val ok = runCatching {
+                withContext(Dispatchers.IO) {
+                    val client = OkHttpClient.Builder()
+                        .connectTimeout(20, TimeUnit.SECONDS)
+                        .readTimeout(30, TimeUnit.SECONDS)
+                        .followRedirects(false)
+                        .build()
+                    client.newCall(Request.Builder().url(target).get().build()).execute().use { res ->
+                        if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code}")
+                        val body = res.body ?: throw IllegalStateException("空响应")
+                        val finalName = if (name.contains('.')) name else "$name.pdf"
+                        CampusMedia.saveDownload(
+                            context,
+                            finalName,
+                            "河科汇",
+                            mime ?: "application/pdf",
+                            body.byteStream(),
+                        )
+                    }
+                }
+            }.isSuccess
+            downloading = false
+            onToast(if (ok) "已保存到 Download/科小喵/河科汇" else "下载失败，请稍后重试")
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .windowInsetsPadding(WindowInsets.navigationBars),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            title.ifBlank { "河科汇资料" },
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                        )
+                        Text("河科汇 · 应用内浏览", fontSize = 11.sp)
+                    }
+                    TextButton(onClick = onDismiss) { Text("关闭") }
+                }
+                if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                AndroidView(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                ): Boolean {
+                                    val target = request.url.toString()
+                                    if (!HekehuiPure.isAllowedDocumentUrl(target)) return true
+                                    return false
+                                }
+
+                                override fun onPageFinished(view: WebView, loadedUrl: String) {
+                                    loading = false
+                                }
+                            }
+                            setDownloadListener { downloadUrl, _, contentDisposition, mimetype, _ ->
+                                val suggested = Regex("filename=\"?([^\";]+)\"?")
+                                    .find(contentDisposition.orEmpty())
+                                    ?.groupValues
+                                    ?.getOrNull(1)
+                                download(downloadUrl, suggested, mimetype)
+                            }
+                            loadUrl(url)
+                        }
+                    },
+                )
+            }
+        }
+    }
+}

@@ -127,6 +127,22 @@ class Campus : Application() {
     val card by lazy { CardRepository(campusHttp, db) }
     val dormPower by lazy { DormPowerRepository(campusHttp, vault, db) }
     internal val homeRefresh by lazy { HomeRefresh(this) }
+    /** v0.3.5 河科汇资料库仓库（独立 OkHttp，不带校园 / 充电凭据；缓存落 Room Snapshots）。 */
+    val hekehui: cn.edu.haust.campusassistant.feature.hekehui.HekehuiRepository by lazy {
+        cn.edu.haust.campusassistant.feature.hekehui.HekehuiRepository(
+            storage = object : cn.edu.haust.campusassistant.feature.hekehui.HekehuiRepository.Storage {
+                override fun load(key: String): String? = db.load(key)
+                override fun save(key: String, value: String) = db.save(key, value)
+            },
+            bundledCatalogJson = {
+                runCatching {
+                    assets.open(cn.edu.haust.campusassistant.feature.hekehui.HekehuiConstants.ASSET_CATALOG)
+                        .bufferedReader()
+                        .use { it.readText() }
+                }.getOrNull()
+            },
+        )
+    }
 
     private val cookieWriteLock = kotlinx.coroutines.sync.Mutex()
     val campusCookies: CampusCookieJar by lazy {

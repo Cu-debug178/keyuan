@@ -312,6 +312,21 @@ object CCColor {
     /** `.home-notices-dot { box-shadow: 0 2px 6px rgba(225,29,72,.36) }` */
     val NoticesDotShadow = Color(0x5CE11D48)
 
+    // ── v0.3.5 河科汇资料库（`.hk-type-pill` / `.hk-tag-pill`，app.css:4664-4690）──
+    /** `.hk-type-pill.is-pdf { background: rgba(79,70,229,.14); color: #4f46e5 }` */
+    val HkPdfBg = Color(0x244F46E5)
+    val HkPdfFg = Color(0xFF4F46E5)
+    /** `.hk-type-pill.is-docx { background: rgba(2,132,199,.14); color: #0284c7 }` */
+    val HkDocxBg = Color(0x240284C7)
+    val HkDocxFg = Color(0xFF0284C7)
+    /** `.hk-type-pill.is-ai { background: rgba(16,185,129,.14); color: #059669 }` */
+    val HkAiBg = Color(0x2410B981)
+    val HkAiFg = Color(0xFF059669)
+    /** `.hk-tag-pill { background: var(--pill, rgba(148,163,184,.14)) }` */
+    val HkPillBg = Color(0x2494A3B8)
+    /** `.pf-dialog-scrim { background: rgba(10,14,24,.56) }` */
+    val HkScrim = Color(0x8F0A0E18)
+
     // ── 9c. 首页考试倒计时卡（`app.css` galeery 版 834-869；对应 gallery/01-home.png） ──
     // ⚠️ HEAD 的 `app.css:1379-1414` 已把 `.exam-card` 简化为纯白卡（去掉 ::before 左条、
     //    去掉 urgent 的浅粉渐变）。CONTRACT §13.5.2 第 2 批的验收基准是 gallery/01-home.png，
@@ -510,6 +525,14 @@ object CCDarkColor {
     val TopBarPillShadow = Color(0x70000000)
     /** 深色 `--ik-shadow-control: 0 2px 10px rgba(0,0,0,.32)` */
     val TopBarMorphOpenShadow = Color(0x52000000)
+
+    // ── v0.3.5 河科汇资料库深色覆写（app.css:4670-4680）────────────────────
+    val HkPdfBg = Color(0x33818CF8)      // rgba(129,140,248,.2)
+    val HkPdfFg = Color(0xFFA5B4FC)
+    val HkDocxBg = Color(0x3338BDF8)     // rgba(56,189,248,.2)
+    val HkDocxFg = Color(0xFF7DD3FC)
+    val HkAiBg = Color(0x3334D399)       // rgba(52,211,153,.2)
+    val HkAiFg = Color(0xFF6EE7B7)
 }
 
 /**

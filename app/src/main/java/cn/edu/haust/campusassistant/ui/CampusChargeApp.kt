@@ -723,10 +723,13 @@ fun CampusChargeApp() {
                 }
             }
 
-            // v0.3.5：资料 tab 占位（批次 3 替换为 HekehuiHub 河科汇资料库）
+            // v0.3.5：资料 tab = 河科汇资料库（`HekehuiHub`）
             composable(Routes.RESOURCES) {
                 Box(Modifier.padding(innerPadding)) {
-                    cn.edu.haust.campusassistant.ui.screen.ResourcesPlaceholder()
+                    cn.edu.haust.campusassistant.ui.screen.HekehuiResourcesScreen(
+                        repository = application.hekehui,
+                        onToast = { msg -> reminders.banner.value = msg },
+                    )
                 }
             }
 
