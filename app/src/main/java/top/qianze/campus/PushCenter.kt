@@ -26,6 +26,7 @@ object PushCenter {
         val dndAccessGranted: Boolean = false,
         val ignoringBatteryOptimizations: Boolean = false,
         val hideFromRecents: Boolean = false,
+        val sdkInt: Int = 0,
         val liveSessionCount: Int = 0,
         val scheduledCount: Int = 0,
     )
@@ -44,6 +45,7 @@ object PushCenter {
             dndAccessGranted = PushRuntime.dndAccessGranted(context),
             ignoringBatteryOptimizations = PushRuntime.ignoringBatteryOptimizations(context),
             hideFromRecents = PushRuntime.hideFromRecents(context),
+            sdkInt = app?.sdkInt() ?: 0,
             liveSessionCount = PushRuntime.liveSessionCount(context),
             scheduledCount = PushRuntime.scheduledCount(context),
         )
@@ -65,6 +67,8 @@ object PushCenter {
         val app = context.applicationContext as? Campus
         if (!prefs.enabled) {
             PushRuntime.cancelAllStored(context, clearNotifications = false)
+            CoursePushRuntime.sync(context, prefs, emptyList())
+            CampusDailyPush.cancel(context)
             return PushSyncResult(scheduled = 0, exact = PushRuntime.canUseExactAlarms(context), nextItem = null)
         }
         val study = app?.study?.state?.value
@@ -79,7 +83,9 @@ object PushCenter {
         val now = System.currentTimeMillis()
         val items = PushSchedule.build(table, currentWeek, exams, chaoxing, prefs, now)
         val liveSessions = PushSchedule.buildLiveSessions(table, currentWeek, prefs, now)
-        val scheduled = PushRuntime.sync(context, items)
+        val ordinary = PushRuntime.sync(context, items)
+        CoursePushRuntime.sync(context, prefs, liveSessions)
+        val scheduled = ordinary + CoursePushRuntime.countLive(context) + CoursePushRuntime.countDaily(context)
         val next = PushSchedule.earliest(items, liveSessions, prefs, now)
         return PushSyncResult(
             scheduled = scheduled,
@@ -88,22 +94,8 @@ object PushCenter {
         )
     }
 
-    /** 手动「测试通知午报」：没有真实通知数据时不发送，避免假成功。 */
-    fun testNoticeDigest(context: Context): Int {
-        val app = context.applicationContext as? Campus ?: return 0
-        val notices = app.notices.state.value.items.take(5)
-        if (notices.isEmpty()) return 0
-        val body = notices.joinToString("；") { it.title }
-        PushRuntime.showNotification(
-            context = context,
-            id = PushSchedule.stablePushId("notice-digest:${System.currentTimeMillis()}"),
-            channel = PushRuntime.CHANNEL_DIGEST,
-            title = "校园通知午报 · ${notices.size} 条新通知",
-            body = body,
-            route = PushSchedule.ROUTE_NOTICES,
-        )
-        return notices.size
-    }
+    /** Fetch and show a one-off digest without consuming the scheduled deduplication state. */
+    suspend fun testNoticeDigest(context: Context): Int = CampusDailyPush.sendDigest(context, manual = true)
 
     /** 「测试实时活动」是否可用：复用能力层，不做假动画。 */
     fun livePreviewSupported(context: Context): Boolean {

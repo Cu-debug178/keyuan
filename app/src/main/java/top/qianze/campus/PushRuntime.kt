@@ -289,7 +289,8 @@ object PushRuntime {
     /** 已排程且尚未到期的条数（状态页 `scheduledCount`）。 */
     fun scheduledCount(context: Context): Int {
         val now = System.currentTimeMillis()
-        return readStored(context).count { it.triggerAt > now + 5_000L }
+        return readStored(context).count { it.triggerAt > now + 5_000L } +
+            CoursePushRuntime.countLive(context, now) + CoursePushRuntime.countDaily(context)
     }
 
     // ── 系统状态与设置跳转 ────────────────────────────────────────────────
@@ -375,6 +376,5 @@ object PushRuntime {
         return true
     }
 
-    /** 保存的排程里未来实况课程条数（状态页展示用；P3 接入 LiveCourseController 后填真实值）。 */
-    fun liveSessionCount(context: Context): Int = 0
+    fun liveSessionCount(context: Context): Int = CoursePushRuntime.countLive(context)
 }

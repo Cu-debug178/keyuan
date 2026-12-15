@@ -140,6 +140,10 @@ fun CampusChargeApp() {
     val userPrefsOrNull by prefs.preferences.collectAsState(initial = null)
     val userPrefs = userPrefsOrNull ?: UserPreferences()
 
+    LaunchedEffect(dormState.reading?.syncedAt, userPrefs.pushPrefs) {
+        top.qianze.campus.CampusDailyPush.checkPower(application, dormState, userPrefs.pushPrefs)
+    }
+
     var onboardingOpen by remember { mutableStateOf(false) }
     var onboardingReplay by remember { mutableStateOf(false) }
     var onboardingStep by remember { mutableIntStateOf(0) }

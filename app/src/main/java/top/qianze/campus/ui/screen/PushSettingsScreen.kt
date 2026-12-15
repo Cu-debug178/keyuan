@@ -206,8 +206,8 @@ fun PushSettingsScreen(
                 onToast("当前设备不支持实况胶囊，请在支持 Android 16 实况通知的设备上测试")
                 return@launch
             }
-            // P3 接入 LiveCourseController 前不伪造倒计时动画
-            onToast("实况预览将在课程实况控制器接入后提供；可先在充电页开启充电灵动岛体验实况")
+            top.qianze.campus.CoursePushRuntime.startPreview(context)
+            onToast("实时活动测试已启动")
         }
     }
 

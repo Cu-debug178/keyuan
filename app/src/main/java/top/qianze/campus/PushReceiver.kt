@@ -27,6 +27,9 @@ class PushReceiver : BroadcastReceiver() {
 class PushBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context?, intent: Intent?) {
         if (context == null) return
+        // Course and account state is credential protected. BOOT_COMPLETED runs after unlock.
+        if (!context.getSystemService(android.os.UserManager::class.java).isUserUnlocked) return
         runCatching { PushRuntime.rescheduleFromStorage(context) }
+        runCatching { CoursePushRuntime.restore(context) }
     }
 }
