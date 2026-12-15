@@ -423,6 +423,7 @@ data class HomePreviewState(
     val expandedPoi: HomePoiFilter? = null,
     val selectedPlaceId: String? = null,
     val focusClass: Boolean = false,
+    val fastCodeOpen: Boolean = false,
 )
 
 /**

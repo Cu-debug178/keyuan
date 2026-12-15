@@ -42,6 +42,8 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -977,6 +979,10 @@ private fun HomeMapActions(
                     )
                     .clip(CircleShape)
                     .background(if (dark) CCDarkColor.Card else CCColor.Card)
+                    .semantics {
+                        val next = if (campusLabel == "开元") "西苑" else "开元"
+                        contentDescription = "当前" + campusLabel + "校区，点击切换至" + next + "校区"
+                    }
                     .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE, onClick = onCycleCampus),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1023,6 +1029,7 @@ private fun HomeViewModeButton(label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(IconBtnSize)
+            .semantics { contentDescription = "切换 2.5D / 3D / 2D 视角" }
             .then(
                 if (dark) Modifier
                 else Modifier.shadow(

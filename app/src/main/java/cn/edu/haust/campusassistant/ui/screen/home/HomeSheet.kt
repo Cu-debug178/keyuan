@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.haust.campusassistant.core.design.component.FocusCard
 import cn.edu.haust.campusassistant.core.design.component.FocusCardIdle
+import cn.edu.haust.campusassistant.core.design.component.FocusIdleButton
 import cn.edu.haust.campusassistant.core.design.component.LiveDot
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
@@ -160,7 +161,21 @@ fun HomeSheetHeaderAndFocus(
     onBackToMap: () -> Unit,
     onOpenSchedule: () -> Unit,
     modifier: Modifier = Modifier,
-    emptyMessage: String = "今天没有排课。",
+    /**
+     * `Home.tsx:1465-1496` 的空态状态：
+     * - [loggedIn] → `props.loggedIn`
+     * - [hasTable] → `props.hasTable`
+     * - [courseError] → `props.courseError`
+     * - [groupCount] → `groups.length`（今日课段数，含已结束）
+     * - [syncMessage] → `props.syncMessage`（Android 端仅登录验证中给出）
+     * - [onLogin] → 空闲态「登录教务」按钮
+     */
+    loggedIn: Boolean = true,
+    hasTable: Boolean = true,
+    courseError: String? = null,
+    groupCount: Int = 0,
+    syncMessage: String = "",
+    onLogin: () -> Unit = {},
 ) {
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
@@ -284,9 +299,28 @@ fun HomeSheetHeaderAndFocus(
                 onClick = onOpenSchedule,
             )
         } else {
+            // `Home.tsx:1465-1496`：六种主标题 + 三档副标题 + 两枚按钮
+            val idle = focusIdleCopy(
+                refreshing = refreshing,
+                loggedIn = loggedIn,
+                hasTable = hasTable,
+                courseError = courseError,
+                groupCount = groupCount,
+                syncMessage = syncMessage,
+            )
             FocusCardIdle(
-                title = if (emptyMessage == "今天没有排课。") "今天没有课" else "今日课表",
-                subtitle = if (emptyMessage == "今天没有排课。") "去课表看看这一周" else emptyMessage,
+                title = idle.title,
+                subtitle = idle.subtitle,
+                onClick = onOpenSchedule,
+                action = when (idle.action) {
+                    FocusIdleAction.LOGIN -> {
+                        { FocusIdleButton(text = "登录教务", onClick = onLogin) }
+                    }
+                    FocusIdleAction.RETRY -> {
+                        { FocusIdleButton(text = "重新读取", onClick = onRefresh) }
+                    }
+                    FocusIdleAction.NONE -> null
+                },
             )
         }
     }

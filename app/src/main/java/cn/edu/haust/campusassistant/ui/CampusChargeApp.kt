@@ -624,6 +624,10 @@ fun CampusChargeApp() {
                     sharedLocateSeq = locateSeq,
                     onLocateUser = { locate() },
                     onOpenGuide = { openGuide(application) },
+                    onOpenHekehui = { switchTab(Routes.RESOURCES) },
+                    onLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
+                    syncMessage = if (studyState.eamsBusy && userPrefsOrNull != null && !studyState.courses.hasTable &&
+                        !application.campusCookies.hasCookieForHost("haust.edu.cn")) "正在验证校园账号登录…" else "",
                     focusRoom = mapFocusRoom,
                     onConsumeFocus = { mapFocusRoom = null },
                 )

@@ -107,8 +107,10 @@ fun HomeMapDock(
     onOpenClassrooms: (String) -> Unit,
     onOpenChargers: () -> Unit,
     onRequestFullSheet: () -> Unit,
-    /** MAP-04：底栏第四枚「空教室」胶囊（`Home.tsx:1239-1256`）。null = 不渲染。 */
+    /** MAP-04：底栏「空教室」胶囊（`Home.tsx:1274-1316`）。null = 不渲染。 */
     onOpenClassroomsCapsule: (() -> Unit)? = null,
+    /** v0.3.5：底栏最前「取件」胶囊（`Home.tsx:1165-1180`），点开 [FastCodeModal]。null = 不渲染。 */
+    onOpenFastCode: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
@@ -136,60 +138,100 @@ fun HomeMapDock(
                 onOpenChargerDetail = onOpenChargerDetail,
             )
         } else {
-            // 三枚胶囊，顺序固定：快递 → 澡堂 → 充电桩（`Home.tsx:948-960`）
-            PoiCapsule(
-                group = HomePoiFilter.EXPRESS,
-                label = "快递",
-                icon = CCIcons.Pin,
-                tone = PoiTone.Apricot,
-                poiItems = poisByFilter[HomePoiFilter.EXPRESS].orEmpty(),
-                userLocation = userLocation,
-                badge = null,
-                expanded = poiExpanded == HomePoiFilter.EXPRESS,
-                collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.EXPRESS,
-                onExpand = { onExpandPoi(HomePoiFilter.EXPRESS) },
-                onCollapse = onCollapsePoi,
-                onSelect = onSelectPoi,
-            )
-            PoiCapsule(
-                group = HomePoiFilter.BATH,
-                label = "澡堂",
-                icon = CCIcons.Sun,
-                tone = PoiTone.Cyan,
-                poiItems = poisByFilter[HomePoiFilter.BATH].orEmpty(),
-                userLocation = userLocation,
-                badge = null,
-                expanded = poiExpanded == HomePoiFilter.BATH,
-                collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.BATH,
-                onExpand = { onExpandPoi(HomePoiFilter.BATH) },
-                onCollapse = onCollapsePoi,
-                onSelect = onSelectPoi,
-            )
-            PoiCapsule(
-                group = HomePoiFilter.CHARGER,
-                label = "充电桩",
-                icon = CCIcons.Bolt,
-                tone = PoiTone.Teal,
-                poiItems = poisByFilter[HomePoiFilter.CHARGER].orEmpty(),
-                userLocation = userLocation,
-                // ⚠️ 徽标 = **全局空闲口求和**（`Home.tsx:957` 的 `chargers.free`）。
-                // 上一版取的是 `firstOrNull()?.badge`（单个站点的「空闲/总数」），
-                // 那是展开后每个 chip 的徽标口径，两者不是一回事：
-                //   胶囊大数字 = 整个校园还有多少空闲口（如 17）
-                //   chip 徽标   = 这个站点空闲/总数（如 7/100）
-                badge = chargerBadge,
-                expanded = poiExpanded == HomePoiFilter.CHARGER,
-                collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.CHARGER,
-                onExpand = { onExpandPoi(HomePoiFilter.CHARGER) },
-                onCollapse = onCollapsePoi,
-                onSelect = onSelectPoi,
-                // 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`，仅充电桩有）
-                moreLabel = onOpenChargerList?.let { "全部 ›" },
-                onMore = onOpenChargerList,
-            )
+            // v0.3.5 胶囊顺序（`Home.tsx:1165-1316`）：
+            //   取件 → 快递 → 澡堂 → 空教室 → 充电桩
+            //   仅当 chargerPois 为空时，「空教室」才单独落到末尾（`:1299-1316`）。
+            //   快递 / 澡堂 / 充电桩 按 items.length > 0 过滤（`:1195`）。
+            val expressItems = poisByFilter[HomePoiFilter.EXPRESS].orEmpty()
+            val bathItems = poisByFilter[HomePoiFilter.BATH].orEmpty()
+            val chargerItems = poisByFilter[HomePoiFilter.CHARGER].orEmpty()
 
-            // MAP-04：第四枚「空教室」胶囊（`Home.tsx:1239-1256`，青底 grid 图标，展开其它胶囊时 is-away）
-            if (onOpenClassroomsCapsule != null) {
+            // 1) 取件（最前，qr 图标，apricot 底）
+            if (onOpenFastCode != null) {
+                SimplePoiCapsule(
+                    label = "取件",
+                    icon = CCIcons.Qr,
+                    tone = PoiTone.Apricot,
+                    collapsedAway = poiExpanded != null,
+                    onClick = onOpenFastCode,
+                )
+            }
+
+            // 2) 快递（有数据才渲染）
+            if (expressItems.isNotEmpty()) {
+                PoiCapsule(
+                    group = HomePoiFilter.EXPRESS,
+                    label = "快递",
+                    icon = CCIcons.Pin,
+                    tone = PoiTone.Apricot,
+                    poiItems = expressItems,
+                    userLocation = userLocation,
+                    badge = null,
+                    expanded = poiExpanded == HomePoiFilter.EXPRESS,
+                    collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.EXPRESS,
+                    onExpand = { onExpandPoi(HomePoiFilter.EXPRESS) },
+                    onCollapse = onCollapsePoi,
+                    onSelect = onSelectPoi,
+                )
+            }
+
+            // 3) 澡堂（有数据才渲染）
+            if (bathItems.isNotEmpty()) {
+                PoiCapsule(
+                    group = HomePoiFilter.BATH,
+                    label = "澡堂",
+                    icon = CCIcons.Sun,
+                    tone = PoiTone.Cyan,
+                    poiItems = bathItems,
+                    userLocation = userLocation,
+                    badge = null,
+                    expanded = poiExpanded == HomePoiFilter.BATH,
+                    collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.BATH,
+                    onExpand = { onExpandPoi(HomePoiFilter.BATH) },
+                    onCollapse = onCollapsePoi,
+                    onSelect = onSelectPoi,
+                )
+            }
+
+            // 4) 空教室：有充电桩时插在充电桩之前（`Home.tsx:1274-1295`）
+            if (chargerItems.isNotEmpty() && onOpenClassroomsCapsule != null) {
+                SimplePoiCapsule(
+                    label = "空教室",
+                    icon = CCIcons.Grid,
+                    tone = PoiTone.Cyan,
+                    collapsedAway = poiExpanded != null,
+                    onClick = onOpenClassroomsCapsule,
+                )
+            }
+
+            // 5) 充电桩（有数据才渲染）
+            if (chargerItems.isNotEmpty()) {
+                PoiCapsule(
+                    group = HomePoiFilter.CHARGER,
+                    label = "充电桩",
+                    icon = CCIcons.Bolt,
+                    tone = PoiTone.Teal,
+                    poiItems = chargerItems,
+                    userLocation = userLocation,
+                    // ⚠️ 徽标 = **全局空闲口求和**（`Home.tsx:957` 的 `chargers.free`）。
+                    // 上一版取的是 `firstOrNull()?.badge`（单个站点的「空闲/总数」），
+                    // 那是展开后每个 chip 的徽标口径，两者不是一回事：
+                    //   胶囊大数字 = 整个校园还有多少空闲口（如 17）
+                    //   chip 徽标   = 这个站点空闲/总数（如 7/100）
+                    badge = chargerBadge,
+                    expanded = poiExpanded == HomePoiFilter.CHARGER,
+                    collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.CHARGER,
+                    onExpand = { onExpandPoi(HomePoiFilter.CHARGER) },
+                    onCollapse = onCollapsePoi,
+                    onSelect = onSelectPoi,
+                    // 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`，仅充电桩有）
+                    moreLabel = onOpenChargerList?.let { "全部 ›" },
+                    onMore = onOpenChargerList,
+                )
+            }
+
+            // 6) 充电桩为空时，「空教室」单独落到末尾（`Home.tsx:1299-1316`）
+            if (chargerItems.isEmpty() && onOpenClassroomsCapsule != null) {
                 SimplePoiCapsule(
                     label = "空教室",
                     icon = CCIcons.Grid,

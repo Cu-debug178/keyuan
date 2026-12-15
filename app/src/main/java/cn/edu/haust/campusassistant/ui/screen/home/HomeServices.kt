@@ -103,6 +103,8 @@ fun HomeServices(
     onOpenCard: () -> Unit,
     onOpenClassrooms: (() -> Unit)?,
     onOpenGuide: (() -> Unit)?,
+    /** v0.3.5：首页「河科汇 · 学习资料库」引导卡（`Home.tsx:1822-1840`）。null = 不渲染。 */
+    onOpenHekehui: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     dormRoomLabel: String? = null,
     dormPowerHint: String? = null,
@@ -148,7 +150,7 @@ fun HomeServices(
         }
 
         // ── 引导卡 ────────────────────────────────────────────────────
-        if (onOpenClassrooms != null || onOpenGuide != null) {
+        if (onOpenClassrooms != null || onOpenHekehui != null || onOpenGuide != null) {
             Spacer(Modifier.height(CCSpace.CardGap))
             onOpenClassrooms?.let {
                 GuideCard(
@@ -156,6 +158,17 @@ fun HomeServices(
                     subtitle = "按教学楼与节次查自习空教室 · 支持连空筛选与地图导航",
                     icon = CCIcons.Grid,
                     tone = GuideTone.Blue,
+                    onClick = it,
+                )
+            }
+            // v0.3.5（`Home.tsx:1822-1840`）：河科汇 · 学习资料库
+            onOpenHekehui?.let {
+                Spacer(Modifier.height(CCSpace.CardGap))
+                GuideCard(
+                    title = "河科汇 · 学习资料库",
+                    subtitle = "9 大学科讲义 PDF/DOCX 预览 · AI 专区 · GPA 计算",
+                    icon = CCIcons.Sparkles,
+                    tone = GuideTone.Indigo,
                     onClick = it,
                 )
             }
@@ -684,8 +697,8 @@ private fun CardTile(
 //  引导卡
 // ══════════════════════════════════════════════════════════════════════════
 
-/** 引导卡色调 —— `.tile-icon.hue-blue` / `.hue-teal`。 */
-private enum class GuideTone { Blue, Teal }
+/** 引导卡色调 —— `.tile-icon.hue-blue` / `.hue-teal` / `.hue-indigo`。 */
+private enum class GuideTone { Blue, Teal, Indigo }
 
 /**
  * 横向引导卡 —— `.notice-card.home-guide-card`（`app.css:319-323`）。
@@ -712,6 +725,9 @@ private fun GuideCard(
     val (bg, fg) = when (tone) {
         GuideTone.Blue -> CCThemeColor.hueBlueTint to CCThemeColor.hueBlue
         GuideTone.Teal -> CCThemeColor.hueTealTint to CCThemeColor.hueTeal
+        // 参考端 `Home.tsx:1831` 用了 `hue-indigo`，但 app.css 未定义该 class；
+        // 按设计令牌的靛蓝（iris）实现（差异登记 D-06）。
+        GuideTone.Indigo -> CCThemeColor.irisTint to CCThemeColor.iris
     }
 
     CCCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {

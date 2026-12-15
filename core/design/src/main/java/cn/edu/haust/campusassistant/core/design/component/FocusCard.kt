@@ -312,6 +312,8 @@ fun FocusCardIdle(
     title: String,
     subtitle: String? = null,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    action: (@Composable () -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
     Column(
@@ -327,6 +329,7 @@ fun FocusCardIdle(
             )
             .clip(RoundedCornerShape(CCRadius.Card))
             .background(if (dark) CCDarkColor.Card else CCColor.Card)
+            .then(if (onClick != null) Modifier.clickableNoRipple(onClick = onClick) else Modifier)
             .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -344,5 +347,52 @@ fun FocusCardIdle(
                 fontSize = 13.5.sp, // .focus-idle span
             )
         }
+        if (action != null) {
+            Box(modifier = Modifier.padding(top = 8.dp)) {
+                action()
+            }
+        }
+    }
+}
+
+/**
+ * `.focus-btn` —— 焦点卡空闲态里的主按钮（`app.css:166`）：
+ * `padding:10px 20px; border-radius:999px; background:linear-gradient(180deg, iris-top, iris);
+ *  color:#fff; font-weight:600; font-size:14px; box-shadow:var(--ik-shadow-iris)`。
+ */
+@Composable
+fun FocusIdleButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = cn.edu.haust.campusassistant.core.design.theme.LocalHaptics.current
+    Box(
+        modifier = modifier
+            .shadow(
+                elevation = CCShadow.IrisElevation,
+                shape = RoundedCornerShape(CCRadius.Full),
+                ambientColor = GlassVisuals.irisShadowColor(LocalIsDark.current),
+                spotColor = GlassVisuals.irisShadowColor(LocalIsDark.current),
+            )
+            .clip(RoundedCornerShape(CCRadius.Full))
+            .background(
+                Brush.verticalGradient(
+                    listOf(CCColor.IrisTop, CCColor.Iris),
+                ),
+            )
+            .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                haptics.light()
+                onClick()
+            }
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }

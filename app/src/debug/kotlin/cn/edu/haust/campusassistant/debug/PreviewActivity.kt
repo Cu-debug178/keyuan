@@ -916,7 +916,17 @@ private fun PreviewHomeState(mode: String) {
         } else {
             UserPreferences()
         }
-        Feed().home(study = study, notices = notices, prefs = prefs, today = today)
+        val fixture = Feed().home(study = study, notices = notices, prefs = prefs, today = today)
+        when (mode) {
+            "home-v035-focus-idle" -> fixture.copy(
+                focus = null, classes = emptyList(), schoolLoggedIn = false, hasSchedule = false,
+                refreshingSchedule = false, courseError = null,
+            )
+            "home-v035-hekehui-card" -> fixture.copy(
+                focus = null, notices = emptyList(), classes = emptyList(), unreadCount = 0, exam = null,
+            )
+            else -> fixture
+        }
     }
     val previewState = when (mode) {
         "home-bath", "home-bath-selected", "ds-dark-home" -> HomePreviewState(
@@ -924,7 +934,8 @@ private fun PreviewHomeState(mode: String) {
             expandedPoi = if (mode == "home-bath") HomePoiFilter.BATH else null,
             selectedPlaceId = if (mode == "home-bath-selected") "poi-bath-jiayuan" else null,
         )
-        "home-empty-capsule", "home-dock" -> HomePreviewState(sheetOpen = false)
+        "home-empty-capsule", "home-dock", "home-v035-dock" -> HomePreviewState(sheetOpen = false)
+        "home-v035-fastcode" -> HomePreviewState(sheetOpen = false, fastCodeOpen = true)
         "home-class-focus" -> HomePreviewState(sheetOpen = false, focusClass = true)
         "home-notice-read" -> HomePreviewState(sheetOpen = true)
         else -> null
@@ -948,6 +959,7 @@ private fun PreviewHomeState(mode: String) {
                 notices = {},
                 onOpenCard = {},
                 onOpenNotice = {},
+                onOpenHekehui = if (mode.startsWith("home-v035")) ({}) else null,
                 previewState = previewState,
             )
         }

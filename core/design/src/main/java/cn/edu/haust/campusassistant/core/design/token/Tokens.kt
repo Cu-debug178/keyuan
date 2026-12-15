@@ -327,6 +327,32 @@ object CCColor {
     /** `.pf-dialog-scrim { background: rgba(10,14,24,.56) }` */
     val HkScrim = Color(0x8F0A0E18)
 
+    // ── v0.3.5 取件快码（FastCodeModal.tsx 内联 `--fc-accent` 与 pf-dialog 变量）──
+    /** 淘宝 / 菜鸟身份码 `--fc-accent: #ff5000` */
+    val FcTaobao = Color(0xFFFF5000)
+    /** 拼多多 `--fc-accent: #e02e24` */
+    val FcPdd = Color(0xFFE02E24)
+    /** 京东 `--fc-accent: #e1251b` */
+    val FcJd = Color(0xFFE1251B)
+    /** 抖音 `--fc-accent: #111827` */
+    val FcDouyin = Color(0xFF111827)
+    /** 快手 `--fc-accent: #ff4906` */
+    val FcKuaishou = Color(0xFFFF4906)
+    /** 得物 `--fc-accent: #00c2c7` */
+    val FcDewu = Color(0xFF00C2C7)
+    /** `.pf-dialog { --pf-card: #ffffff; --pf-text: #151822; --pf-secondary: #687082 }` */
+    val FcDialogText = Color(0xFF151822)
+    val FcDialogMuted = Color(0xFF687082)
+    /** `.pf-dialog { --pf-divider: rgba(15,23,42,0.08) }` */
+    val FcDialogDivider = Color(0x140F172A)
+    /** `.fc-order-btn { background: rgba(15,23,42,0.04); border: 1px solid rgba(15,23,42,0.06) }` */
+    val FcOrderBg = Color(0x0A0F172A)
+    val FcOrderBorder = Color(0x0F0F172A)
+    /** `.pf-dialog-scrim` 复用（别名） */
+    val DialogScrim = HkScrim
+    /** `.pf-dialog-scrim { background: rgba(10,14,24,.56) }` */
+    val FcScrim = HkScrim
+
     // ── 9c. 首页考试倒计时卡（`app.css` galeery 版 834-869；对应 gallery/01-home.png） ──
     // ⚠️ HEAD 的 `app.css:1379-1414` 已把 `.exam-card` 简化为纯白卡（去掉 ::before 左条、
     //    去掉 urgent 的浅粉渐变）。CONTRACT §13.5.2 第 2 批的验收基准是 gallery/01-home.png，
@@ -533,6 +559,22 @@ object CCDarkColor {
     val HkDocxFg = Color(0xFF7DD3FC)
     val HkAiBg = Color(0x3334D399)       // rgba(52,211,153,.2)
     val HkAiFg = Color(0xFF6EE7B7)
+
+    // ── v0.3.5 取件快码深色覆写（`[data-theme=dark] .pf-dialog` / `.fc-order-btn`）──
+    /** `--pf-card: #16171b` */
+    val FcDialogCard = Color(0xFF16171B)
+    /** `--pf-text: #f3f4f8` */
+    val FcDialogText = Color(0xFFF3F4F8)
+    /** `--pf-secondary: #989dad` */
+    val FcDialogMuted = Color(0xFF989DAD)
+    /** `--pf-divider: rgba(255,255,255,0.1)` */
+    val FcDialogDivider = Color(0x1AFFFFFF)
+    /** `.fc-order-btn { background: rgba(255,255,255,0.06); border: rgba(255,255,255,0.09) }` */
+    val FcOrderBg = Color(0x0FFFFFFF)
+    val FcOrderBorder = Color(0x17FFFFFF)
+    /** `.fc-hero-copy strong` 深色 `#f4f6fc` / `.fc-order-btn strong` `#eef2ff` */
+    val FcHeroTitle = Color(0xFFF4F6FC)
+    val FcOrderTitle = Color(0xFFEEF2FF)
 }
 
 /**
@@ -730,6 +772,12 @@ object CCRadius {
      * 让 `HomeExamCard` 不写裸 `16.dp`。改值前先回到 app.css 核对。
      */
     val ExamCount = 16.dp
+
+    /**
+     * `.pf-dialog { border-radius: 24px }`（profile-system.css:1671）。
+     * 组件级实测值，不属于 tokens.css 的 8 档圆角刻度。
+     */
+    val Dialog = 24.dp
 
     // 向后兼容别名
     val Sm = Thumb

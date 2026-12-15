@@ -152,6 +152,12 @@ fun HomeScreen(
     onLocateUser: (() -> Unit)? = null,
     /** 打开《河科大生存指北》（`Home.tsx` 的 onOpenGuide；null = 不显示该引导卡） */
     onOpenGuide: (() -> Unit)? = null,
+    /** v0.3.5：首页「河科汇 · 学习资料库」引导卡 → 切换到资料 tab（`Home.tsx:2690`） */
+    onOpenHekehui: (() -> Unit)? = null,
+    /** 焦点卡空闲态「登录教务」按钮（`Home.tsx:1487`） */
+    onLogin: () -> Unit = {},
+    /** 焦点卡空闲态「正在验证登录状态…」分支的 `props.syncMessage`（默认空串） */
+    syncMessage: String = "",
     /**
      * C4：从空闲教室点教室行带来的「定位楼栋」请求（`Home.tsx:381-398` 的 focusRoom）。
      * 消费后自动收起抽屉、切到对应校区、选中该楼栋并飞过去。
@@ -284,6 +290,8 @@ fun HomeScreen(
     /** MAP-01：课程胶囊点选楼栋后显示在选中卡上的焦点提示（`Home.tsx:514`）。 */
     var focusHint by remember { mutableStateOf("") }
     var powerTab by remember { mutableStateOf(state.powerTab) }
+    // v0.3.5：取件快码弹窗（`Home.tsx:307` 的 fastCodeOpen）
+    var fastCodeOpen by remember { mutableStateOf(previewState?.fastCodeOpen ?: false) }
 
     // ── 埋点（`Home.tsx:370` / `:471`）──────────────────────────────────
     // Home 只在「用户动作」处上报：切校区、展开充电桩 dock、点开某类 POI。
@@ -776,6 +784,7 @@ fun HomeScreen(
                 onOpenSchedule = { study() },
                 onOpenClassrooms = { name -> onOpenClassrooms(name, campusId) },
                 onOpenClassroomsCapsule = { onOpenClassrooms(null, campusId) },
+                onOpenFastCode = { fastCodeOpen = true },
                 onOpenChargers = onOpenChargers,
                 onRequestFullSheet = { sheetOpen = true },
             )
@@ -874,7 +883,12 @@ fun HomeScreen(
                     onRefresh = refresh,
                     onBackToMap = { sheetOpen = false },
                     onOpenSchedule = study,
-                    emptyMessage = scheduleHint,
+                    loggedIn = state.schoolLoggedIn,
+                    hasTable = state.hasSchedule,
+                    courseError = state.courseError,
+                    groupCount = state.classes.size,
+                    syncMessage = syncMessage,
+                    onLogin = onLogin,
                 )
 
                 // 6. 考试倒计时（Home.tsx:1237-1261）
@@ -918,6 +932,7 @@ fun HomeScreen(
                     onOpenChargers = onOpenChargers,
                     onOpenCard = onOpenCard ?: { study() },
                     onOpenClassrooms = { onOpenClassrooms(null, campusId) },
+                    onOpenHekehui = onOpenHekehui,
                     onOpenGuide = onOpenGuide,
                 )
                 }   // 内层 Column（滚动内容）
@@ -929,6 +944,19 @@ fun HomeScreen(
     LaunchedEffect(sheetOpen) {
         if (sheetOpen) scope.launch { /* 触觉反馈接入点 */ }
     }
+
+    // v0.3.5：取件快码弹窗（`Home.tsx:1867-1872`）
+    val openExternal: ((String) -> Boolean)? = remember(context) {
+        { url -> cn.edu.haust.campusassistant.util.ExternalLinks.open(context, url) }
+    }
+    FastCodeModal(
+        open = fastCodeOpen,
+        onClose = { fastCodeOpen = false },
+        onOpenExternal = openExternal,
+        onToast = { msg ->
+            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+        },
+    )
 }
 
 /**
