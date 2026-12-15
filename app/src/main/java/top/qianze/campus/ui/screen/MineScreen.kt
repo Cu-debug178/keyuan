@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -209,6 +210,9 @@ fun MineScreen(
 
     var page by remember { mutableStateOf(ProfileSubPage.ROOT) }
     // DS-07：把子页状态回传根组合（本页被组合销毁时也要复位）
+    BackHandler(enabled = page != ProfileSubPage.ROOT) {
+        page = if (page == ProfileSubPage.PRIVACY) ProfileSubPage.ABOUT else ProfileSubPage.ROOT
+    }
     LaunchedEffect(page) { onInSubChange(page != ProfileSubPage.ROOT) }
     LaunchedEffect(feedbackRequest) {
         if (feedbackRequest > 0) {

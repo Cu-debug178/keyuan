@@ -75,6 +75,7 @@ class StudyRepository(
     private val vault: Vault,
     private val prefs: AppPrefs,
 ) {
+    val loginMemory by lazy { top.qianze.campus.core.datastore.CampusLoginMemory(vault) }
     private val refreshes = RefreshQueue()
     private var sessionRestored = false
     private val _state = MutableStateFlow(StudyUiState())

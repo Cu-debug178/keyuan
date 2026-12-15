@@ -167,6 +167,8 @@ fun StudyScreen(
     initialBuilding: String = "",
     /** 点教室行 → 回首页 3D 地图定位楼栋（C4；参数是「校区 楼栋 教室」文本） */
     onLocateBuilding: ((String) -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
+    onOpenSection: ((StudyTab) -> Unit)? = null,
 ) {
     val state by repository.state.collectAsState()
     val userPrefs by prefs.preferences.collectAsState(initial = UserPreferences())
@@ -246,6 +248,7 @@ fun StudyScreen(
             title = headerTitle,
             subtitle = headerSubtitle,
             onRefresh = refreshHeader,
+            onBack = onBack,
             extra = if (activeTab == StudyTab.CHAOXING) {
                 {
                     // D9：学习页头两个按钮「设置(N)」「学习通」（`Dashboard.tsx:742-755`）
@@ -282,7 +285,7 @@ fun StudyScreen(
             },
         )
 
-        Column(
+        if (onBack == null) Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = CCSpace.Side)
@@ -298,7 +301,7 @@ fun StudyScreen(
                     StudyTab.entries.forEach { tab ->
                         val selected = activeTab == tab
                         Surface(
-                            onClick = { activeTab = tab },
+                            onClick = { if (onOpenSection != null) onOpenSection(tab) else activeTab = tab },
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(CCRadius.Full),
                             color = if (selected) (if (dark) CCDarkColor.Card else CCColor.Card) else Color.Transparent,
@@ -369,6 +372,7 @@ fun StudyScreen(
         CampusWebAuthDialog(
             target = target,
             cookieJar = cookieJar,
+            memory = repository.loginMemory,
             onDismiss = { authDialog = null },
             onAuthenticated = { classroomToken ->
                 authDialog = null

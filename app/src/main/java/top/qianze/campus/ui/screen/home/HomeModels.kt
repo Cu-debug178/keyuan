@@ -476,6 +476,10 @@ data class HomeUiState(
     val chargerLoading: Boolean,
     val cardBalance: String?,
     val cardSyncText: String?,
+    val refreshingSchedule: Boolean = false,
+    val schoolLoggedIn: Boolean = true,
+    val hasSchedule: Boolean = true,
+    val courseError: String? = null,
 )
 
 // ─────────────────────────────────────────────────────────────────────────────

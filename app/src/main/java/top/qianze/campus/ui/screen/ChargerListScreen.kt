@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -273,6 +274,9 @@ fun ChargerListScreen(
         }
     }
 
+    BackHandler(enabled = selectedPort != null || openKey != null) {
+        if (selectedPort != null) selectedPort = null else onOpenKey(null)
+    }
     val openedRow = openKey?.let { key -> resolvedRows.firstOrNull { it.key == key } }
     val activePort = selectedPort?.let { (deviceId, cid) ->
         detail?.devices?.firstOrNull { it.stationId == deviceId }

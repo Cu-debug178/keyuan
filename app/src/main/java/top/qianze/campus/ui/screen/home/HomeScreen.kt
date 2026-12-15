@@ -168,6 +168,7 @@ fun HomeScreen(
     dormPowerHint: String? = null,
 ) {
     val context = LocalContext.current
+    val scheduleHint = scheduleEmptyMessage(state.refreshingSchedule, state.schoolLoggedIn, state.hasSchedule, state.courseError)
     val dark = LocalIsDark.current
     val scope = rememberCoroutineScope()
 
@@ -868,11 +869,12 @@ fun HomeScreen(
                     dayText = state.dayText,
                     dateText = state.dateText,
                     week = state.week,
-                    refreshing = state.chargerLoading,
+                    refreshing = state.chargerLoading || state.refreshingSchedule,
                     focus = state.focus,
                     onRefresh = refresh,
                     onBackToMap = { sheetOpen = false },
                     onOpenSchedule = study,
+                    emptyMessage = scheduleHint,
                 )
 
                 // 6. 考试倒计时（Home.tsx:1237-1261）
@@ -892,6 +894,7 @@ fun HomeScreen(
                 HomeTodaySchedule(
                     classes = state.classes,
                     onOpenSchedule = study,
+                    emptyMessage = scheduleHint,
                 )
 
                 // 9. 校园服务（Home.tsx:1350-1584）

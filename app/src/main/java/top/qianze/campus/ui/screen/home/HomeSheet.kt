@@ -160,6 +160,7 @@ fun HomeSheetHeaderAndFocus(
     onBackToMap: () -> Unit,
     onOpenSchedule: () -> Unit,
     modifier: Modifier = Modifier,
+    emptyMessage: String = "今天没有排课。",
 ) {
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
@@ -284,8 +285,8 @@ fun HomeSheetHeaderAndFocus(
             )
         } else {
             FocusCardIdle(
-                title = "今天没有课",
-                subtitle = "去课表看看这一周",
+                title = if (emptyMessage == "今天没有排课。") "今天没有课" else "今日课表",
+                subtitle = if (emptyMessage == "今天没有排课。") "去课表看看这一周" else emptyMessage,
             )
         }
     }

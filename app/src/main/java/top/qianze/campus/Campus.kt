@@ -126,6 +126,7 @@ class Campus : Application() {
     /** N-02：校园卡余额（i 科大首页卡片，只读，不发起任何支付）。 */
     val card by lazy { CardRepository(campusHttp, db) }
     val dormPower by lazy { DormPowerRepository(campusHttp, vault, db) }
+    internal val homeRefresh by lazy { HomeRefresh(this) }
 
     private val cookieWriteLock = kotlinx.coroutines.sync.Mutex()
     val campusCookies: CampusCookieJar by lazy {

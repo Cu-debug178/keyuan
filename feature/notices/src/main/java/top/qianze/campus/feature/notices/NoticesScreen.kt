@@ -114,11 +114,6 @@ fun NoticesScreen(
     val userPrefs by prefs.preferences.collectAsState(initial = UserPreferences())
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
-        repository.loadCached()
-        repository.refreshAll(userPrefs.subscribedColleges)
-    }
-
     NoticesContent(
         state = state,
         userPrefs = userPrefs,

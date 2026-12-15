@@ -78,6 +78,8 @@ object Routes {
     // 一级 tab（契约 §2.1）
     const val HOME = "home"
     const val STUDY = "study"
+    const val TIMETABLE = "timetable"
+    const val CLASSROOM = "classroom"
     const val NOTICES = "notices"
     const val MINE = "mine"
 
@@ -192,7 +194,7 @@ fun CampusChargeApp() {
     /** DS-07：我的页子页状态（由 MineScreen 回调回传）—— 子页时隐藏底栏（参考端 `.mobile-nav.in-sub`）。 */
     var mineInSub by remember { mutableStateOf(false) }
     // 联网恢复判断（配合上面的 LaunchedEffect）
-    var wasOffline by remember { mutableStateOf(false) }
+    var homeSheetShown by remember { mutableStateOf(true) }
 
     // D11：联网状态监听（ConnectivityManager 回调 → Campus.networkAvailableFlow）
     val mainContext = androidx.compose.ui.platform.LocalContext.current
@@ -205,7 +207,6 @@ fun CampusChargeApp() {
             }
 
             override fun onLost(network: android.net.Network) {
-                wasOffline = true
                 app?.networkAvailableFlow?.value = false
             }
         }
@@ -269,20 +270,8 @@ fun CampusChargeApp() {
     // ── 启动初始化（引导结束后才启动数据请求，`App.tsx:1186/1199` 同义）───
     LaunchedEffect(onboardingOpen, onboardingInitialized) {
         if (!onboardingInitialized || onboardingOpen) return@LaunchedEffect
-        launch { studyRepo.loadCache() }
-        launch { noticeRepo.loadCached() }
-        launch { cardRepo.loadCached() }
-        launch { dormPower.restore(); dormPower.refresh() }
-        launch { application.chargeStore.restoreSnapshot() }
-        launch {
-            reminders.sync()
-            while (true) {
-                if (application.foreground && reminders.subscriptions.value.isNotEmpty()) {
-                    runCatching { reminders.poll(inApp = true) }
-                }
-                delay(60_000)
-            }
-        }
+        launch { application.homeRefresh.restore() }
+        launch { reminders.sync() }
         // 推送排程：引导结束 + 课表/学习通就绪后重建一次（`App.tsx:781-787` 600ms debounce 的等价）
         delay(600)
         runCatching { PushCenter.sync(application, userPrefs.pushPrefs, userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday) }
@@ -321,8 +310,21 @@ fun CampusChargeApp() {
     LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen) {
         if (!onboardingInitialized || onboardingOpen) return@LaunchedEffect
         if (!isForeground || !networkAvailable) return@LaunchedEffect
-        runCatching { application.study.refreshChaoxingOnResume(fromOnline = !wasOffline) }
-        wasOffline = false
+        if (!userPrefs.demoMode) runCatching { application.homeRefresh.refresh(userPrefs, force = false) }
+    }
+
+    val subscriptions by reminders.subscriptions.collectAsState()
+    LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen, subscriptions.isNotEmpty()) {
+        if (!onboardingInitialized || onboardingOpen || !isForeground || !networkAvailable || subscriptions.isEmpty()) return@LaunchedEffect
+        reminders.startForegroundPolling()
+        try {
+            while (true) {
+                reminders.tick()
+                delay(60_000L)
+            }
+        } finally {
+            reminders.stopForegroundPolling()
+        }
     }
 
     LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen,
@@ -422,6 +424,7 @@ fun CampusChargeApp() {
     }
 
     val nav = rememberNavController()
+    val initialTab = remember { userPrefs.lastTab.takeIf { route -> TABS.any { it.route == route } } ?: Routes.HOME }
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
     val dark = LocalIsDark.current
@@ -471,6 +474,24 @@ fun CampusChargeApp() {
     // DS-07：一级 tab 显示底栏；「我的」进入子页时底栏下移淡出（参考端 `App.tsx:2958`）
     val inSub = currentRoute == Routes.MINE && mineInSub
     val showTabBar = isTabRoot && !inSub
+    LaunchedEffect(currentRoute) {
+        val route = currentRoute
+        if (route != null && TABS.any { it.route == route }) prefs.setLastTab(route)
+    }
+    BackHandler(enabled = showTabBar && currentRoute != Routes.HOME) { switchTab(Routes.HOME) }
+
+    fun mainTab(target: String) {
+        if (target == Routes.STUDY && (studyInitialTab != StudyTab.SCHEDULE || currentRoute != Routes.STUDY)) {
+            studyInitialTab = StudyTab.SCHEDULE
+            studyTabRequestKey += 1
+        }
+        switchTab(target)
+    }
+    val onPageSwipe by androidx.compose.runtime.rememberUpdatedState<(Int) -> Unit> { step ->
+        val index = TABS.indexOfFirst { it.route == currentRoute }
+        TABS.getOrNull(index + step)?.let { mainTab(it.route) }
+    }
+    val stableSwipe: (Int) -> Unit = remember { { onPageSwipe(it) } }
     // 离开「我的」tab 时复位（MineScreen 会被组合销毁，但状态在根组合里要主动清）
     LaunchedEffect(currentRoute) {
         if (currentRoute != Routes.MINE) mineInSub = false
@@ -524,7 +545,7 @@ fun CampusChargeApp() {
                     GlassTabBar(
                         items = TABS.map { TabItem(it.label, it.icon) },
                         selectedIndex = TABS.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0),
-                        onSelect = { idx -> switchTab(TABS[idx].route) },
+                        onSelect = { idx -> mainTab(TABS[idx].route) },
                     )
                 }
             }
@@ -532,7 +553,12 @@ fun CampusChargeApp() {
     ) { innerPadding ->
         NavHost(
             navController = nav,
-            startDestination = Routes.HOME,
+            startDestination = initialTab,
+            modifier = Modifier.tabPageSwipe(
+                showTabBar && (currentRoute != Routes.HOME || homeSheetShown) &&
+                    globalAuthTarget == null && powerPanel == null && !releaseWelcome,
+                stableSwipe,
+            ),
         ) {
             // ---- 一级 tab ----
             composable(Routes.HOME) {
@@ -542,7 +568,12 @@ fun CampusChargeApp() {
                         notices = noticesState,
                         prefs = userPrefs,
                         card = cardState.info,
-                    ).copy(dorm = dormState.reading?.let { value ->
+                    ).copy(
+                        refreshingSchedule = studyState.eamsBusy,
+                        schoolLoggedIn = !studyState.eamsAuthRequired && (studyState.eamsBusy || studyState.courses.hasTable),
+                        hasSchedule = studyState.courses.hasTable,
+                        courseError = studyState.eamsError,
+                        dorm = dormState.reading?.let { value ->
                         val stamp = java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(value.syncedAt))
                         top.qianze.campus.ui.screen.home.HomePowerReading(
                             "宿舍电费", value.title, value.remaining, "度",
@@ -553,19 +584,9 @@ fun CampusChargeApp() {
                     onPowerSettings = { powerPanel = it },
                     dormRoomLabel = dormState.room?.label,
                     dormPowerHint = if (dormState.refreshing) "正在查询电量…" else dormState.error,
-                    refresh = {
-                        scope.launch {
-                            launch { charging.refresh() }
-                            launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
-                            launch { cardRepo.refresh() }
-                            launch { dormPower.refresh() }
-                        }
-                    },
-                    study = {
-                        studyInitialTab = StudyTab.SCHEDULE
-                        studyTabRequestKey += 1
-                        switchTab(Routes.STUDY)
-                    },
+                    refresh = { scope.launch { application.homeRefresh.refresh(userPrefs, force = true) } },
+                    onSheetExpandedChange = { homeSheetShown = it },
+                    study = { nav.navigate(Routes.TIMETABLE) },
                     // D13：首页考试胶囊与考试倒计时卡都到「考试」列表（`App.tsx:2756`）
                     onOpenExam = {
                         studyInitialTab = StudyTab.EXAMS
@@ -580,9 +601,7 @@ fun CampusChargeApp() {
                         }
                         // C5：首页选中的教学楼名不能被丢弃（`App.tsx:2311-2313` 的 initialBuilding）
                         classroomInitBuilding = name.orEmpty()
-                        studyInitialTab = StudyTab.CLASSROOMS
-                        studyTabRequestKey += 1
-                        switchTab(Routes.STUDY)
+                        nav.navigate(Routes.CLASSROOM)
                     },
                     notices = { switchTab(Routes.NOTICES) },
                     // N-09：首页单条通知点击 → 通知页直达正文（先标已读）
@@ -620,6 +639,17 @@ fun CampusChargeApp() {
                             initialTab = studyInitialTab,
                             initialCampus = classroomInitCampus,
                             initialBuilding = classroomInitBuilding,
+                            onOpenSection = { section ->
+                                when (section) {
+                                    StudyTab.SCHEDULE -> nav.navigate(Routes.TIMETABLE)
+                                    StudyTab.CLASSROOMS -> {
+                                        classroomInitCampus = ""
+                                        classroomInitBuilding = ""
+                                        nav.navigate(Routes.CLASSROOM)
+                                    }
+                                    else -> { studyInitialTab = section; studyTabRequestKey += 1 }
+                                }
+                            },
                             // C4：教室行 → 回首页 3D 地图定位楼栋（`App.tsx:2611-2617`）
                             onLocateBuilding = { roomOrBuilding ->
                                 classroomInitBuilding = ""
@@ -631,6 +661,23 @@ fun CampusChargeApp() {
                             },
                         )
                     }
+                }
+            }
+            composable(Routes.TIMETABLE) {
+                Box(Modifier.padding(innerPadding)) {
+                    StudyScreen(studyRepo, application.campusCookies, prefs,
+                        initialTab = StudyTab.SCHEDULE, onBack = { nav.popBackStack() })
+                }
+            }
+            composable(Routes.CLASSROOM) {
+                Box(Modifier.padding(innerPadding)) {
+                    StudyScreen(studyRepo, application.campusCookies, prefs,
+                        initialTab = StudyTab.CLASSROOMS, initialCampus = classroomInitCampus,
+                        initialBuilding = classroomInitBuilding, onBack = { nav.popBackStack() },
+                        onLocateBuilding = { room ->
+                            mapFocusRoom = room
+                            switchTab(Routes.HOME)
+                        })
                 }
             }
             composable(Routes.NOTICES) {

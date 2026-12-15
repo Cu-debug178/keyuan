@@ -658,9 +658,6 @@ fun HomeNoticeCard(
  *
  * ## 已知缺口（不是已实现）
  * `Home.tsx:1336-1345` 的空态文案有四种：刷新中 / 未登录 / 今天没排课 / 读取失败。
- * 本函数签名（本批次统一约定）只拿到 `classes`，无法区分这四种，因此只渲染
- * 「今天没有排课。」。要补齐需在 `HomeUiState` 增加 `refreshing` / `loggedIn` /
- * `hasTable` / `courseError` 四个字段并传进来。
  *
  * @param classes 今日课程（`Home.tsx:1320` 的 `groups`）
  * @param onOpenSchedule 「全部课表 ›」与整卡点击共用（`Home.tsx:1304`、`:1310`）
@@ -670,6 +667,7 @@ fun HomeTodaySchedule(
     classes: List<HomeClass>,
     onOpenSchedule: () -> Unit,
     modifier: Modifier = Modifier,
+    emptyMessage: String = "今天没有排课。",
 ) {
     val dark = LocalIsDark.current
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
@@ -717,7 +715,7 @@ fun HomeTodaySchedule(
                 if (classes.isEmpty()) {
                     // `.day-list-empty { padding:14px 4px 18px; text-align:center; 13px }`
                     Text(
-                        text = "今天没有排课。",
+                        text = emptyMessage,
                         color = grey,
                         fontSize = CCFontSize.Note,
                         textAlign = TextAlign.Center,

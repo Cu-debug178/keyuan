@@ -81,6 +81,8 @@ data class UserPreferences(
     val updateSettings: UpdateSettings = UpdateSettings(),
     /** 更新欢迎弹窗已读版本（参考端 `haust.release.welcome.seen.v<ver>`）。 */
     val releaseWelcomeSeenVersion: String = "",
+    val lastTab: String = "home",
+    val demoMode: Boolean = false,
 )
 
 /**
@@ -126,6 +128,8 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
             pushPrefs = PushPrefs.fromJson(p[K_PUSH_PREFS]),
             updateSettings = UpdateSettings.fromJson(p[K_UPDATE_SETTINGS]),
             releaseWelcomeSeenVersion = p[K_RELEASE_WELCOME_SEEN].orEmpty(),
+            lastTab = p[K_LAST_TAB]?.takeIf { it in tabs } ?: "home",
+            demoMode = p[K_DEMO_MODE] ?: false,
         )
     }
 
@@ -294,6 +298,20 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
         return eligible
     }
 
+    suspend fun setLastTab(tab: String) {
+        if (tab in tabs) store.edit { it[K_LAST_TAB] = tab }
+    }
+
+    suspend fun setDemoMode(enabled: Boolean) {
+        store.edit {
+            it[K_DEMO_MODE] = enabled
+            if (enabled) {
+                it[K_ONBOARDING_DONE] = true
+                it[K_LAST_TAB] = "home"
+            }
+        }
+    }
+
     suspend fun setReleaseWelcomeSeenVersion(version: String) {
         store.edit { it[K_RELEASE_WELCOME_SEEN] = version }
     }
@@ -310,6 +328,9 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
     }
 
     private companion object {
+        val tabs = setOf("home", "study", "notices", "mine")
+        val K_LAST_TAB = stringPreferencesKey("last_tab")
+        val K_DEMO_MODE = booleanPreferencesKey("demo_mode")
         val K_THEME = stringPreferencesKey("theme_mode")
         val K_PREFER_AMAP = booleanPreferencesKey("prefer_amap")
         val K_AMAP_PRIVACY = booleanPreferencesKey("amap_privacy_accepted")
