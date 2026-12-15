@@ -383,6 +383,49 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
             var enabled by remember(mode) { mutableStateOf(mode != "statistics-privacy-off") }
             cn.edu.haust.campusassistant.ui.screen.StatisticsPrivacyContent(enabled, { enabled = it }, {})
         }
+        mode == "support-sponsors" || mode == "feedback-qr" -> {
+            val (canvasTop, canvasRest) = cn.edu.haust.campusassistant.core.design.theme.GlassVisuals.canvasGradient(dark)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to canvasTop,
+                                cn.edu.haust.campusassistant.core.design.theme.GlassVisuals.CANVAS_GRADIENT_STOP to canvasRest,
+                                1f to canvasRest,
+                            ),
+                        ),
+                    )
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
+                if (mode == "support-sponsors") {
+                    cn.edu.haust.campusassistant.ui.screen.SupportSubPageContent(
+                        manifest = cn.edu.haust.campusassistant.ui.screen.SponsorsStore.BUNDLED_MANIFEST,
+                        hasCache = true,
+                        loading = false,
+                        savingQr = false,
+                        qrSaved = false,
+                        sponsorGuideOpen = false,
+                        onBack = {},
+                        onRefreshSponsors = {},
+                        onSaveQr = {},
+                        onDismissGuide = {},
+                        onOpenFeedback = {},
+                    )
+                } else {
+                    cn.edu.haust.campusassistant.ui.screen.FeedbackSubPageContent(
+                        groupCopied = false,
+                        savingGroupQr = false,
+                        groupQrSaved = false,
+                        onBack = {},
+                        onCopyGroupNumber = {},
+                        onSaveGroupQr = {},
+                    )
+                }
+            }
+        }
         mode.startsWith("oobe-step") -> {
             var step by remember(mode) { mutableIntStateOf((mode.removePrefix("oobe-step").toIntOrNull() ?: 1) - 1) }
             var theme by remember { mutableStateOf(cn.edu.haust.campusassistant.core.datastore.ThemeMode.SYSTEM) }

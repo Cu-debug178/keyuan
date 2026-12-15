@@ -7,6 +7,15 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -43,26 +52,38 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import cn.edu.haust.campusassistant.BuildConfig
+import cn.edu.haust.campusassistant.R
+import cn.edu.haust.campusassistant.core.capability.CampusMedia
 import cn.edu.haust.campusassistant.core.common.ChargeLiveIsland
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import cn.edu.haust.campusassistant.core.datastore.GlassMode
 import cn.edu.haust.campusassistant.core.datastore.ThemeMode
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
@@ -180,8 +201,8 @@ private fun Pf.badgeDark(): Color = Color(0x29A69DFF)
  * - `ROOT`：搜索框 + 同步胶囊 + 应用身份卡 + 4 个设置分组 + 搜索状态
  * - `ABOUT`：流体玻璃球 Hero + 项目仓库 / 当前学期与教学周 / 隐私许可 / 开源许可 / 项目致谢
  * - `PRIVACY`：导语卡 + 5 个隐私分节 + MIT 页脚
- * - `SUPPORT`：感谢支持 + 赞赏码卡（无真实赞赏码图片时展示占位说明）+ 云端致谢名单
- * - `FEEDBACK`：QQ 群名 + 群号 + 复制/加入方式（本机无群二维码资源时如实说明）
+ * - `SUPPORT`：感谢支持 + 赞赏码展示与相册保存 + 云端致谢名单（同步 / 缓存 / 领奖台 / 完整榜单）
+ * - `FEEDBACK`：QQ 群名 + 群二维码展示与相册保存 + 复制群号 + 加入方式
  * - `NOTIFICATIONS`：委托 [PushSettingsScreen]（P-01）
  */
 @Composable
@@ -321,7 +342,12 @@ fun MineScreen(
             return
         }
         ProfileSubPage.SUPPORT -> {
-            SupportSubPage(pal = pal, onBack = { page = ProfileSubPage.ROOT })
+            SupportSubPage(
+                pal = pal,
+                onBack = { page = ProfileSubPage.ROOT },
+                onOpenFeedback = { page = ProfileSubPage.FEEDBACK },
+                onToast = { statusNote = it },
+            )
             return
         }
         ProfileSubPage.FEEDBACK -> {
@@ -1282,8 +1308,203 @@ internal fun StatisticsPrivacyContent(enabled: Boolean, onChange: (Boolean) -> U
 }
 
 @Composable
-private fun SupportSubPage(pal: PfPalette, onBack: () -> Unit) {
-    // 本机没有 `reward-qr.jpg` / 赞赏码资源：按参考端 `REWARD_QR_IMAGE === null` 的占位分支实现
+private fun rememberQrGallerySaver(
+    resId: Int,
+    filePrefix: String,
+    onSaved: () -> Unit,
+    onFailed: () -> Unit,
+): Triple<Boolean, Boolean, () -> Unit> {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var saved by remember { mutableStateOf(false) }
+    var resetJob by remember { mutableStateOf<Job?>(null) }
+
+    fun executeSave() {
+        if (saving) return
+        saving = true
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.resources.openRawResource(resId).use { stream ->
+                        CampusMedia.savePicture(
+                            context = context,
+                            filename = "$filePrefix-${System.currentTimeMillis()}.jpg",
+                            type = "image/jpeg",
+                            input = stream,
+                        )
+                    }
+                }.isSuccess
+            }
+            saving = false
+            if (ok) {
+                saved = true
+                resetJob?.cancel()
+                resetJob = scope.launch {
+                    delay(2400L)
+                    saved = false
+                }
+                onSaved()
+            } else {
+                onFailed()
+            }
+        }
+    }
+
+    val requestPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) executeSave() else onFailed()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { resetJob?.cancel() }
+    }
+
+    val trigger = {
+        if (!saving) {
+            if (CampusMedia.needsWritePermission(context)) {
+                requestPermission.launch(CampusMedia.LEGACY_STORAGE_PERMISSION)
+            } else {
+                executeSave()
+            }
+        }
+    }
+    return Triple(saving, saved, trigger)
+}
+
+@Composable
+private fun QrCapsuleButton(
+    text: String,
+    icon: ImageVector,
+    background: Brush,
+    contentColor: Color,
+    enabled: Boolean = true,
+    borderColor: Color = Color.Transparent,
+    shadowColor: Color? = null,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(CCRadius.Full)
+    val shadowMod = if (shadowColor != null) {
+        Modifier.shadow(elevation = 6.dp, shape = shape, ambientColor = shadowColor, spotColor = shadowColor)
+    } else {
+        Modifier
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(46.dp)
+            .then(shadowMod)
+            .clip(shape)
+            .background(background)
+            .then(if (borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, shape) else Modifier)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.72f }
+            .clickableNoRipple(enabled = enabled, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = contentColor, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun SupportSubPage(
+    pal: PfPalette,
+    onBack: () -> Unit,
+    onOpenFeedback: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val app = campus()
+    val scope = rememberCoroutineScope()
+    val storage = remember(app) { SponsorsStore.snapshotsStorage(app.db) }
+    val initialCached = remember(storage) { SponsorsStore.readCached(storage) }
+    val reqIdCounter = remember { AtomicInteger(0) }
+
+    var manifest by remember { mutableStateOf(initialCached ?: SponsorsStore.BUNDLED_MANIFEST) }
+    var hasCache by remember { mutableStateOf(initialCached != null) }
+    var loading by remember { mutableStateOf(false) }
+    var sponsorGuideOpen by remember { mutableStateOf(false) }
+
+    val (savingQr, qrSaved, onSaveQr) = rememberQrGallerySaver(
+        resId = R.drawable.reward_qr,
+        filePrefix = "KeXiaoMiao-Reward-QR",
+        onSaved = { sponsorGuideOpen = true },
+        onFailed = { onToast("保存失败，请直接截屏识别") },
+    )
+
+    fun refreshSponsors(manual: Boolean) {
+        val reqId = reqIdCounter.incrementAndGet()
+        loading = true
+        scope.launch {
+            val res = SponsorsStore.fetchRemote(storage = storage)
+            if (reqId != reqIdCounter.get()) return@launch
+            manifest = res.manifest
+            hasCache = res.ok || res.fromCache
+            loading = false
+            if (manual) {
+                onToast(if (res.ok) "致谢名单已更新" else "暂时无法同步云端名单，已展示本地内容")
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshSponsors(manual = false)
+    }
+    DisposableEffect(Unit) {
+        onDispose { reqIdCounter.incrementAndGet() }
+    }
+
+    SupportSubPageContent(
+        manifest = manifest,
+        hasCache = hasCache,
+        loading = loading,
+        savingQr = savingQr,
+        qrSaved = qrSaved,
+        sponsorGuideOpen = sponsorGuideOpen,
+        onBack = onBack,
+        onRefreshSponsors = { refreshSponsors(manual = true) },
+        onSaveQr = onSaveQr,
+        onDismissGuide = { sponsorGuideOpen = false },
+        onOpenFeedback = {
+            sponsorGuideOpen = false
+            onOpenFeedback()
+        },
+    )
+}
+
+@Composable
+internal fun SupportSubPageContent(
+    manifest: SponsorsManifest,
+    hasCache: Boolean,
+    loading: Boolean,
+    savingQr: Boolean,
+    qrSaved: Boolean,
+    sponsorGuideOpen: Boolean,
+    onBack: () -> Unit,
+    onRefreshSponsors: () -> Unit,
+    onSaveQr: () -> Unit,
+    onDismissGuide: () -> Unit,
+    onOpenFeedback: () -> Unit,
+) {
+    val pal = pfPalette()
+    val sorted = manifest.entries
+    val podium = if (sorted.size >= 3) listOf(sorted[1], sorted[0], sorted[2]) else emptyList()
+    val rest = if (sorted.size >= 3) sorted.drop(3) else sorted
+    val showInitialLoading = loading && !hasCache && sorted.isEmpty()
+
+    val spinTransition = rememberInfiniteTransition(label = "sponsors_spin")
+    val spinDegrees by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "sponsors_spin_deg",
+    )
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1295,76 +1516,366 @@ private fun SupportSubPage(pal: PfPalette, onBack: () -> Unit) {
         PfSubHeader(title = "捐赠支持", backLabel = "返回设置", onBack = onBack, pal = pal)
 
         SolidCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("感谢支持", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("感谢支持", color = pal.text, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "科小喵将继续保持简洁、免费开源和无广告打扰。你的赞赏会用于测试设备、应用维护和后续校园新功能适配。捐赠完全自愿，不会影响任何功能使用。",
                     color = pal.secondary,
                     fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
+                    lineHeight = 21.sp,
                 )
             }
         }
 
         SolidCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // `.pf-qr-placeholder-icon`：52×52、圆角 14、投影 0 6px 16px rgba(15,23,42,.12)
-                KexiaomiaoAppIcon(
-                    size = AppLogoSpec.SupportSize,
-                    radius = AppLogoSpec.SupportRadius,
-                    shadowElevation = AppLogoSpec.SupportShadowElevation,
-                    shadowColor = AppLogoSpec.SupportShadowColor,
-                    contentDescription = "科小喵",
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Image(
+                    painter = painterResource(R.drawable.reward_qr),
+                    contentDescription = "科小喵开发者微信赞赏码",
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(14.dp))
-                Text("微信赞赏码即将上线", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-                Text("将采用隐藏实名的微信赞赏码，安全保护双方隐私", color = pal.secondary, fontSize = 12.5.sp)
+                CCSettingDivider(hasIcon = false)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(pal.card)
+                        .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 16.dp),
+                ) {
+                    val savedGreen = listOf(Color(0xFF22C55E), Color(0xFF16A34A))
+                    val rewardGold = listOf(Color(0xFFE5B842), Color(0xFFD49A24))
+                    QrCapsuleButton(
+                        text = when {
+                            savingQr -> "正在保存到相册…"
+                            qrSaved -> "已保存到系统相册"
+                            else -> "保存赞赏码到相册"
+                        },
+                        icon = if (qrSaved) CCIcons.Check else CCIcons.Download,
+                        background = Brush.linearGradient(if (qrSaved) savedGreen else rewardGold),
+                        contentColor = Color.White,
+                        enabled = !savingQr,
+                        shadowColor = (if (qrSaved) Color(0xFF16A34A) else Color(0xFFD49A24)).copy(alpha = 0.28f),
+                        onClick = onSaveQr,
+                    )
+                }
             }
         }
 
         SolidCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("使用方式", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("使用方式", color = pal.text, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "保存上方微信赞赏码到相册，打开微信「扫一扫」从相册识别即可（微信赞赏码仅展示昵称，安全透明）。谢谢你愿意支持这个小小的校园助手继续变好。",
                     color = pal.secondary,
                     fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
+                    lineHeight = 21.sp,
                 )
             }
         }
 
-        SolidCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("感谢你的投喂喵～", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(4.dp))
-                Text("未来也会持续更新优化！", color = pal.secondary, fontSize = 13.sp)
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    "虚位以待，成为第一位投喂科小喵的同学～",
-                    color = pal.secondary,
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+        if (manifest.published) {
+            SolidCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(manifest.title, color = pal.text, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
+                            Text(manifest.subtitle, color = pal.secondary, fontSize = 13.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .background(pal.field)
+                                .graphicsLayer { alpha = if (loading) 0.65f else 1f }
+                                .semantics { contentDescription = "刷新致谢名单" }
+                                .clickableNoRipple(enabled = !loading, onClick = onRefreshSponsors),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = CCIcons.Refresh,
+                                contentDescription = "刷新致谢名单",
+                                tint = pal.secondary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .then(if (loading) Modifier.rotate(spinDegrees) else Modifier),
+                            )
+                        }
+                    }
+
+                    if (podium.size == 3) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            podium.forEachIndexed { idx, entry ->
+                                val rank = when (idx) {
+                                    1 -> 1
+                                    0 -> 2
+                                    else -> 3
+                                }
+                                val medal = when (rank) {
+                                    1 -> "🥇"
+                                    2 -> "🥈"
+                                    else -> "🥉"
+                                }
+                                val (pillarHeight, pillarGradient) = when (rank) {
+                                    1 -> 82.dp to listOf(Color(0xFFB88C38), Color(0xFF6B5224))
+                                    2 -> 62.dp to listOf(Color(0xFF64748B), Color(0xFF334155))
+                                    else -> 48.dp to listOf(Color(0xFF9A5B3B), Color(0xFF5B3623))
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(medal, fontSize = 24.sp, lineHeight = 24.sp)
+                                    Text(
+                                        entry.name,
+                                        color = pal.text,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    Text(
+                                        "¥%.2f".format(Locale.US, entry.amount),
+                                        color = pal.secondary,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        textAlign = TextAlign.Center,
+                                    )
+                                    if (!entry.note.isNullOrBlank()) {
+                                        Text(
+                                            "“${entry.note}”",
+                                            color = pal.secondary.copy(alpha = 0.9f),
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp)
+                                            .height(pillarHeight)
+                                            .clip(
+                                                RoundedCornerShape(
+                                                    topStart = 14.dp,
+                                                    topEnd = 14.dp,
+                                                    bottomStart = 8.dp,
+                                                    bottomEnd = 8.dp,
+                                                ),
+                                            )
+                                            .background(Brush.verticalGradient(pillarGradient)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            rank.toString(),
+                                            color = Color.White,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (rest.isNotEmpty()) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 2.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("昵称", color = pal.secondary, fontSize = 12.sp)
+                                Text("赞赏金额", color = pal.secondary, fontSize = 12.sp)
+                            }
+                            CCSettingDivider(hasIcon = false)
+                            rest.forEachIndexed { idx, entry ->
+                                if (idx > 0) CCSettingDivider(hasIcon = false)
+                                val meta = listOfNotNull(
+                                    entry.note?.takeIf { it.isNotBlank() },
+                                    entry.date?.takeIf { it.isNotBlank() },
+                                ).joinToString(" · ")
+                                val medal = if (podium.isEmpty()) {
+                                    when (idx) {
+                                        0 -> "🥇"
+                                        1 -> "🥈"
+                                        else -> null
+                                    }
+                                } else null
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 2.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        if (medal != null) {
+                                            Text(medal, fontSize = 20.sp, lineHeight = 20.sp)
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Text(
+                                                entry.name,
+                                                color = pal.text,
+                                                fontSize = 14.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            if (meta.isNotEmpty()) {
+                                                Text(
+                                                    meta,
+                                                    color = pal.secondary,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        "¥%.2f".format(Locale.US, entry.amount),
+                                        color = pal.accent,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                        }
+                    } else if (podium.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(pal.field)
+                                .padding(horizontal = 10.dp, vertical = 20.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                if (showInitialLoading) "正在同步最新致谢名单…" else "虚位以待，成为第一位投喂科小喵的同学～",
+                                color = pal.secondary,
+                                fontSize = 13.5.sp,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                }
             }
         }
         Spacer(Modifier.height(20.dp))
+    }
+
+    if (sponsorGuideOpen) {
+        AlertDialog(
+            onDismissRequest = onDismissGuide,
+            title = { Text("赞赏码已保存到相册") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "打开微信「扫一扫」，从相册选择刚保存的赞赏码即可完成赞赏。",
+                        color = pal.secondary,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
+                    )
+                    Text(
+                        "赞助成功后，欢迎加入$QQ_GROUP_NAME（群号 $QQ_GROUP_NUMBER）——作者会优先关注并重点处理赞助者的 Bug 反馈与功能建议；如果想在致谢榜留名，也可以在群里发个消息备注昵称。",
+                        color = pal.secondary,
+                        fontSize = 14.sp,
+                        lineHeight = 21.sp,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onOpenFeedback) { Text("去反馈交流群") }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismissGuide) { Text("知道了") }
+            },
+        )
     }
 }
 
 @Composable
 private fun FeedbackSubPage(pal: PfPalette, onBack: () -> Unit, onToast: (String) -> Unit) {
-    val dark = LocalIsDark.current
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var groupCopied by remember { mutableStateOf(false) }
+    var copiedJob by remember { mutableStateOf<Job?>(null) }
+
+    val (savingGroupQr, groupQrSaved, onSaveGroupQr) = rememberQrGallerySaver(
+        resId = R.drawable.qq_group_qr,
+        filePrefix = "KeXiaoMiao-QQ-Group-QR",
+        onSaved = { onToast("群二维码已保存到相册，可打开 QQ 扫一扫加入") },
+        onFailed = { onToast("保存失败，请直接截屏识别") },
+    )
+
+    DisposableEffect(Unit) {
+        onDispose { copiedJob?.cancel() }
+    }
+
+    FeedbackSubPageContent(
+        groupCopied = groupCopied,
+        savingGroupQr = savingGroupQr,
+        groupQrSaved = groupQrSaved,
+        onBack = onBack,
+        onCopyGroupNumber = {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("qq", QQ_GROUP_NUMBER))
+            groupCopied = true
+            copiedJob?.cancel()
+            copiedJob = scope.launch {
+                delay(2400L)
+                groupCopied = false
+            }
+            onToast("已复制 QQ 群号 $QQ_GROUP_NUMBER")
+        },
+        onSaveGroupQr = onSaveGroupQr,
+    )
+}
+
+@Composable
+internal fun FeedbackSubPageContent(
+    groupCopied: Boolean,
+    savingGroupQr: Boolean,
+    groupQrSaved: Boolean,
+    onBack: () -> Unit,
+    onCopyGroupNumber: () -> Unit,
+    onSaveGroupQr: () -> Unit,
+) {
+    val pal = pfPalette()
+    val dark = LocalIsDark.current
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1376,76 +1887,71 @@ private fun FeedbackSubPage(pal: PfPalette, onBack: () -> Unit, onToast: (String
         PfSubHeader(title = "反馈交流", backLabel = "返回设置", onBack = onBack, pal = pal)
 
         SolidCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(QQ_GROUP_NAME, color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(QQ_GROUP_NAME, color = pal.text, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "遇到 Bug、想提功能建议或使用中有疑问，欢迎加入 QQ 群直接反馈交流。群号：$QQ_GROUP_NUMBER。",
                     color = pal.secondary,
                     fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
+                    lineHeight = 21.sp,
                 )
             }
         }
 
         SolidCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // 本机无群二维码图片资源：按二值占位，不伪造可扫二维码
-                Box(
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Image(
+                    painter = painterResource(R.drawable.qq_group_qr),
+                    contentDescription = "${QQ_GROUP_NAME}二维码",
+                    contentScale = ContentScale.FillWidth,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                CCSettingDivider(hasIcon = false)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(180.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(pal.field),
-                    contentAlignment = Alignment.Center,
+                        .background(pal.card)
+                        .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(CCIcons.Chat, contentDescription = null, tint = pal.secondary, modifier = Modifier.size(34.dp))
-                        Spacer(Modifier.height(8.dp))
-                        Text("QQ 群二维码请复制群号后在 QQ 内搜索加入", color = pal.secondary, fontSize = 12.5.sp)
+                    val copiedGreen = listOf(Color(0xFF22C55E), Color(0xFF16A34A))
+                    val primaryGrad = if (dark) {
+                        listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
+                    } else {
+                        listOf(CCColor.IrisTop, CCColor.Iris)
                     }
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(
-                            Brush.verticalGradient(
-                                if (dark) listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
-                                else listOf(CCColor.IrisTop, CCColor.Iris),
-                            ),
-                        )
-                        .clickableNoRipple {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cm?.setPrimaryClip(ClipData.newPlainText("qq", QQ_GROUP_NUMBER))
-                            onToast("已复制 QQ 群号 $QQ_GROUP_NUMBER")
+                    QrCapsuleButton(
+                        text = if (groupCopied) "已复制群号 $QQ_GROUP_NUMBER" else "复制 QQ 群号 $QQ_GROUP_NUMBER",
+                        icon = if (groupCopied) CCIcons.Check else CCIcons.Copy,
+                        background = Brush.verticalGradient(if (groupCopied) copiedGreen else primaryGrad),
+                        contentColor = Color.White,
+                        onClick = onCopyGroupNumber,
+                    )
+                    QrCapsuleButton(
+                        text = when {
+                            savingGroupQr -> "正在保存到相册…"
+                            groupQrSaved -> "已保存到系统相册"
+                            else -> "保存群二维码到相册"
                         },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(CCIcons.Copy, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(7.dp))
-                    Text("复制 QQ 群号 $QQ_GROUP_NUMBER", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                        icon = if (groupQrSaved) CCIcons.Check else CCIcons.Download,
+                        background = SolidColor(pal.field),
+                        contentColor = pal.text,
+                        enabled = !savingGroupQr,
+                        borderColor = pal.cardBorder,
+                        onClick = onSaveGroupQr,
+                    )
                 }
             }
         }
 
         SolidCard(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("加入方式", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("加入方式", color = pal.text, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "点击「复制 QQ 群号」后打开 QQ 搜索群号即可加入。",
+                    "点击「复制 QQ 群号」后打开 QQ 搜索群号即可加入，也可以保存上方二维码到相册，在 QQ「扫一扫」中从相册识别进群。",
                     color = pal.secondary,
                     fontSize = 13.5.sp,
-                    lineHeight = 20.sp,
+                    lineHeight = 21.sp,
                 )
             }
         }
