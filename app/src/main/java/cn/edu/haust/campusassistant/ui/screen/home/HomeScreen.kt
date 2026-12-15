@@ -154,6 +154,7 @@ fun HomeScreen(
     onOpenGuide: (() -> Unit)? = null,
     /** v0.3.5：首页「河科汇 · 学习资料库」引导卡 → 切换到资料 tab（`Home.tsx:2690`） */
     onOpenHekehui: (() -> Unit)? = null,
+    onFastCodeOpened: () -> Unit = {},
     /** 焦点卡空闲态「登录教务」按钮（`Home.tsx:1487`） */
     onLogin: () -> Unit = {},
     /** 焦点卡空闲态「正在验证登录状态…」分支的 `props.syncMessage`（默认空串） */
@@ -958,6 +959,7 @@ fun HomeScreen(
         open = fastCodeOpen,
         onClose = { fastCodeOpen = false },
         onOpenExternal = openExternal,
+        onTrack = { onFastCodeOpened() },
         onToast = { msg ->
             android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
         },

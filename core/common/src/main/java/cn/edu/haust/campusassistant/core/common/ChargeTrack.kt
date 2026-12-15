@@ -240,6 +240,7 @@ object ChargeTrack {
         val device: String = "android",
         val source: String = "kexiaomiao-$device",
         private val now: () -> Long = { System.currentTimeMillis() },
+        private val statisticsAllowed: () -> Boolean = { true },
     ) {
         private val lock = Any()
         private var queue: MutableList<Event> = readQueue(storage)
@@ -257,7 +258,7 @@ object ChargeTrack {
 
         /** 入队；非白名单 / 已停用 / 已释放返回 false。 */
         fun track(name: String, opts: Opts = Opts()): Boolean {
-            if (disabled || disposed || name !in ALLOWED_EVENTS) return false
+            if (disabled || disposed || !statisticsAllowed() || name !in ALLOWED_EVENTS) return false
             val event = Event(
                 id = makeEventId(now()),
                 name = name,
@@ -269,6 +270,7 @@ object ChargeTrack {
                 props = sanitizeProps(opts.props),
             )
             synchronized(lock) {
+                if (!statisticsAllowed()) return false
                 queue.add(event)
                 if (queue.size > MAX_QUEUE) queue = queue.takeLast(MAX_QUEUE).toMutableList()
                 writeQueue(storage, queue)
@@ -281,20 +283,23 @@ object ChargeTrack {
 
         /** 上报一批；失败按参考语义处理。 */
         suspend fun flush() {
-            if (disabled || disposed) return
+            if (disabled || disposed || !statisticsAllowed()) return
             val batch: List<Event>
             synchronized(lock) {
-                if (flushing || queue.isEmpty()) return
+                if (flushing || queue.isEmpty() || !statisticsAllowed()) return
                 flushing = true
                 batch = queue.take(BATCH_SIZE)
             }
             try {
+                if (!statisticsAllowed()) return
                 send(Payload(visitorId, device, source, batch))
                 synchronized(lock) {
                     val sentIds = batch.map { it.id }.toSet()
                     queue = queue.filterNot { it.id in sentIds }.toMutableList()
                     writeQueue(storage, queue)
                 }
+            } catch (cancelled: java.util.concurrent.CancellationException) {
+                throw cancelled
             } catch (e: Throwable) {
                 val status = (e as? Failure)?.status ?: 0
                 val code = (e as? Failure)?.code.orEmpty()

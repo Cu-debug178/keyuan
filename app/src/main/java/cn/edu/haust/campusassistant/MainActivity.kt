@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
         app.foreground = false
         app.foregroundFlow.value = false
         // 切后台时把埋点队列补发一次（参考端 `charge-track.ts` 的 visibilitychange → flush）
-        app.appScope.launch { runCatching { app.chargeTrack.flushOnBackground() } }
+        app.appScope.launch { runCatching { app.flushChargeStatistics() } }
         super.onStop()
     }
 

@@ -417,6 +417,88 @@ class ChargeBackendTest {
     }
 
     @Test
+    fun `disabled statistics never post events or attach visitor id to business requests`() = runBlocking {
+        TestServer { req ->
+            when (req.path) {
+                "/api/v1/stations" -> Reply(200, """{"items":[]}""")
+                "/api/v1/events" -> Reply(200, """{"ok":true,"accepted":1}""")
+                else -> Reply(500, """{"error":"unexpected"}""")
+            }
+        }.use { server ->
+            var allowed = false
+            val store = MemoryStore(ChargeBackend.Credential(tokenX, "55555555-5555-4555-8555-555555555555", 205))
+            val api = ChargeBackend(server.baseUrl, store,
+                visitorId = { "anonymous-local-visitor" }, statisticsAllowed = { allowed })
+            val payload = kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"source":"kexiaomiao-android","events":[{"name":"page_view","page":"app/chargers"}]}""",
+            ) as kotlinx.serialization.json.JsonObject
+            assertTrue(api.trackEvents(payload).skipped)
+            assertEquals(0, store.loads)
+            assertTrue(server.calls.isEmpty())
+            api.fetchStations()
+            assertNull(server.calls.single().headers["x-visitor"])
+            assertEquals("Bearer $tokenX", server.calls.single().headers["authorization"])
+            allowed = true
+            assertTrue(api.trackEvents(payload).ok)
+            val report = server.calls.last()
+            assertEquals("POST", report.method)
+            assertEquals("/api/v1/events", report.path)
+            assertEquals("anonymous-local-visitor", report.headers["x-visitor"])
+            assertEquals(payload.toString(), report.body)
+            allowed = false
+            assertTrue(api.trackEvents(payload).skipped)
+            assertEquals(2, server.calls.size)
+        }
+    }
+
+    @Test
+    fun `cancelling statistics consent aborts in-flight events post while stations stay healthy`() = runBlocking {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        TestServer { req ->
+            when (req.path) {
+                "/api/v1/events" -> {
+                    entered.countDown()
+                    release.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                    Reply(200, """{"ok":true,"accepted":1}""")
+                }
+                "/api/v1/stations" -> Reply(200, """{"items":[]}""")
+                else -> Reply(500, """{"error":"unexpected"}""")
+            }
+        }.use { server ->
+            val gate = StatisticsGate().apply {
+                setPreferenceEnabled(true)
+                setOnboardingReady(true)
+            }
+            val store = MemoryStore(ChargeBackend.Credential(tokenX, "55555555-5555-4555-8555-555555555555", 205))
+            val api = ChargeBackend(
+                server.baseUrl,
+                store,
+                visitorId = { "anonymous-local-visitor".takeIf { gate.isActive } },
+                statisticsAllowed = { gate.isActive },
+            )
+            val payload = kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"source":"kexiaomiao-android","events":[{"name":"app_launch","page":"app"}]}""",
+            ) as kotlinx.serialization.json.JsonObject
+            val ticket = gate.consent.ticket()!!
+            val posting = async(kotlinx.coroutines.Dispatchers.IO) {
+                gate.consent.whileEnabled(ticket) { api.trackEvents(payload) }
+            }
+            assertTrue(entered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            gate.setPreferenceEnabled(false)
+            assertNull(posting.await())
+            release.countDown()
+
+            // Normal charging API keeps working after statistics opt-out, without X-Visitor header.
+            val stations = api.fetchStations()
+            assertTrue(stations.items.isEmpty())
+            val last = server.calls.last()
+            assertEquals("/api/v1/stations", last.path)
+            assertNull(last.headers["x-visitor"])
+        }
+    }
+
+    @Test
     fun `deviceState reports active credential`() = runBlocking {
         val server = TestServer { Reply(200, """{"ok":true}""") }
         server.use {

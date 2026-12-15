@@ -43,6 +43,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import cn.edu.haust.campusassistant.PushCenter
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
+import cn.edu.haust.campusassistant.core.network.AppEventName
 import cn.edu.haust.campusassistant.core.design.component.GlassTabBar
 import cn.edu.haust.campusassistant.core.design.component.TabItem
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
@@ -310,6 +311,22 @@ fun CampusChargeApp() {
             releaseWelcome = true
         }
     }
+    LaunchedEffect(onboardingInitialized, onboardingOpen) {
+        application.setOnboardingReady(onboardingInitialized && !onboardingOpen)
+    }
+    var firstDailyReport by remember { mutableStateOf(true) }
+    LaunchedEffect(onboardingInitialized, onboardingOpen, userPrefsOrNull?.dauEnabled, isForeground, networkAvailable) {
+        if (!onboardingInitialized || onboardingOpen || userPrefsOrNull?.dauEnabled != true) {
+            firstDailyReport = true
+            return@LaunchedEffect
+        }
+        if (!isForeground || !networkAvailable) return@LaunchedEffect
+        if (firstDailyReport) {
+            delay(2500L)
+            firstDailyReport = false
+        }
+        application.dau.reportDailyActive()
+    }
     var stationListLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen) {
         if (!onboardingInitialized || onboardingOpen || !isForeground || !networkAvailable) return@LaunchedEffect
@@ -497,6 +514,22 @@ fun CampusChargeApp() {
         val route = currentRoute
         if (route != null && TABS.any { it.route == route }) prefs.setLastTab(route)
     }
+    LaunchedEffect(currentRoute, studyInitialTab, onboardingInitialized, onboardingOpen, userPrefsOrNull?.dauEnabled) {
+        if (!onboardingInitialized || onboardingOpen || userPrefsOrNull?.dauEnabled != true) return@LaunchedEffect
+        val event = when (currentRoute) {
+            Routes.HOME -> AppEventName.TAB_HOME
+            Routes.STUDY -> if (studyInitialTab == StudyTab.EXAMS) AppEventName.OPEN_EXAM else AppEventName.TAB_DASHBOARD
+            Routes.RESOURCES -> AppEventName.TAB_RESOURCES
+            Routes.CHARGERS -> AppEventName.TAB_CHARGERS
+            Routes.MINE -> AppEventName.TAB_PROFILE
+            Routes.TIMETABLE -> AppEventName.OPEN_SCHEDULE
+            Routes.CLASSROOM -> AppEventName.OPEN_CLASSROOMS
+            Routes.NOTICES -> AppEventName.OPEN_NOTICES
+            Routes.CARD -> AppEventName.OPEN_CARD
+            else -> null
+        }
+        event?.let { application.dau.track(it) }
+    }
     BackHandler(enabled = showTabBar && currentRoute != Routes.HOME) { switchTab(Routes.HOME) }
     // v0.3.5：通知从底栏改为首页子页，返回键与页头返回都回到首页（等价参考端 `if (sub) setSub(null)`）。
     // 注意不能直接 switchTab(HOME)：restoreState=true 会把已保存的 NOTICES 一起恢复回来。
@@ -655,6 +688,7 @@ fun CampusChargeApp() {
                     onLocateUser = { locate() },
                     onOpenGuide = { openGuide(application) },
                     onOpenHekehui = { switchTab(Routes.RESOURCES) },
+                    onFastCodeOpened = { application.trackAppEvent(AppEventName.OPEN_FASTCODE) },
                     onLogin = {
                         if (demo != null) scope.launch { prefs.dismissDemoTip() }
                         globalAuthTarget = CampusAuthTarget.EAMS
@@ -785,6 +819,7 @@ fun CampusChargeApp() {
                 Box(Modifier.padding(innerPadding)) {
                     cn.edu.haust.campusassistant.ui.screen.HekehuiResourcesScreen(
                         repository = application.hekehui,
+                        onTrack = { AppEventName.parse(it)?.let(application::trackAppEvent) },
                         onToast = { msg -> reminders.banner.value = msg },
                     )
                 }

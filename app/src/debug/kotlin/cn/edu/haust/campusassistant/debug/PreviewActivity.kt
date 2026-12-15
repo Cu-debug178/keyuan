@@ -376,6 +376,10 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
     var showHome by remember { mutableStateOf(mode == "home-focus" || mode == "home-exam") }
     var showExam by remember { mutableStateOf(false) }
     when {
+        mode.startsWith("statistics-privacy") -> {
+            var enabled by remember(mode) { mutableStateOf(mode != "statistics-privacy-off") }
+            cn.edu.haust.campusassistant.ui.screen.StatisticsPrivacyContent(enabled, { enabled = it }, {})
+        }
         mode.startsWith("oobe-step") -> {
             var step by remember(mode) { mutableIntStateOf((mode.removePrefix("oobe-step").toIntOrNull() ?: 1) - 1) }
             var theme by remember { mutableStateOf(cn.edu.haust.campusassistant.core.datastore.ThemeMode.SYSTEM) }

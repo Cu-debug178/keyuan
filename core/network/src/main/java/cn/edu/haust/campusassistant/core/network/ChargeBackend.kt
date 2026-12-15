@@ -1,6 +1,9 @@
 package cn.edu.haust.campusassistant.core.network
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -66,6 +69,7 @@ class ChargeBackend(
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(false)
         .build(),
+    private val statisticsAllowed: () -> Boolean = { true },
 ) {
     /** 设备凭据存储抽口（生产 = Vault，测试 = 内存）。 */
     interface DeviceStore {
@@ -204,6 +208,41 @@ class ChargeBackend(
         return code to message
     }
 
+    private fun readResponse(response: okhttp3.Response): HttpResponse {
+        val raw = response.body?.string().orEmpty()
+        val headers = LinkedHashMap<String, String>()
+        for ((name, value) in response.headers) headers[name.lowercase()] = value
+        return HttpResponse(
+            status = response.code, headers = headers,
+            body = raw.takeIf(String::isNotBlank)?.let { body ->
+                runCatching { Json.parseToJsonElement(body) }.getOrNull()
+            },
+        )
+    }
+
+    private suspend fun awaitStatisticsResponse(call: okhttp3.Call): HttpResponse = suspendCancellableCoroutine { waiter ->
+        waiter.invokeOnCancellation { call.cancel() }
+        if (!statisticsAllowed()) {
+            call.cancel()
+            waiter.resume(HttpResponse(200, emptyMap(), buildJsonObject { put("skipped", true) }))
+            return@suspendCancellableCoroutine
+        }
+        if (!waiter.isActive) return@suspendCancellableCoroutine
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                if (waiter.isActive) waiter.resumeWithException(e)
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                response.use {
+                    if (!waiter.isActive) return
+                    val decoded = runCatching { readResponse(response) }
+                    decoded.fold(waiter::resume, waiter::resumeWithException)
+                }
+            }
+        })
+    }
+
     private suspend fun request(
         method: HttpMethod,
         path: String,
@@ -222,7 +261,9 @@ class ChargeBackend(
         reqBuilder.header("Accept", "application/json")
         reqBuilder.header("User-Agent", clientUa())
         reqBuilder.header("X-Client-Source", clientSource)
-        visitorId()?.trim()?.takeIf { it.isNotEmpty() }?.let { reqBuilder.header("X-Visitor", it.take(64)) }
+        if (statisticsAllowed()) {
+            visitorId()?.trim()?.takeIf { it.isNotEmpty() }?.let { reqBuilder.header("X-Visitor", it.take(64)) }
+        }
         headers.forEach { (k, v) -> if (v.isNotEmpty()) reqBuilder.header(k, v) }
         if (auth) {
             val token = sent?.token ?: throw ChargeApiError("设备尚未激活", 401, "DEVICE_TOKEN_REQUIRED")
@@ -234,21 +275,11 @@ class ChargeBackend(
         val client = if (timeoutMs == 20_000L) http else http.newBuilder()
             .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .build()
-        val response = withContext(Dispatchers.IO) {
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                val headerMap = LinkedHashMap<String, String>()
-                for ((name, value) in resp.headers) {
-                    headerMap[name.lowercase()] = value
-                }
-                HttpResponse(
-                    status = resp.code,
-                    headers = headerMap,
-                    body = raw.takeIf { it.isNotBlank() }?.let { text ->
-                        runCatching { Json.parseToJsonElement(text) }.getOrNull()
-                    },
-                )
-            }
+        val call = client.newCall(reqBuilder.build())
+        val response = if (path == "/events") {
+            awaitStatisticsResponse(call)
+        } else withContext(Dispatchers.IO) {
+            call.execute().use(::readResponse)
         }
         if (response.status in 200..299) {
             if (sent !== credential || revoked) {
@@ -592,14 +623,18 @@ class ChargeBackend(
 
     suspend fun appConfig(): JsonElement = authed { request(HttpMethod.GET, "/app/config") }
 
-    suspend fun trackEvents(payload: JsonObject): TrackResult = authed {
-        val data = request(HttpMethod.POST, "/events", body = payload, timeoutMs = 8_000)
-        val obj = data as? JsonObject
-        TrackResult(
-            ok = obj?.get("ok")?.let { booleanOf(it) } ?: false,
-            accepted = str(obj ?: JsonObject(emptyMap()), "accepted")?.toIntOrNull(),
-            skipped = obj?.get("skipped")?.let { booleanOf(it) } ?: false,
-        )
+    suspend fun trackEvents(payload: JsonObject): TrackResult {
+        if (!statisticsAllowed()) return TrackResult(ok = false, accepted = null, skipped = true)
+        return authed {
+            if (!statisticsAllowed()) return@authed TrackResult(ok = false, accepted = null, skipped = true)
+            val data = request(HttpMethod.POST, "/events", body = payload, timeoutMs = 8_000)
+            val obj = data as? JsonObject
+            TrackResult(
+                ok = obj?.get("ok")?.let { booleanOf(it) } ?: false,
+                accepted = str(obj ?: JsonObject(emptyMap()), "accepted")?.toIntOrNull(),
+                skipped = obj?.get("skipped")?.let { booleanOf(it) } ?: false,
+            )
+        }
     }
 
     /**

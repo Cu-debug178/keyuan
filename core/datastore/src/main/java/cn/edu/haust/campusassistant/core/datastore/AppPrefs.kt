@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.appPrefsStore by preferencesDataStore("campus_prefs")
@@ -85,6 +86,7 @@ data class UserPreferences(
     val lastTab: String = "home",
     val demoMode: Boolean = false,
     val demoTipDismissed: Boolean = false,
+    val dauEnabled: Boolean = true,
 )
 
 /**
@@ -135,6 +137,7 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
             lastTab = SavedTabPolicy.normalize(p[K_LAST_TAB]),
             demoMode = p[K_DEMO_MODE] ?: false,
             demoTipDismissed = p[K_DEMO_TIP] ?: false,
+            dauEnabled = p[K_DAU_ENABLED] ?: true,
         )
     }
 
@@ -307,6 +310,16 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
         if (tab in SavedTabPolicy.TABS) store.edit { it[K_LAST_TAB] = tab }
     }
 
+    suspend fun setDauEnabled(enabled: Boolean) {
+        store.edit { it[K_DAU_ENABLED] = enabled }
+    }
+
+    suspend fun lastDauDay(): String? = store.data.first()[K_DAU_LAST_DAY]
+
+    suspend fun markDauDay(day: String) {
+        store.edit { it[K_DAU_LAST_DAY] = day }
+    }
+
     suspend fun dismissDemoTip() { store.edit { it[K_DEMO_TIP] = true } }
 
     suspend fun setDemoMode(enabled: Boolean) {
@@ -337,6 +350,8 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
     private companion object {
         val K_LAST_TAB = stringPreferencesKey("last_tab")
         val K_DEMO_MODE = booleanPreferencesKey("demo_mode")
+        val K_DAU_ENABLED = booleanPreferencesKey("haust:dau_enabled_v1")
+        val K_DAU_LAST_DAY = stringPreferencesKey("haust:dau_last_day_v2")
         val K_DEMO_TIP = booleanPreferencesKey("haust:demo_tip_v1")
         val K_THEME = stringPreferencesKey("theme_mode")
         val K_PREFER_AMAP = booleanPreferencesKey("prefer_amap")

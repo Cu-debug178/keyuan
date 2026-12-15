@@ -5,6 +5,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
@@ -21,6 +24,12 @@ import cn.edu.haust.campusassistant.core.datastore.Vault
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import cn.edu.haust.campusassistant.core.network.CampusHttpClient
 import cn.edu.haust.campusassistant.core.network.ChargeBackend
+import cn.edu.haust.campusassistant.core.network.AppEventName
+import cn.edu.haust.campusassistant.core.network.DauReporter
+import cn.edu.haust.campusassistant.core.network.DauScreen
+import cn.edu.haust.campusassistant.core.network.StatisticsConsent
+import cn.edu.haust.campusassistant.core.network.StatisticsGate
+import cn.edu.haust.campusassistant.core.network.UmamiDauTransport
 import cn.edu.haust.campusassistant.feature.notices.CardRepository
 import cn.edu.haust.campusassistant.feature.notices.NoticeRepository
 import cn.edu.haust.campusassistant.feature.study.StudyRepository
@@ -53,20 +62,75 @@ class Campus : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // #18：Application 启动即初始化渠道与 app_launch 埋点（此前 onAppCreated 0 调用者）
         runCatching { onAppCreated() }
         appScope.launch {
-            // 启动后补发一次队列（`ChargeTrack.flush()` 之前没有任何生产调用者）
-            runCatching { chargeTrack.flush() }
-            // 15 秒周期补发（对齐参考端 `charge-track.ts` 的 FLUSH_INTERVAL_MS = 15_000）
+            prefs.preferences.map { it.dauEnabled }.distinctUntilChanged().collect { enabled ->
+                applyStatisticsPreference(enabled)
+            }
+        }
+        appScope.launch {
+            combine(statisticsState, foregroundFlow) { enabled, visible -> enabled to visible }
+                .collect { (enabled, visible) ->
+                    if (visible) mainActivityOpened = true
+                    if (enabled && visible && statisticsGate.claimAppLaunch(visible = true)) {
+                        chargeTrack.track("app_launch", Track.Opts(page = "app", props = mapOf("entry" to "app")))
+                    }
+                }
+        }
+        appScope.launch {
             while (true) {
                 kotlinx.coroutines.delay(15_000L)
-                runCatching { chargeTrack.flush() }
+                flushChargeStatistics()
             }
         }
     }
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val statisticsConsent = StatisticsConsent()
+    private val statisticsGate = StatisticsGate(statisticsConsent)
+    private val statisticsState = MutableStateFlow(false)
+    @Volatile private var mainActivityOpened = false
+    internal val dau by lazy {
+        DauReporter(
+            consent = statisticsConsent,
+            transport = UmamiDauTransport(),
+            version = BuildConfig.VERSION_NAME,
+            screen = {
+                val display = resources.displayMetrics
+                DauScreen((display.widthPixels / display.density).toInt(), (display.heightPixels / display.density).toInt())
+            },
+            lastSentDay = { prefs.lastDauDay() },
+            rememberDay = { day -> prefs.markDauDay(day) },
+        )
+    }
+
+    internal fun trackAppEvent(event: AppEventName) {
+        appScope.launch { dau.track(event) }
+    }
+
+    internal fun disableStatisticsNow() = applyStatisticsPreference(false)
+
+    internal fun setOnboardingReady(ready: Boolean) {
+        statisticsGate.setOnboardingReady(ready)
+        statisticsState.value = statisticsGate.isActive
+    }
+
+    private fun applyStatisticsPreference(enabled: Boolean) {
+        val shouldClear = statisticsGate.setPreferenceEnabled(enabled)
+        statisticsState.value = statisticsGate.isActive
+        if (shouldClear) chargeTrack.clear()
+    }
+
+    internal suspend fun setStatisticsEnabled(enabled: Boolean) {
+        if (!enabled) applyStatisticsPreference(false)
+        prefs.setDauEnabled(enabled)
+        if (enabled) applyStatisticsPreference(true)
+    }
+
+    internal suspend fun flushChargeStatistics() {
+        if (!mainActivityOpened) return
+        statisticsConsent.ticket()?.let { statisticsConsent.whileEnabled(it) { chargeTrack.flush() } }
+    }
 
     val vault by lazy { Vault(this) }
     val campusLogin by lazy { cn.edu.haust.campusassistant.core.datastore.CampusLoginMemory(vault) }
@@ -95,7 +159,8 @@ class Campus : Application() {
             appVersion = BuildConfig.VERSION_NAME,
             deviceModel = android.os.Build.MODEL.orEmpty(),
             clientSource = "kexiaomiao-android",
-            visitorId = { chargeTrack.visitorId },
+            visitorId = { chargeTrack.visitorId.takeIf { statisticsConsent.enabled } },
+            statisticsAllowed = { statisticsConsent.enabled },
         )
     }
 
@@ -106,6 +171,7 @@ class Campus : Application() {
             storage = PrefsTrackStorage(this),
             device = "android",
             source = "kexiaomiao-android",
+            statisticsAllowed = { statisticsConsent.enabled },
         )
     }
 
@@ -155,10 +221,9 @@ class Campus : Application() {
 
     val campusHttp by lazy { CampusHttpClient(campusCookies) }
 
-    /** 应用启动初始化：创建通知渠道、打 app_launch 埋点。 */
+    /** 应用启动初始化通知渠道。统计等隐私偏好加载后再决定。 */
     fun onAppCreated() {
         ChargeNotifyChannels.ensureAlertChannel(this)
         ChargeNotifyChannels.ensureLiveChannel(this)
-        chargeTrack.track("app_launch", Track.Opts(page = "app"))
     }
 }
