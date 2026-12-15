@@ -102,6 +102,7 @@ class ChargeLiveController(private val app: Campus) {
             connectorId = input.connectorId,
             status = input.status.ifBlank { "CHARGING" },
             elapsedMinutes = input.elapsedMinutes,
+            chargingSince = input.chargingSince,
             power = input.power,
         )
         return ChargeLiveRuntime.start(app, target)

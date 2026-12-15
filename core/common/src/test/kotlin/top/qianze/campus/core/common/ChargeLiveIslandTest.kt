@@ -132,6 +132,18 @@ class ChargeLiveIslandTest {
     }
 
     @Test
+    fun `elapsed derives from RFC3339 charging start when the backend omits minutes`() {
+        val start = "2026-12-14T14:00:00+08:00"
+        val epoch = java.time.Instant.parse(start).toEpochMilli()
+        val t = target.copy(elapsedMinutes = null, chargingSince = start)
+        assertEquals(0, ChargeLiveIsland.elapsedAt(t, epoch - 60_000L))
+        assertEquals(125, ChargeLiveIsland.elapsedAt(t, epoch + 125 * 60_000L))
+        assertEquals(null, ChargeLiveIsland.elapsedAt(t.copy(chargingSince = "unknown"), epoch))
+        assertEquals(null, ChargeLiveIsland.elapsedAt(t.copy(status = "OFFLINE"), epoch))
+        assertEquals(30, ChargeLiveIsland.elapsedAt(t.copy(elapsedMinutes = 30), epoch))
+    }
+
+    @Test
     fun `summary with now keeps chip live and progress follows`() {
         val t = target.copy(elapsedMinutes = 719, lastSyncAtMs = 1_000_000L, startedWatchAtMs = 1_000_000L)
         // 719 + 2 = 721 → 超12h

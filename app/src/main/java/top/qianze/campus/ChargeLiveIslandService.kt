@@ -12,7 +12,10 @@ import android.content.pm.ServiceInfo
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import androidx.core.app.NotificationCompat
+import android.graphics.drawable.Icon
+import top.qianze.campus.core.capability.AndroidPlatformProbe
+import top.qianze.campus.core.capability.DeviceCapabilityManager
+import top.qianze.campus.core.capability.LiveNotification
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import top.qianze.campus.core.common.ChargeCore
@@ -45,6 +48,7 @@ object ChargeLiveRuntime {
                 connectorId = str("connectorId"),
                 status = str("status"),
                 elapsedMinutes = str("elapsedMinutes").toIntOrNull(),
+                chargingSince = str("chargingSince").ifBlank { null },
                 power = str("power").toDoubleOrNull(),
                 startedWatchAtMs = str("startedWatchAtMs").toLongOrNull() ?: 0L,
                 lastSyncAtMs = str("lastSyncAtMs").toLongOrNull() ?: 0L,
@@ -70,6 +74,7 @@ object ChargeLiveRuntime {
             put("connectorId", target.connectorId)
             put("status", target.status)
             target.elapsedMinutes?.let { put("elapsedMinutes", it) }
+            target.chargingSince?.let { put("chargingSince", it) }
             target.power?.let { put("power", it) }
             put("startedWatchAtMs", target.startedWatchAtMs)
             put("lastSyncAtMs", target.lastSyncAtMs)
@@ -240,11 +245,16 @@ class ChargeLiveIslandService : Service() {
                     (app).chargeLiveTarget = null
                     return false
                 }
+                val changedToCharging = next == "CHARGING" && ChargeCore.normalizeStatus(current.status) != next
+                val startChanged = c.chargingSince != null && current.chargingSince != null &&
+                    c.chargingSince != current.chargingSince
+                val newSession = changedToCharging || startChanged
                 val updated = current.copy(
                     status = next,
-                    elapsedMinutes = c.elapsedMinutes ?: current.elapsedMinutes,
-                    power = c.power ?: current.power,
-                    lastSyncAtMs = System.currentTimeMillis(),
+                    elapsedMinutes = c.elapsedMinutes ?: current.elapsedMinutes.takeUnless { newSession },
+                    chargingSince = c.chargingSince ?: current.chargingSince.takeUnless { newSession },
+                    power = c.power ?: current.power.takeUnless { newSession },
+                    lastSyncAtMs = if (c.elapsedMinutes != null || newSession) System.currentTimeMillis() else current.lastSyncAtMs,
                 )
                 ChargeLiveRuntime.save(this, updated)
                 app.chargeLiveTarget = updated
@@ -280,7 +290,7 @@ class ChargeLiveIslandService : Service() {
          *
          * Android 16 上用 `setRequestPromotedOngoing(true)` 走状态栏实况胶囊；
          * 低版本自动降级为普通进度通知（不写版本判断：系统不认识的方法在 API 36 才存在，
-         * 这里通过 `NotificationCompat` + 运行时反射探测，不直接引用 `Build.VERSION`）。
+         * 由 :core:capability 选择进度样式与胶囊能力。
          */
         fun buildNotification(context: Context, target: ChargeLiveIsland.Target, nowMs: Long): Notification {
             ChargeNotifyChannels.ensureLiveChannel(context)
@@ -317,8 +327,12 @@ class ChargeLiveIslandService : Service() {
                 Intent(context, ChargeLiveActionReceiver::class.java).setAction(ChargeLiveActionReceiver.ACTION_REFRESH),
                 flags,
             )
-            val builder = NotificationCompat.Builder(context, ChargeNotifyChannels.CHANNEL_LIVE_ISLAND)
+            val icon = Icon.createWithResource(context, R.drawable.ic_stat_kexiaomiao)
+            val expanded = "$subtitle\n设备 " + target.stationId +
+                (target.power?.let { " · 实时功率 " + it.toInt() + " W" } ?: "")
+            val builder = Notification.Builder(context, ChargeNotifyChannels.CHANNEL_LIVE_ISLAND)
                 .setSmallIcon(R.drawable.ic_stat_kexiaomiao)
+                .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
                 .setColor(if (charging) 0xFFFF9500.toInt() else 0xFF34C759.toInt())
                 .setContentTitle(title)
                 .setContentText(subtitle)
@@ -327,26 +341,16 @@ class ChargeLiveIslandService : Service() {
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
                 .setUsesChronometer(false)
-                .setCategory(if (charging) NotificationCompat.CATEGORY_PROGRESS else NotificationCompat.CATEGORY_STATUS)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setStyle(NotificationCompat.BigTextStyle().bigText("$subtitle\n设备 ${target.stationId}" +
-                    (target.power?.let { " · 实时功率 ${it.toInt()} W" } ?: "")))
-            if (charging && elapsed != null) {
-                builder.setProgress(100, progress, false)
-            }
-            builder.addAction(android.R.drawable.ic_menu_rotate, "立即刷新", refreshIntent)
-            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "关闭实况", stopIntent)
-            val built = builder.build()
-            // Android 16 实况胶囊：低版本系统会忽略该 extra（不写版本分支）。
-            runCatching {
-                val method = built.javaClass.getMethod("setShortCriticalText", CharSequence::class.java)
-                method.invoke(built, chip)
-            }
-            runCatching {
-                built.extras.putBoolean("android.requestPromotedOngoing", true)
-                built.extras.putCharSequence("android.shortCriticalText", chip)
-            }
-            return built
+                .setCategory(if (charging && elapsed != null) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_STATUS)
+                .addAction(Notification.Action.Builder(icon, "立即刷新", refreshIntent).build())
+                .addAction(Notification.Action.Builder(icon, "关闭实况", stopIntent).build())
+            val capabilities = (context.applicationContext as? Campus)?.capabilities
+                ?: DeviceCapabilityManager(AndroidPlatformProbe(context))
+            LiveNotification.applyStyle(
+                builder, capabilities, progress.takeIf { charging && elapsed != null },
+                expanded, chip, Icon.createWithResource(context, R.drawable.ic_live_dot),
+            )
+            return builder.build()
         }
     }
 }

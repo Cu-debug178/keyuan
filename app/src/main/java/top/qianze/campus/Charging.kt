@@ -280,8 +280,8 @@ class Charging(private val app: Campus) {
         location.value = lat to lon
     }
 
-    suspend fun refresh() {
-        app.chargeStore.refresh()
+    suspend fun refresh(poll: Boolean = false) {
+        app.chargeStore.refresh(poll)
         CampusGlanceWidget.refreshAll(app)
     }
 

@@ -37,9 +37,10 @@ class DeviceCapabilityManagerTest {
     }
 
     @Test
-    fun `liveUpdates available on api 36 when feature present`() {
+    fun `feature alone cannot grant promoted notifications`() {
         val c = mgr(36, features = setOf("android.software.live_updates")).liveUpdates()
-        assertTrue(c.available)
+        assertFalse(c.available)
+        assertTrue(c.fallback.isNotBlank())
     }
 
     @Test

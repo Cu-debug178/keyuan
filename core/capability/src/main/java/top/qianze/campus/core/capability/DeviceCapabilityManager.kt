@@ -133,21 +133,15 @@ class DeviceCapabilityManager(private val probe: PlatformProbe) {
      * Live Updates（Android 16 / API 36）。
      *
      * 厂商差异**很大**：国内 ROM 普遍未实现，系统版本对上不代表能用。
-     * 所以除了版本，还要求系统确实报告相关 feature。
-     * 不支持时降级为普通进度通知（不是不通知）。
+     * 授权以 NotificationManager 的实时判断为准。未授权时仍发普通进度通知。
      */
     fun liveUpdates(): Capability {
-        val byVersion = probe.sdkInt >= API_LIVE_UPDATES
-        // Android 16 起以 NotificationManager.canPostPromotedNotifications() 为真实授权态；
-        // 保留 system feature 作为厂商实现探测的兜底（参考端用前者，见 LiveCourseController.java:319-323）。
-        val byPermission = probe.canPostPromotedNotifications()
-        val byFeature = probe.hasSystemFeature("android.software.live_updates")
         return Capability(
             id = "liveUpdates",
             minApi = API_LIVE_UPDATES,
             vendorDiff = "国内 ROM（MIUI/EMUI/ColorOS）多数未实现，即使 API 36 也可能不可用",
             fallback = "普通通知 + setProgress + BigTextStyle",
-            available = byVersion && (byPermission || byFeature),
+            available = probe.sdkInt >= API_LIVE_UPDATES && probe.canPostPromotedNotifications(),
         )
     }
 

@@ -1,13 +1,14 @@
 package top.qianze.campus
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
@@ -44,6 +45,7 @@ object ChargeJson {
             status = if (status.isEmpty()) "UNKNOWN" else status,
             elapsedMinutes = (obj["elapsedMinutes"] as? JsonPrimitive)?.intOrNull,
             power = (obj["power"] as? JsonPrimitive)?.doubleOrNull,
+            chargingSince = (obj["chargingSince"] as? JsonPrimitive)?.contentOrNull,
         )
     }
 
@@ -67,13 +69,20 @@ object ChargeJson {
             lat = (obj["lat"] as? JsonPrimitive)?.doubleOrNull,
             lng = (obj["lng"] as? JsonPrimitive)?.doubleOrNull,
             connectors = connectors,
-            jumpName = (jump?.get("name") as? JsonPrimitive)?.contentOrNull,
-            jumpAppId = (jump?.get("appId") as? JsonPrimitive)?.contentOrNull,
+            jumpName = ((jump?.get("name") ?: obj["jumpName"]) as? JsonPrimitive)?.contentOrNull,
+            jumpAppId = ((jump?.get("appId") ?: obj["jumpAppId"]) as? JsonPrimitive)?.contentOrNull,
             online = (obj["online"] as? JsonPrimitive)?.contentOrNull == "true",
         )
     }
 
     fun devices(items: List<JsonObject>): List<ChargeRows.DeviceRow> = items.map { device(it) }
+
+    fun snapshot(list: ChargeBackend.StationList, savedAt: Long): JsonObject = buildJsonObject {
+        put("saved", savedAt)
+        list.ageSec?.let { put("ageSec", it) }
+        // Cache the wire format so jump metadata, online status and session timestamps survive restart.
+        put("items", kotlinx.serialization.json.JsonArray(list.items))
+    }
 
     /** 把一行聚合站点转回 `JsonObject` 兼容快照（[ChargeBackend.StationList] 原始 JSON 保存用）。 */
     fun stationRowJson(row: ChargeRows.Row): JsonObject = buildJsonObject {
@@ -153,19 +162,28 @@ class ChargeStore(private val app: Campus) {
 
     private val mutex = Mutex()
 
-    /** 进入应用 / 下拉刷新：先展示 `stations` 快照，再拉最新。 */
-    suspend fun refresh() = withContext(Dispatchers.IO) {
+    suspend fun restoreSnapshot() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (_state.value.updatedAt == 0L && _state.value.error == null) {
+                loadSnapshot()
+                _state.update { it.copy(loading = false, error = null) }
+            }
+        }
+    }
+
+    /** 首次访问及手动刷新按真实访问统计，只有定时请求标记为 poll。 */
+    suspend fun refresh(poll: Boolean = false) = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (_state.value.rows.isEmpty()) loadSnapshot()
-            _state.value = _state.value.copy(loading = true, error = null)
+            if (!poll || _state.value.rows.isEmpty()) _state.update { it.copy(loading = true, error = null) }
             try {
-                val list = backend.fetchStations(slim = false)
+                val list = backend.fetchStations(slim = false, poll = poll)
                 val devices = ChargeJson.devices(list.items)
                 val rows = ChargeRows.group(devices)
                 if (rows.isEmpty()) {
                     throw IllegalStateException("充电后端没有返回任何站点（接口可能变更或采集器离线）")
                 }
-                saveSnapshot(list, devices)
+                app.db.save(KEY_STATIONS, ChargeJson.snapshot(list, System.currentTimeMillis()).toString())
                 _state.value = _state.value.copy(
                     rows = rows,
                     devices = devices,
@@ -175,7 +193,11 @@ class ChargeStore(private val app: Campus) {
                     localCache = false,
                     ageSec = list.ageSec,
                     updatedAt = System.currentTimeMillis(),
+                    deviceRevoked = false,
                 )
+            } catch (e: CancellationException) {
+                _state.update { it.copy(loading = false) }
+                throw e
             } catch (e: Exception) {
                 val msg = (e as? ChargeApiError)?.userMessage() ?: e.message ?: "暂时无法获取充电状态"
                 val revoked = (e as? ChargeApiError)?.code == "DEVICE_REVOKED"
@@ -467,54 +489,12 @@ class ChargeStore(private val app: Campus) {
             devices = devices,
             rows = ChargeRows.group(devices),
             updatedAt = (obj["saved"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L,
+            ageSec = (obj["ageSec"] as? JsonPrimitive)?.intOrNull,
             localCache = true,
             stale = true,
             loading = true,
             error = "正在同步最新状态",
         )
-    }
-
-    private fun saveSnapshot(list: ChargeBackend.StationList, devices: List<ChargeRows.DeviceRow>) {
-        val json = buildJsonObject {
-            put("saved", System.currentTimeMillis())
-            put("ageSec", list.ageSec ?: 0)
-            // `items` 必须保留设备级字段（freePorts/totalPorts），桌面小组件与离线首屏都读它
-            put("items", buildJsonArray {
-                devices.forEach { d ->
-                    add(
-                        buildJsonObject {
-                            put("provider", d.provider)
-                            put("stationId", d.stationId)
-                            put("name", d.rawName)
-                            put("areaId", d.areaId)
-                            put("zone", d.zone)
-                            d.totalPorts?.let { put("totalPorts", it) }
-                            put("freePorts", d.freePorts)
-                            put("chargingPorts", d.chargingPorts)
-                            d.maxElapsedMinutes?.let { put("maxElapsedMinutes", it) }
-                            d.distanceMeters?.let { put("distanceMeters", it) }
-                            d.lat?.let { put("lat", it) }
-                            d.lng?.let { put("lng", it) }
-                            put("connectors", buildJsonArray {
-                                d.connectors.forEach { c ->
-                                    add(
-                                        buildJsonObject {
-                                            put("connectorId", c.connectorId)
-                                            put("status", c.status)
-                                            c.elapsedMinutes?.let { put("elapsedMinutes", it) }
-                                            c.power?.let { put("power", it) }
-                                        },
-                                    )
-                                }
-                            })
-                            d.jumpName?.let { put("jumpName", it) }
-                            d.jumpAppId?.let { put("jumpAppId", it) }
-                        },
-                    )
-                }
-            })
-        }
-        app.db.save(KEY_STATIONS, json.toString())
     }
 
     companion object {

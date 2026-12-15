@@ -138,6 +138,7 @@ object ChargeCore {
         val status: String,
         val elapsedMinutes: Int?,
         val power: Double?,
+        val chargingSince: String? = null,
     )
 
     /**

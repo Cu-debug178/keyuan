@@ -143,6 +143,7 @@ internal fun postIdleAlert(context: Context, notificationId: Int, title: String,
     val contentIntent = android.app.PendingIntent.getActivity(context, notificationId, launch, flags)
     val notification = androidx.core.app.NotificationCompat.Builder(context, ChargeNotifyChannels.CHANNEL_IDLE_ALERTS)
         .setSmallIcon(R.drawable.ic_stat_kexiaomiao)
+        .setLargeIcon(notificationAppIcon(context))
         .setColor(0xFF34C759.toInt())
         .setContentTitle(title)
         .setContentText(body)

@@ -111,6 +111,7 @@ object PushRuntime {
         }
         val notification = NotificationCompat.Builder(context, safeChannel)
             .setSmallIcon(R.drawable.ic_stat_kexiaomiao)
+            .setLargeIcon(notificationAppIcon(context))
             .setColor(0xFF5560F5.toInt())
             .setContentTitle(title)
             .setContentText(body)

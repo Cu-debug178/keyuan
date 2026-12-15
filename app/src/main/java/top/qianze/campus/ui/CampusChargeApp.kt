@@ -260,7 +260,7 @@ fun CampusChargeApp() {
         launch { studyRepo.loadCache() }
         launch { noticeRepo.loadCached() }
         launch { cardRepo.loadCached() }
-        launch { charging.refresh() }
+        launch { application.chargeStore.restoreSnapshot() }
         launch {
             reminders.sync()
             while (true) {
@@ -280,6 +280,17 @@ fun CampusChargeApp() {
     val isForeground by (foregroundFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
     val networkAvailable by (application as? top.qianze.campus.Campus)?.networkAvailableFlow
         ?.collectAsState() ?: remember { mutableStateOf(true) }
+    var stationListLoaded by remember { mutableStateOf(false) }
+    LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen) {
+        if (!onboardingInitialized || onboardingOpen || !isForeground || !networkAvailable) return@LaunchedEffect
+        while (true) {
+            if (!application.chargeStore.state.value.deviceRevoked) {
+                charging.refresh(poll = stationListLoaded)
+                stationListLoaded = true
+            }
+            delay(60_000L)
+        }
+    }
     LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen) {
         if (!onboardingInitialized || onboardingOpen) return@LaunchedEffect
         if (!isForeground || !networkAvailable) return@LaunchedEffect

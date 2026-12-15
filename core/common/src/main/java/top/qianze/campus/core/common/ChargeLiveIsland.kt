@@ -1,5 +1,7 @@
 package top.qianze.campus.core.common
 
+import java.time.Instant
+
 /**
  * 充电灵动岛（Android 16 Live Updates）纯函数层 —— 逐条翻译
  * `apps/web/src/android/lib/charge-live-island.ts`（v0.3.5）。
@@ -58,6 +60,7 @@ object ChargeLiveIsland {
         val power: Double? = null,
         val startedWatchAtMs: Long = 0,
         val lastSyncAtMs: Long = 0,
+        val chargingSince: String? = null,
     ) {
         val key: Key get() = Key(provider, stationId, connectorId)
     }
@@ -141,8 +144,12 @@ object ChargeLiveIsland {
      */
     fun elapsedAt(target: Target?, nowMs: Long): Int? {
         if (target == null) return null
-        val base = target.elapsedMinutes ?: return null
-        if (target.status.trim().uppercase() != "CHARGING") return base
+        if (ChargeCore.normalizeStatus(target.status) != "CHARGING") return target.elapsedMinutes
+        val base = target.elapsedMinutes ?: return target.chargingSince?.let { start ->
+            val startMs = runCatching { Instant.parse(start.trim()).toEpochMilli() }.getOrNull()
+                ?: return@let null
+            ((nowMs - startMs).coerceAtLeast(0L) / 60_000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
         val anchor = target.lastSyncAtMs.takeIf { it > 0L } ?: target.startedWatchAtMs
         if (anchor <= 0L || nowMs <= anchor) return base
         val delta = (nowMs - anchor) / 60_000L

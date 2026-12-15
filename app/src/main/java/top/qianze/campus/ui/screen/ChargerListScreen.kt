@@ -320,6 +320,7 @@ fun ChargerListScreen(
             status = ChargeCore.normalizeStatus(connector.status),
             elapsedMinutes = connector.elapsedMinutes,
             power = connector.power,
+            chargingSince = connector.chargingSince,
         )
         val portLive = liveStatus.liveActive && ChargeLiveIsland.isSameTarget(
             liveStatus.liveTarget?.key,
