@@ -192,6 +192,9 @@ fun MineScreen(
     onOpenNotificationSettings: () -> Unit = {},
     /** DS-07：是否进入子页（`page != ROOT`）—— 根组合据此隐藏底栏（参考端 `.mobile-nav.in-sub`）。 */
     onInSubChange: (Boolean) -> Unit = {},
+    hasUpdate: Boolean = false,
+    feedbackRequest: Int = 0,
+    onFeedbackRequestConsumed: () -> Unit = {},
 ) {
     val app = campus()
     val context = LocalContext.current
@@ -207,6 +210,12 @@ fun MineScreen(
     var page by remember { mutableStateOf(ProfileSubPage.ROOT) }
     // DS-07：把子页状态回传根组合（本页被组合销毁时也要复位）
     LaunchedEffect(page) { onInSubChange(page != ProfileSubPage.ROOT) }
+    LaunchedEffect(feedbackRequest) {
+        if (feedbackRequest > 0) {
+            page = ProfileSubPage.FEEDBACK
+            onFeedbackRequestConsumed()
+        }
+    }
     DisposableEffect(Unit) { onDispose { onInSubChange(false) } }
     var query by remember { mutableStateOf("") }
     var showThemeDialog by remember { mutableStateOf(false) }
@@ -290,7 +299,7 @@ fun MineScreen(
                 pal = pal,
                 prefs = prefs,
                 versionName = BuildConfig.VERSION_NAME,
-                hasUpdate = false,
+                hasUpdate = hasUpdate,
                 onBack = { page = ProfileSubPage.ROOT },
                 onOpenPrivacy = { page = ProfileSubPage.PRIVACY },
                 onOpenUpdateSettings = { onOpenUpdateSettings?.invoke() },

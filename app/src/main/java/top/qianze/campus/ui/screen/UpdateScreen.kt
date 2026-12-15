@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.activity.compose.BackHandler
+import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,20 +66,7 @@ import top.qianze.campus.core.design.token.CCSpace
 import top.qianze.campus.ui.screen.campus
 import java.time.LocalDate
 
-/**
- * 软件更新页 —— 1:1 移植参考端 `components/ImmersiveUpdateView.tsx`（560 行）的
- * `overview / notes / settings / history` 四步。
- *
- * ## 与参考端的实现差异（如实登记）
- * 本端没有原生 `AppUpdater` 插件（P3 范围），因此：
- * - 清单拉取改为经 `:core:network` 白名单外的**公开分发仓库静态 JSON**
- *   （`raw.githubusercontent.com / gh-proxy / jsDelivr`）读取；这些不是校园域名，
- *   严禁走 `CampusHttpClient`（它只放行官方域名）。这里用一个独立的只读 OkHttp GET，
- *   只发 GET、不携带任何凭据/Cookie。
- * - 「下载并安装 APK」在 P3 接入 `AppUpdaterPlugin` 前不提供假下载：发现新版本时展示
- *   更新说明与「在浏览器打开下载页」。
- * - 「历史发布日志」内置参考端 `changelog-snapshot.ts` 的 9 个版本作为离线兜底。
- */
+/** 更新概览、版本说明、更新偏好和历史日志。 */
 @Composable
 fun UpdateScreen(
     onBack: () -> Unit,
@@ -91,6 +80,10 @@ fun UpdateScreen(
 
     var step by remember { mutableStateOf("overview") }
     var checking by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    var savedApk by remember { mutableStateOf<java.io.File?>(null) }
+    var downloadTotal by remember { mutableStateOf(0L) }
+    var downloadBytes by remember { mutableStateOf(0L) }
     var statusHint by remember { mutableStateOf("") }
     var available by remember { mutableStateOf<RemoteRelease?>(null) }
     var history by remember { mutableStateOf(BUNDLED_CHANGELOG) }
@@ -104,25 +97,6 @@ fun UpdateScreen(
         }
     }
 
-    suspend fun fetchManifest(includeBeta: Boolean): Result<RemoteManifest?> = withContext(Dispatchers.IO) {
-        runCatching {
-            val urls = buildList {
-                for (prefix in GITHUB_MIRROR_PREFIXES) add("$prefix$RAW_MANIFEST")
-                add(RAW_MANIFEST)
-                add("https://cdn.jsdelivr.net/gh/$UPDATE_REPO@main/$MANIFEST_FILE")
-            }
-            var body: String? = null
-            for (u in urls) {
-                val res = runCatching { httpGetText(u) }.getOrNull()
-                if (res != null) {
-                    body = res
-                    break
-                }
-            }
-            if (body == null) null else parseManifest(body, includeBeta)
-        }
-    }
-
     fun runCheck(silent: Boolean) {
         if (!silent) {
             checking = true
@@ -130,16 +104,8 @@ fun UpdateScreen(
         }
         scope.launch {
             try {
-                val res = fetchManifest(settings.includeBeta)
-                if (res.isFailure) {
-                    if (!silent) {
-                        statusHint = res.exceptionOrNull()?.message ?: "检查更新失败，请检查网络后重试"
-                        onToast(statusHint)
-                    }
-                    return@launch
-                }
-                val manifest = res.getOrNull()
-                val best = manifest?.best
+                val manifest = app.updates.check(settings.includeBeta)
+                val best = manifest.best
                 if (best != null) {
                     available = best
                     if (!silent) {
@@ -154,12 +120,16 @@ fun UpdateScreen(
                         onToast(statusHint)
                     }
                 }
-                if (manifest?.changelog?.isNotEmpty() == true) {
+                if (manifest.changelog.isNotEmpty()) {
                     history = manifest.changelog
                     historyFromCloud = true
                 }
-                if (silent) {
-                    app.prefs.setUpdateSettings(settings.copy(lastAutoCheckDay = LocalDate.now().toString()))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (!silent) {
+                    statusHint = failure.message ?: "检查更新失败，请检查网络后重试"
+                    onToast(statusHint)
                 }
             } finally {
                 if (!silent) checking = false
@@ -167,11 +137,39 @@ fun UpdateScreen(
         }
     }
 
-    // 静默自动检查一次（对齐参考端 mount 后 1800ms 自动检查）
-    LaunchedEffect(Unit) {
-        if (!settings.autoCheck) return@LaunchedEffect
-        if (settings.lastAutoCheckDay == LocalDate.now().toString()) return@LaunchedEffect
-        runCheck(silent = true)
+    val lastManifest by app.updates.manifest.collectAsState()
+    LaunchedEffect(lastManifest) {
+        val manifest = lastManifest ?: return@LaunchedEffect
+        available = manifest.best?.takeUnless { it.versionName == settings.ignoredVersion }
+        if (manifest.changelog.isNotEmpty()) {
+            history = manifest.changelog
+            historyFromCloud = true
+        }
+    }
+    BackHandler(step != "overview") { step = "overview" }
+
+    fun openInstaller(release: RemoteRelease) {
+        if (downloading) return
+        downloading = true
+        scope.launch {
+            try {
+                val apk = savedApk ?: app.updates.download(release) { received, total ->
+                    downloadBytes = received
+                    downloadTotal = total
+                }.also { savedApk = it }
+                val open = app.updates.install(context, apk, release)
+                statusHint = if (open) "已打开系统安装器" else "允许此应用安装后，返回点击「安装已下载更新」"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                savedApk = null
+                downloadBytes = 0L
+                statusHint = failure.message ?: "更新下载失败"
+                onToast(statusHint)
+            } finally {
+                downloading = false
+            }
+        }
     }
 
     val topTitle = when (step) {
@@ -331,17 +329,21 @@ fun UpdateScreen(
                             .height(50.dp)
                             .clip(RoundedCornerShape(CCRadius.Full))
                             .background(Color.White.copy(alpha = if (checking) 0.6f else 1f))
-                            .clickableNoRipple(enabled = !checking) {
-                                if (available != null) {
-                                    openExternal("https://github.com/$UPDATE_REPO/releases")
-                                } else {
-                                    runCheck(silent = false)
-                                }
+                            .clickableNoRipple(enabled = !checking && !downloading) {
+                                val release = available
+                                if (release == null) runCheck(silent = false) else openInstaller(release)
                             },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (available != null) "前往下载并安装" else if (checking) "正在检查云端版本…" else "立即检查更新",
+                            text = when {
+                                downloading && downloadTotal > 0 -> "下载中 " + (downloadBytes * 100 / downloadTotal).coerceIn(0, 100) + "%"
+                                downloading -> "正在准备更新…"
+                                savedApk != null -> "安装已下载更新"
+                                available != null -> "下载并安装"
+                                checking -> "正在检查云端版本…"
+                                else -> "立即检查更新"
+                            },
                             color = Color(0xFF101438),
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -594,29 +596,26 @@ private fun UpdateLinkButton(text: String, modifier: Modifier = Modifier, onClic
 // ══════════════════════════════════════════════════════════════════════════
 
 /** 与参考端 `update-config.ts` 一致的云端分发仓库与加速前缀。 */
-private const val UPDATE_REPO = "asweopqvcbmbko-cmyk/kexiaomiao"
-private const val MANIFEST_FILE = "update-manifest.json"
-private const val RAW_MANIFEST = "https://raw.githubusercontent.com/$UPDATE_REPO/main/$MANIFEST_FILE"
-private val GITHUB_MIRROR_PREFIXES = listOf(
-    "https://edgeone.gh-proxy.com/",
-    "https://gh-proxy.com/",
-    "https://ghfast.top/",
-)
+private const val UPDATE_REPO = UpdateCenter.UPDATE_REPO
 
-private data class RemoteRelease(
+internal data class RemoteRelease(
     val versionName: String,
     val notes: String,
     val apkUrl: String = "",
     val size: Long = 0L,
     val channel: String = "stable",
+    val versionCode: Long = 0L,
+    val sha256: String = "",
+    val mirrors: List<String> = emptyList(),
+    val packageName: String = "",
 )
 
-private data class RemoteManifest(
+internal data class RemoteManifest(
     val best: RemoteRelease?,
     val changelog: List<ChangelogEntry>,
 )
 
-private data class ChangelogEntry(val versionName: String, val notes: String)
+internal data class ChangelogEntry(val versionName: String, val notes: String)
 
 /** 离线兜底历史发布日志 —— 取自参考端 `changelog-snapshot.ts` 的 9 条（stable）。 */
 private val BUNDLED_CHANGELOG = listOf(
@@ -664,22 +663,13 @@ private val BUNDLED_CHANGELOG = listOf(
     ChangelogEntry("0.2.5", "1. 无感续登更快更稳\n2. 鸿蒙卓易通与全面屏界面精修\n3. 云端实时赞赏致谢榜\n4. 弱网体验更顺滑"),
 )
 
-/** 极简只读 GET（不带任何凭据；只用于公开分发仓库的 update-manifest.json）。 */
-private fun httpGetText(url: String): String? {
-    val client = okhttp3.OkHttpClient.Builder()
-        .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
-    val req = okhttp3.Request.Builder().url(url).get().build()
-    client.newCall(req).execute().use { resp ->
-        if (!resp.isSuccessful) return null
-        return resp.body?.string()
-    }
-}
-
 /** 解析云端逐节清单并挑出优于当前版本的最佳发布（与参考端 `pickBestRelease` 同义）。 */
-private fun parseManifest(body: String, includeBeta: Boolean): RemoteManifest? {
+internal fun parseManifest(
+    body: String,
+    includeBeta: Boolean,
+    installedName: String = BuildConfig.VERSION_NAME,
+    installedCode: Long = BuildConfig.VERSION_CODE.toLong(),
+): RemoteManifest? {
     val root = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject }.getOrNull()
         ?: return null
     fun obj(key: String) = root[key] as? kotlinx.serialization.json.JsonObject
@@ -688,19 +678,33 @@ private fun parseManifest(body: String, includeBeta: Boolean): RemoteManifest? {
     fun release(o: kotlinx.serialization.json.JsonObject?, channel: String): RemoteRelease? {
         if (o == null) return null
         val name = str(o, "versionName")
-        if (name.isBlank()) return null
+        if (name.isBlank() || str(o, "apkUrl").isBlank()) return null
         return RemoteRelease(
             versionName = name,
             notes = str(o, "notes"),
             apkUrl = str(o, "apkUrl"),
             channel = channel,
+            versionCode = str(o, "versionCode").toLongOrNull() ?: 0L,
+            sha256 = str(o, "sha256"),
+            mirrors = (o["mirrors"] as? kotlinx.serialization.json.JsonArray).orEmpty()
+                .mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull },
+            size = str(o, "size").toLongOrNull() ?: 0L,
+            packageName = str(o, "applicationId").ifBlank { str(o, "packageName") },
         )
     }
     val stable = release(obj("stable"), "stable")
     val beta = if (includeBeta) release(obj("beta"), "beta") else null
-    val candidates = listOfNotNull(stable, beta).filter { Semver.compare(it.versionName, BuildConfig.VERSION_NAME) > 0 }
-    val best = candidates.maxWithOrNull { a, b -> Semver.compare(a.versionName, b.versionName) }
-        ?: stable?.takeIf { Semver.compare(it.versionName, BuildConfig.VERSION_NAME) > 0 }
+    val best = listOfNotNull(stable, beta).filter {
+        val comparison = Semver.compare(it.versionName, installedName)
+        comparison > 0 || comparison == 0 && it.versionCode > installedCode
+    }.maxWithOrNull { a, b ->
+        val comparison = Semver.compare(a.versionName, b.versionName)
+        when {
+            comparison != 0 -> comparison
+            a.channel != b.channel -> if (a.channel == "stable") 1 else -1
+            else -> a.versionCode.compareTo(b.versionCode)
+        }
+    }
 
     val changelog = (root["changelog"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { el ->
         val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
@@ -712,5 +716,12 @@ private fun parseManifest(body: String, includeBeta: Boolean): RemoteManifest? {
         ChangelogEntry(name, notes)
     }.sortedWith { a, b -> Semver.compare(b.versionName, a.versionName) }
 
-    return RemoteManifest(best = best, changelog = changelog)
+    val covered = best?.let { release ->
+        changelog.filter { Semver.compare(it.versionName, installedName) > 0 &&
+            Semver.compare(it.versionName, release.versionName) <= 0 }
+    }.orEmpty()
+    val chosen = if (best != null && covered.size > 1) best.copy(notes = covered.joinToString("\n") {
+        "【v" + it.versionName + "】\n" + it.notes
+    }) else best
+    return RemoteManifest(best = chosen, changelog = changelog)
 }

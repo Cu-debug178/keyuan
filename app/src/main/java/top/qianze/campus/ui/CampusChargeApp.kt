@@ -185,6 +185,9 @@ fun CampusChargeApp() {
         }
     }
     var showUpdate by remember { mutableStateOf(false) }
+    val releaseManifest by application.updates.manifest.collectAsState()
+    var releaseWelcome by remember { mutableStateOf(false) }
+    var welcomeFeedback by remember { mutableIntStateOf(0) }
     var studyTabRequestKey by remember { mutableIntStateOf(0) }
     /** DS-07：我的页子页状态（由 MineScreen 回调回传）—— 子页时隐藏底栏（参考端 `.mobile-nav.in-sub`）。 */
     var mineInSub by remember { mutableStateOf(false) }
@@ -290,6 +293,20 @@ fun CampusChargeApp() {
     val isForeground by (foregroundFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsState()
     val networkAvailable by (application as? top.qianze.campus.Campus)?.networkAvailableFlow
         ?.collectAsState() ?: remember { mutableStateOf(true) }
+    LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen, userPrefs.updateSettings.autoCheck) {
+        if (isForeground && networkAvailable && onboardingInitialized && !onboardingOpen && userPrefs.updateSettings.autoCheck) {
+            delay(1800)
+            application.updates.autoCheck()
+        }
+    }
+    val welcomeVersion = top.qianze.campus.BuildConfig.VERSION_NAME
+    LaunchedEffect(onboardingInitialized, onboardingOpen, globalAuthTarget, showUpdate, userPrefs.releaseWelcomeSeenVersion) {
+        if (onboardingInitialized && !onboardingOpen && !showUpdate && globalAuthTarget == null &&
+            userPrefs.releaseWelcomeSeenVersion != welcomeVersion) {
+            delay(650)
+            releaseWelcome = true
+        }
+    }
     var stationListLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen) {
         if (!onboardingInitialized || onboardingOpen || !isForeground || !networkAvailable) return@LaunchedEffect
@@ -640,6 +657,9 @@ fun CampusChargeApp() {
                 Box(Modifier.padding(innerPadding)) {
                     MineScreen(
                         onInSubChange = { mineInSub = it },
+                        hasUpdate = releaseManifest?.best?.versionName?.let { it != userPrefs.updateSettings.ignoredVersion } == true,
+                        feedbackRequest = welcomeFeedback,
+                        onFeedbackRequestConsumed = { welcomeFeedback = 0 },
                         onReplayOnboarding = {
                             onboardingStep = 0
                             onboardingReplay = true
@@ -703,6 +723,18 @@ fun CampusChargeApp() {
         }
     }
 
+    }
+
+    if (releaseWelcome && !showUpdate && globalAuthTarget == null) {
+        fun closeWelcome() {
+            releaseWelcome = false
+            scope.launch { prefs.setReleaseWelcomeSeenVersion(welcomeVersion) }
+        }
+        top.qianze.campus.ui.screen.ReleaseWelcome(welcomeVersion, ::closeWelcome) {
+            closeWelcome()
+            welcomeFeedback += 1
+            switchTab(Routes.MINE)
+        }
     }
 
     when (powerPanel) {

@@ -282,6 +282,18 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
         store.edit { it[K_UPDATE_SETTINGS] = settings.toJson().toString() }
     }
 
+    suspend fun claimUpdateCheck(day: String): UpdateSettings? {
+        var eligible: UpdateSettings? = null
+        store.edit { stored ->
+            val current = UpdateSettings.fromJson(stored[K_UPDATE_SETTINGS])
+            if (current.autoCheck && current.lastAutoCheckDay != day) {
+                eligible = current
+                stored[K_UPDATE_SETTINGS] = current.copy(lastAutoCheckDay = day).toJson().toString()
+            }
+        }
+        return eligible
+    }
+
     suspend fun setReleaseWelcomeSeenVersion(version: String) {
         store.edit { it[K_RELEASE_WELCOME_SEEN] = version }
     }

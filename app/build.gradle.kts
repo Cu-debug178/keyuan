@@ -26,6 +26,9 @@ android {
             ?: localProps.getProperty("AMAP_KEY").orEmpty().trim()
         manifestPlaceholders["amapKey"] = amapKey
         buildConfigField("boolean", "HAS_AMAP_KEY", amapKey.isNotBlank().toString())
+        val updateUrl = providers.gradleProperty("campusUpdateManifestUrl").orNull.orEmpty()
+        require(updateUrl.isEmpty() || (updateUrl.startsWith("https://") && updateUrl.none { it.isWhitespace() || it == '\\' || it == '"' }))
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateUrl\"")
         buildConfigField("String", "CHARGE_BASE", "\"https://charge.qianze.top/api/v1/\"")
         versionCode = 40
         versionName = "0.3.4"
