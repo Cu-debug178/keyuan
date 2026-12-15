@@ -1,0 +1,49 @@
+package cn.edu.haust.campusassistant.ui.screen
+
+import org.junit.Assert.*
+import org.junit.Test
+import cn.edu.haust.campusassistant.feature.notices.NoticeRegistry
+
+class OnboardingFlowTest {
+    @Test
+    fun fourStepsUseTheReferenceTextInOrder() {
+        assertEquals(listOf(
+            "你好，科小喵" to "河南科技大学校园助手，先挑一个顺眼的外观和常驻校区。",
+            "校园日常，一屏搞定" to "从查课表、找充电桩到下复习资料、取快递，全都就手好用。",
+            "订阅你的学院通知" to "勾选所属学院（最多 3 个），全校与学院重要通知第一时间直达。",
+            "开启有条不紊的校园生活" to "绑定校园账号同步真实课表、电费与成绩，也可以先体验示例数据。",
+        ), ONBOARDING_STEPS)
+        assertEquals(listOf("kaiyuan", "xiyuan"), ONBOARDING_CAMPUSES.map { it.id })
+        assertEquals(4, CORE_CARDS.size)
+        assertEquals(3, ONBOARDING_TRUST.size)
+    }
+
+    @Test
+    fun swipeRequiresTheReferenceDistanceAndDirection() {
+        assertEquals(2, onboardingSwipe(1, -57f, 15f))
+        assertEquals(0, onboardingSwipe(1, 88f, 15f))
+        assertEquals(1, onboardingSwipe(1, -55f, 0f))
+        assertEquals(1, onboardingSwipe(1, -100f, 90f))
+        assertEquals(3, onboardingSwipe(3, -120f, 0f))
+        assertEquals(0, onboardingSwipe(0, 120f, 0f))
+    }
+
+    @Test
+    fun selectionKeepsOrderFiltersInvalidIdsAndLimitsOnlyThisFlowToThree() {
+        val valid = NoticeRegistry.COLLEGES.map { it.id }.toSet()
+        assertEquals(5, NoticeRegistry.MAX_SUBSCRIBED_COLLEGES)
+        assertEquals(listOf("dx", "jd", "cl"), onboardingColleges(listOf(" dx ", "jd", "missing", "dx", "cl", "rj"), valid))
+        val picked = listOf("dx", "jd", "cl")
+        assertEquals(picked, toggleOnboardingCollege(picked, "rj", valid))
+        assertEquals(listOf("dx", "cl"), toggleOnboardingCollege(picked, "jd", valid))
+        assertEquals(listOf("dx", "cl", "rj"), toggleOnboardingCollege(listOf("dx", "cl"), "rj", valid))
+        assertEquals(listOf("dx"), filterOnboardingColleges(NoticeRegistry.COLLEGES, "DX").map { it.id })
+    }
+
+    @Test
+    fun replayKeepsRealDataWhileFirstRunAccountAndDemoAreDistinct() {
+        assertEquals(OnboardingExit.CONTINUE, onboardingExit(replay = true, bindAccount = false))
+        assertEquals(OnboardingExit.ACCOUNT, onboardingExit(replay = false, bindAccount = true))
+        assertEquals(OnboardingExit.DEMO, onboardingExit(replay = false, bindAccount = false))
+    }
+}

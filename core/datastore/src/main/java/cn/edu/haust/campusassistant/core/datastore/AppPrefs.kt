@@ -73,6 +73,7 @@ data class UserPreferences(
     val mapCampus: String = "",
     /** 新手引导完成标记（参考端 `haust:onboarding_v2 = '1'`，`snapshot.ts:204`）。 */
     val onboardingCompleted: Boolean = false,
+    val completedLegacyOnboarding: Boolean = false,
     /** 液态玻璃质感（参考端 `haust.ui.glass-mode.v1`，`glass-mode.ts`）。 */
     val glassMode: GlassMode = GlassMode.REFRACTION,
     /** 安卓原生推送偏好（23 字段，`PushPrefs`）。 */
@@ -83,6 +84,7 @@ data class UserPreferences(
     val releaseWelcomeSeenVersion: String = "",
     val lastTab: String = "home",
     val demoMode: Boolean = false,
+    val demoTipDismissed: Boolean = false,
 )
 
 /**
@@ -92,6 +94,7 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
     private val store = context.applicationContext.appPrefsStore
 
     val preferences: Flow<UserPreferences> = store.data.map { p ->
+        val onboarding = readOnboardingVersion(p.asMap().mapKeys { it.key.name })
         val legacyColleges = p[K_COLLEGES].orEmpty().toList()
         val ordered = p[K_COLLEGES_ORDERED]
             ?.split(',')
@@ -123,13 +126,15 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
             },
             scheduleViewMode = if (p[K_SCHEDULE_VIEW] == "week") "week" else "day",
             mapCampus = p[K_MAP_CAMPUS].orEmpty(),
-            onboardingCompleted = p[K_ONBOARDING_DONE] ?: false,
+            onboardingCompleted = onboarding.completed,
+            completedLegacyOnboarding = onboarding.previous,
             glassMode = GlassMode.fromWire(p[K_GLASS_MODE]),
             pushPrefs = PushPrefs.fromJson(p[K_PUSH_PREFS]),
             updateSettings = UpdateSettings.fromJson(p[K_UPDATE_SETTINGS]),
             releaseWelcomeSeenVersion = p[K_RELEASE_WELCOME_SEEN].orEmpty(),
             lastTab = SavedTabPolicy.normalize(p[K_LAST_TAB]),
             demoMode = p[K_DEMO_MODE] ?: false,
+            demoTipDismissed = p[K_DEMO_TIP] ?: false,
         )
     }
 
@@ -302,6 +307,8 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
         if (tab in SavedTabPolicy.TABS) store.edit { it[K_LAST_TAB] = tab }
     }
 
+    suspend fun dismissDemoTip() { store.edit { it[K_DEMO_TIP] = true } }
+
     suspend fun setDemoMode(enabled: Boolean) {
         store.edit {
             it[K_DEMO_MODE] = enabled
@@ -330,6 +337,7 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
     private companion object {
         val K_LAST_TAB = stringPreferencesKey("last_tab")
         val K_DEMO_MODE = booleanPreferencesKey("demo_mode")
+        val K_DEMO_TIP = booleanPreferencesKey("haust:demo_tip_v1")
         val K_THEME = stringPreferencesKey("theme_mode")
         val K_PREFER_AMAP = booleanPreferencesKey("prefer_amap")
         val K_AMAP_PRIVACY = booleanPreferencesKey("amap_privacy_accepted")
@@ -351,7 +359,7 @@ class AppPrefs(context: Context, private val validCollegeIds: Set<String> = empt
         val K_SCHEDULE_WEEKEND = stringPreferencesKey("schedule_weekend_pref")
         val K_SCHEDULE_VIEW = stringPreferencesKey("schedule_view_mode")
         val K_MAP_CAMPUS = stringPreferencesKey("map_campus")
-        val K_ONBOARDING_DONE = booleanPreferencesKey("onboarding_completed")
+        val K_ONBOARDING_DONE = booleanPreferencesKey(ONBOARDING_V3)
         val K_GLASS_MODE = stringPreferencesKey("glass_mode")
         val K_PUSH_PREFS = stringPreferencesKey("push_prefs")
         val K_UPDATE_SETTINGS = stringPreferencesKey("update_settings")

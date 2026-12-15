@@ -376,6 +376,18 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
     var showHome by remember { mutableStateOf(mode == "home-focus" || mode == "home-exam") }
     var showExam by remember { mutableStateOf(false) }
     when {
+        mode.startsWith("oobe-step") -> {
+            var step by remember(mode) { mutableIntStateOf((mode.removePrefix("oobe-step").toIntOrNull() ?: 1) - 1) }
+            var theme by remember { mutableStateOf(cn.edu.haust.campusassistant.core.datastore.ThemeMode.SYSTEM) }
+            var campus by remember { mutableStateOf("kaiyuan") }
+            var colleges by remember { mutableStateOf(listOf("jd", "dx")) }
+            cn.edu.haust.campusassistant.ui.screen.OnboardingScreen(
+                step = step, replayMode = false, theme = theme, campus = campus, subscribedColleges = colleges,
+                onChangeTheme = { theme = it }, onChangeCampus = { campus = it },
+                onChangeColleges = { colleges = it }, onBindAccount = {}, onStartDemo = {}, onSkip = {},
+                onStepChange = { step = it },
+            )
+        }
         mode.startsWith("ds-") -> PreviewDesignSystem(mode)
         mode == "webview" -> {
             // D3：验证「应用内 WebView」而非外跳浏览器（学习通登录页真实渲染）

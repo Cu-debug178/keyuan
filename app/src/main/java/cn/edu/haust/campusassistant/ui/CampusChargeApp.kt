@@ -63,6 +63,12 @@ import cn.edu.haust.campusassistant.ui.screen.ChargerListScreen
 import cn.edu.haust.campusassistant.ui.screen.MapScreen
 import cn.edu.haust.campusassistant.ui.screen.MineScreen
 import cn.edu.haust.campusassistant.ui.screen.OnboardingScreen
+import cn.edu.haust.campusassistant.ui.screen.OnboardingExit
+import cn.edu.haust.campusassistant.ui.screen.onboardingExit
+import cn.edu.haust.campusassistant.ui.screen.campusDemo
+import cn.edu.haust.campusassistant.feature.notices.NoticesContent
+import cn.edu.haust.campusassistant.feature.notices.CardContent
+import cn.edu.haust.campusassistant.feature.notices.CardUiState
 import cn.edu.haust.campusassistant.ui.screen.PortDetailScreen
 import cn.edu.haust.campusassistant.ui.screen.StationDetailScreen
 import cn.edu.haust.campusassistant.ui.screen.UpdateScreen
@@ -138,6 +144,16 @@ fun CampusChargeApp() {
     // null = DataStore 尚未完成首读（用于引导门禁防首帧闪首页）
     val userPrefsOrNull by prefs.preferences.collectAsState(initial = null)
     val userPrefs = userPrefsOrNull ?: UserPreferences()
+    val demo = remember(userPrefs.demoMode) { if (userPrefs.demoMode) campusDemo() else null }
+    var demoReadKeys by remember(userPrefs.demoMode) { mutableStateOf(emptySet<String>()) }
+    var demoColleges by remember(userPrefs.demoMode) {
+        mutableStateOf((userPrefs.subscribedColleges + "cl").distinct())
+    }
+    val displayedStudy = demo?.study ?: studyState
+    val displayedPrefs = if (demo == null) userPrefs else userPrefs.copy(
+        weekAnchorWeek = 12, weekAnchorMonday = demo.monday,
+        readNoticeKeys = demoReadKeys, subscribedColleges = demoColleges,
+    )
 
     LaunchedEffect(dormState.reading?.syncedAt, userPrefs.pushPrefs) {
         cn.edu.haust.campusassistant.CampusDailyPush.checkPower(application, dormState, userPrefs.pushPrefs)
@@ -152,12 +168,15 @@ fun CampusChargeApp() {
     LaunchedEffect(userPrefsOrNull) {
         val loaded = userPrefsOrNull ?: return@LaunchedEffect
         if (!onboardingInitialized) {
-            onboardingInitialized = true
+            val hasRealData = if (loaded.onboardingCompleted && !loaded.demoMode) false
+                else hasExistingUserData(application)
+            if (loaded.demoMode && hasRealData) prefs.setDemoMode(false)
             if (!loaded.onboardingCompleted) {
                 onboardingOpen = true
-                onboardingReplay = hasExistingUserData(loaded)
+                onboardingReplay = loaded.completedLegacyOnboarding || hasRealData
                 onboardingStep = 0
             }
+            onboardingInitialized = true
         }
     }
 
@@ -323,8 +342,8 @@ fun CampusChargeApp() {
     }
 
     LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen,
-        studyState.eamsAuthRequired, studyState.chaoxingAuthRequired, userPrefs.chaoxingExamSafeMode) {
-        if (!isForeground || !networkAvailable || !onboardingInitialized || onboardingOpen || globalAuthTarget != null) return@LaunchedEffect
+        studyState.eamsAuthRequired, studyState.chaoxingAuthRequired, userPrefs.chaoxingExamSafeMode, userPrefs.demoMode) {
+        if (!isForeground || !networkAvailable || !onboardingInitialized || onboardingOpen || globalAuthTarget != null || userPrefs.demoMode) return@LaunchedEffect
         val account = cn.edu.haust.campusassistant.core.datastore.CampusAccount.SCHOOL
         val chaoxing = cn.edu.haust.campusassistant.core.datastore.CampusAccount.CHAOXING
         val target = when {
@@ -378,39 +397,36 @@ fun CampusChargeApp() {
                 onboardingReplay = false
             }
         }
+        fun finishOnboarding(exit: OnboardingExit) {
+            scope.launch {
+                when (exit) {
+                    OnboardingExit.CONTINUE -> prefs.setOnboardingCompleted(true)
+                    OnboardingExit.ACCOUNT -> {
+                        prefs.setDemoMode(false)
+                        prefs.setOnboardingCompleted(true)
+                    }
+                    OnboardingExit.DEMO -> prefs.setDemoMode(true)
+                }
+                // The reference dismisses the release welcome at every onboarding exit.
+                prefs.setReleaseWelcomeSeenVersion(welcomeVersion)
+                onboardingOpen = false
+                onboardingReplay = false
+                if (exit == OnboardingExit.ACCOUNT) globalAuthTarget = CampusAuthTarget.EAMS
+            }
+        }
         OnboardingScreen(
+            step = onboardingStep,
             replayMode = onboardingReplay,
             theme = userPrefs.themeMode,
+            campus = userPrefs.mapCampus,
             subscribedColleges = userPrefs.subscribedColleges,
             onChangeTheme = { mode -> scope.launch { prefs.setThemeMode(mode) } },
+            onChangeCampus = { campus -> scope.launch { prefs.setMapCampus(campus) } },
             onChangeColleges = { ids -> scope.launch { prefs.setSubscribedColleges(ids) } },
             onStepChange = { onboardingStep = it },
-            onBindAccount = {
-                scope.launch {
-                    prefs.setOnboardingCompleted(true)
-                    // v0.3.5：引导三出口都标记更新欢迎已读（参考端 `App.tsx:2000/2017/2034`）
-                    prefs.setReleaseWelcomeSeenVersion(welcomeVersion)
-                    onboardingOpen = false
-                    onboardingReplay = false
-                }
-                globalAuthTarget = CampusAuthTarget.EAMS
-            },
-            onStartDemo = {
-                scope.launch {
-                    prefs.setOnboardingCompleted(true)
-                    prefs.setReleaseWelcomeSeenVersion(welcomeVersion)
-                    onboardingOpen = false
-                    onboardingReplay = false
-                }
-            },
-            onSkip = {
-                scope.launch {
-                    prefs.setOnboardingCompleted(true)
-                    prefs.setReleaseWelcomeSeenVersion(welcomeVersion)
-                    onboardingOpen = false
-                    onboardingReplay = false
-                }
-            },
+            onBindAccount = { finishOnboarding(onboardingExit(onboardingReplay, bindAccount = true)) },
+            onStartDemo = { finishOnboarding(onboardingExit(onboardingReplay, bindAccount = false)) },
+            onSkip = { finishOnboarding(onboardingExit(onboardingReplay, bindAccount = false)) },
         )
         return
     }
@@ -564,16 +580,21 @@ fun CampusChargeApp() {
             composable(Routes.HOME) {
                 HomeScreen(
                     state = feed.home(
-                        study = studyState,
-                        notices = noticesState,
-                        prefs = userPrefs,
-                        card = cardState.info,
+                        study = displayedStudy,
+                        notices = demo?.notices ?: noticesState,
+                        prefs = displayedPrefs,
+                        card = demo?.card ?: cardState.info,
                     ).copy(
-                        refreshingSchedule = studyState.eamsBusy,
-                        schoolLoggedIn = !studyState.eamsAuthRequired && (studyState.eamsBusy || studyState.courses.hasTable),
-                        hasSchedule = studyState.courses.hasTable,
-                        courseError = studyState.eamsError,
-                        dorm = dormState.reading?.let { value ->
+                        refreshingSchedule = displayedStudy.eamsBusy,
+                        schoolLoggedIn = !displayedStudy.eamsAuthRequired && (displayedStudy.eamsBusy || displayedStudy.courses.hasTable),
+                        hasSchedule = displayedStudy.courses.hasTable,
+                        courseError = displayedStudy.eamsError,
+                        aircon = demo?.let {
+                            cn.edu.haust.campusassistant.ui.screen.home.HomePowerReading(
+                                "空调电量", "示例房间", 42.6, "度", "示例读数", balanceYuan = 23.4,
+                            )
+                        },
+                        dorm = dormState.reading?.takeUnless { demo != null }?.let { value ->
                         val stamp = java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(value.syncedAt))
                         cn.edu.haust.campusassistant.ui.screen.home.HomePowerReading(
                             "宿舍电费", value.title, value.remaining, "度",
@@ -581,10 +602,19 @@ fun CampusChargeApp() {
                             usedKwh = value.used,
                         )
                     }),
-                    onPowerSettings = { powerPanel = it },
+                    onPowerSettings = { if (demo != null) globalAuthTarget = CampusAuthTarget.EAMS else powerPanel = it },
                     dormRoomLabel = dormState.room?.label,
                     dormPowerHint = if (dormState.refreshing) "正在查询电量…" else dormState.error,
-                    refresh = { scope.launch { application.homeRefresh.refresh(userPrefs, force = true) } },
+                    refresh = {
+                        scope.launch {
+                            if (demo == null) application.homeRefresh.refresh(userPrefs, force = true)
+                            else {
+                                charging.refresh()
+                                android.widget.Toast.makeText(application, "当前为演示模式，登录校园账号后可同步实时数据",
+                                    android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
                     study = { nav.navigate(Routes.TIMETABLE) },
                     // D13：首页考试胶囊与考试倒计时卡都到「考试」列表（`App.tsx:2756`）
                     onOpenExam = {
@@ -625,7 +655,12 @@ fun CampusChargeApp() {
                     onLocateUser = { locate() },
                     onOpenGuide = { openGuide(application) },
                     onOpenHekehui = { switchTab(Routes.RESOURCES) },
-                    onLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
+                    onLogin = {
+                        if (demo != null) scope.launch { prefs.dismissDemoTip() }
+                        globalAuthTarget = CampusAuthTarget.EAMS
+                    },
+                    demoMode = demo != null,
+                    showDemoTip = demo != null && !userPrefs.demoTipDismissed,
                     syncMessage = if (studyState.eamsBusy && userPrefsOrNull != null && !studyState.courses.hasTable &&
                         !application.campusCookies.hasCookieForHost("haust.edu.cn")) "正在验证校园账号登录…" else "",
                     focusRoom = mapFocusRoom,
@@ -637,6 +672,8 @@ fun CampusChargeApp() {
                     androidx.compose.runtime.key(studyTabRequestKey) {
                         StudyScreen(
                             repository = studyRepo,
+                            demoState = demo?.study,
+                            onDemoLogin = { globalAuthTarget = it },
                             cookieJar = application.campusCookies,
                             prefs = prefs,
                             initialTab = studyInitialTab,
@@ -669,7 +706,8 @@ fun CampusChargeApp() {
             composable(Routes.TIMETABLE) {
                 Box(Modifier.padding(innerPadding)) {
                     StudyScreen(studyRepo, application.campusCookies, prefs,
-                        initialTab = StudyTab.SCHEDULE, onBack = { nav.popBackStack() })
+                        initialTab = StudyTab.SCHEDULE, onBack = { nav.popBackStack() }, demoState = demo?.study,
+                        onDemoLogin = { globalAuthTarget = it })
                 }
             }
             composable(Routes.CLASSROOM) {
@@ -677,6 +715,7 @@ fun CampusChargeApp() {
                     StudyScreen(studyRepo, application.campusCookies, prefs,
                         initialTab = StudyTab.CLASSROOMS, initialCampus = classroomInitCampus,
                         initialBuilding = classroomInitBuilding, onBack = { nav.popBackStack() },
+                        demoState = demo?.study, onDemoLogin = { globalAuthTarget = it },
                         onLocateBuilding = { room ->
                             mapFocusRoom = room
                             switchTab(Routes.HOME)
@@ -685,7 +724,18 @@ fun CampusChargeApp() {
             }
             composable(Routes.NOTICES) {
                 Box(Modifier.padding(innerPadding)) {
-                    NoticesScreen(
+                    if (demo != null) {
+                        NoticesContent(
+                            state = demo.notices, userPrefs = displayedPrefs, openNoticeKey = noticeOpenKey,
+                            onConsumedOpenKey = { noticeOpenKey = null },
+                            onRequestSchoolLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
+                            onRefresh = {}, onMarkRead = { demoReadKeys = demoReadKeys + it },
+                            onMarkAllRead = { demoReadKeys = demoReadKeys + it },
+                            onSaveColleges = { demoColleges = it },
+                            loadBody = { demo.body(it) }, loadImage = { _, _ -> null },
+                            onBack = { closeNoticesSub() },
+                        )
+                    } else NoticesScreen(
                         repository = noticeRepo,
                         prefs = prefs,
                         onRequestSchoolLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
@@ -697,7 +747,10 @@ fun CampusChargeApp() {
             }
             composable(Routes.CARD) {
                 Box(Modifier.padding(innerPadding)) {
-                    CardScreen(
+                    if (demo != null) {
+                        CardContent(CardUiState(info = demo.card), { nav.popBackStack() }, {},
+                            { globalAuthTarget = CampusAuthTarget.EAMS })
+                    } else CardScreen(
                         repository = cardRepo,
                         onBack = { nav.popBackStack() },
                         onRequestSchoolLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
@@ -817,6 +870,9 @@ fun CampusChargeApp() {
                 globalAuthTarget = null
                 silentCampusRecovery = false
                 scope.launch {
+                    if (userPrefs.demoMode && target in setOf(CampusAuthTarget.EAMS, CampusAuthTarget.CHAOXING)) {
+                        prefs.setDemoMode(false)
+                    }
                     when (target) {
                         CampusAuthTarget.EAMS -> {
                             launch { studyRepo.refreshEams() }
@@ -850,11 +906,13 @@ fun CampusChargeApp() {
 }
 
 /** 本机是否已有真实用户偏好/缓存（冷启动判断进入「回看模式」用，`snapshot.ts:62-83` 同义）。 */
-private fun hasExistingUserData(prefs: UserPreferences): Boolean =
-    prefs.subscribedColleges.isNotEmpty() ||
-        prefs.mapCampus.isNotBlank() ||
-        prefs.weekAnchorWeek > 0 ||
-        prefs.themeMode != cn.edu.haust.campusassistant.core.datastore.ThemeMode.SYSTEM
+private suspend fun hasExistingUserData(app: cn.edu.haust.campusassistant.Campus): Boolean =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        // Partial setup choices do not count as an existing account.
+        !app.db.load("school:courses").isNullOrBlank() ||
+            !app.vault.read("dorm_power_room").isNullOrBlank() ||
+            app.campusLogin.load(cn.edu.haust.campusassistant.core.datastore.CampusAccount.SCHOOL) != null
+    }
 
 /** 打开《河科大生存指北》—— 内置 WebView 不可用时退回系统浏览器。 */
 private fun openGuide(context: android.content.Context) {

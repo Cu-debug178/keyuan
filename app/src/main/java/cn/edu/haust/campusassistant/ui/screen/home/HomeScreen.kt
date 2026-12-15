@@ -158,6 +158,8 @@ fun HomeScreen(
     onLogin: () -> Unit = {},
     /** 焦点卡空闲态「正在验证登录状态…」分支的 `props.syncMessage`（默认空串） */
     syncMessage: String = "",
+    demoMode: Boolean = false,
+    showDemoTip: Boolean = false,
     /**
      * C4：从空闲教室点教室行带来的「定位楼栋」请求（`Home.tsx:381-398` 的 focusRoom）。
      * 消费后自动收起抽屉、切到对应校区、选中该楼栋并飞过去。
@@ -889,6 +891,9 @@ fun HomeScreen(
                     groupCount = state.classes.size,
                     syncMessage = syncMessage,
                     onLogin = onLogin,
+                    beforeFocus = if (demoMode) {
+                        { HomeDemoBanner(showDemoTip, onLogin) }
+                    } else null,
                 )
 
                 // 6. 考试倒计时（Home.tsx:1237-1261）

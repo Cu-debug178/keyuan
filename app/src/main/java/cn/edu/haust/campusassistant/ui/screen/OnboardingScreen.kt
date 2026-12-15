@@ -1,857 +1,469 @@
 package cn.edu.haust.campusassistant.ui.screen
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cn.edu.haust.campusassistant.core.datastore.GlassMode
 import cn.edu.haust.campusassistant.core.datastore.ThemeMode
-import cn.edu.haust.campusassistant.core.design.component.CCPrimaryButton
-import cn.edu.haust.campusassistant.core.design.component.CCSecondaryButton
-import cn.edu.haust.campusassistant.core.design.component.CCSegmented
 import cn.edu.haust.campusassistant.core.design.component.clickableNoRipple
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
-import cn.edu.haust.campusassistant.core.design.token.CCRadius
-import cn.edu.haust.campusassistant.core.design.token.CCSpace
-import cn.edu.haust.campusassistant.feature.notices.CollegeSource
 import cn.edu.haust.campusassistant.feature.notices.NoticeRegistry
+import kotlinx.coroutines.delay
 
-/** 新手引导五步文案 —— 逐字对齐参考端 `Onboarding.tsx:24-30`（实际 5 步）。 */
-private val ONBOARDING_STEPS = listOf(
-    "你好，科小喵" to "河科大开元校区校园助手，先挑一个顺眼的外观。",
-    "开元校区，一图尽览" to "纯离线 2.5D 校园地图，点点下方胶囊查快递、澡堂与实时充电桩。",
-    "课表与学习通，一屏掌握" to "切换「日 / 周」看课表，左滑示例旧课体验一键收纳。",
-    "订阅你的学院通知" to "选好所属学院，全校与学院重要通知第一时间送达。",
-    "开启有条不紊的校园生活" to "绑定校园账号同步真实数据，也可以先用示例数据逛逛。",
+private data class OobeColors(
+    val ink: Color,
+    val muted: Color,
+    val brand: Color,
+    val ground: Color,
+    val surface: Color,
+    val border: Color,
+    val tint: Color,
 )
 
-/** 引导第 4 步默认展示的 8 个快捷学院（`Onboarding.tsx:329` 的 `QUICK_COLLEGES`）。 */
-private val QUICK_COLLEGES = listOf("jd", "cl", "dx", "rj", "tmgc", "sxy", "yxb", "wy")
+@Composable
+private fun oobeColors() = if (LocalIsDark.current) {
+    OobeColors(CCDarkColor.Ink, CCDarkColor.Grey, CCDarkColor.Iris, CCDarkColor.Ground,
+        CCDarkColor.Card, CCDarkColor.Hairline, CCDarkColor.IrisTint)
+} else {
+    OobeColors(CCColor.Ink, CCColor.Grey, CCColor.Iris, CCColor.Ground,
+        CCColor.Card, CCColor.Hairline, CCColor.IrisTint)
+}
 
-private val ONBOARDING_FEATURES = listOf(
-    Triple("电费与校园卡", "空调 / 宿舍双电费与校园卡余额一屏直查。", CCIcons.Card),
-    Triple("离线地图 + 高德直连", "98 栋建筑与生活设施离线可查，一键拉起高德 App 步行导航。", CCIcons.Map),
-    Triple("凭据本机加密", "Android Keystore 加密保存凭据，数据不经过第三方服务器。", CCIcons.Storage),
-    Triple("河科大生存指北", "内置免梯子校园百科入口，宿舍/水电/选课/体测随时翻阅。", CCIcons.Book),
-)
+private const val QQ_GROUP = "1091433495"
 
-/**
- * 新手引导 —— 1:1 移植参考端 `components/Onboarding.tsx`（535 行）。
- *
- * ## 结构（`onboarding-oobe.css`）
- * ```
- * 顶部：猫徽章 + 「科小喵」｜进度条（第 N / 5 步 + 3dp 轨道）｜「跳过」（回看为「关闭」）
- * 中部：标题 + 描述 + 当前步插图（主题三选一 / 地图胶囊演示 / 日周课表 + 左滑沙盒 / 学院选择 / 4 特性卡 + 摘要）
- * 底部：「上一步」+ 主按钮（末步「立即绑定校园账号」）/ 次按钮（末步「先用示例数据逛逛」）
- * ```
- *
- * ## 与参考端的已知差异（如实登记）
- * - 本端没有示例数据层（demo bundle），「先用示例数据逛逛」等价于「暂不进校园账号，直接进入应用」；
- *   按钮文案保留参考原文，但行为只关闭引导，不伪造课表/电费。
- * - 左滑忽略旧课沙盒只演示手势与状态（忽略/确认忽略/再试一次），不改真实课表。
- */
+/** Four-step setup, following Onboarding.tsx and onboarding-oobe.css at 2127f30. */
 @Composable
 fun OnboardingScreen(
+    step: Int,
     replayMode: Boolean,
     theme: ThemeMode,
+    campus: String,
     subscribedColleges: List<String>,
     onChangeTheme: (ThemeMode) -> Unit,
+    onChangeCampus: (String) -> Unit,
     onChangeColleges: (List<String>) -> Unit,
     onBindAccount: () -> Unit,
     onStartDemo: () -> Unit,
     onSkip: () -> Unit,
-    onStepChange: (Int) -> Unit = {},
+    onStepChange: (Int) -> Unit,
 ) {
-    val dark = LocalIsDark.current
-    // DS-17：画布渐变（`onboarding-oobe.css:793` linear-gradient(180deg, ground-top 0%, ground 44%)）
-    val (bgTop, bgRest) = cn.edu.haust.campusassistant.core.design.theme.GlassVisuals.canvasGradient(dark)
-    val bg = bgRest
-    val tint = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val brand = if (dark) CCDarkColor.Iris else CCColor.Iris
-    val card = if (dark) CCDarkColor.Card else CCColor.Card
-    val hairline = if (dark) CCDarkColor.Hairline else CCColor.Hairline
-
-    var step by remember { mutableIntStateOf(0) }
-    val total = ONBOARDING_STEPS.size
-    val current = step.coerceIn(0, total - 1)
-    val isLast = current == total - 1
-    val density = LocalDensity.current
-
-    fun go(next: Int) {
-        val clamped = next.coerceIn(0, total - 1)
-        if (clamped == step) return
-        step = clamped
-        onStepChange(clamped)
+    val current = onboardingStep(step)
+    val colors = oobeColors()
+    val haptics = LocalHaptics.current
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val cols = NoticeRegistry.COLLEGES
+    val validIds = remember(cols) { cols.map { it.id }.toSet() }
+    val selected = onboardingColleges(subscribedColleges, validIds)
+    var collegeQuery by rememberSaveable { mutableStateOf("") }
+    var groupCopied by remember { mutableStateOf(false) }
+    val nextStep by rememberUpdatedState<(Int) -> Unit> { position ->
+        val clamped = onboardingStep(position)
+        if (clamped != current) {
+            haptics.light()
+            onStepChange(clamped)
+        }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0f to bgTop,
-                        cn.edu.haust.campusassistant.core.design.theme.GlassVisuals.CANVAS_GRADIENT_STOP to bgRest,
-                        1f to bgRest,
-                    ),
-                ),
-            ),
+    LaunchedEffect(groupCopied) {
+        if (groupCopied) { delay(2400L); groupCopied = false }
+    }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().drawWithCache {
+            val wash = Brush.radialGradient(listOf(colors.tint, Color.Transparent),
+                center = Offset(size.width / 2f, size.height * .12f), radius = size.height * .56f)
+            onDrawBehind { drawRect(colors.ground); drawRect(wash) }
+        }.systemBarsPadding().semantics { contentDescription = "欢迎使用科小喵" },
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars),
-        ) {
-            // ── 顶部（`.oobe-top`）─────────────────────────────────────────
+        val gutter = (maxWidth * .05f).coerceIn(16.dp, 32.dp)
+        val width = minOf(maxWidth, 500.dp + gutter * 2)
+        val titleSize = (maxWidth.value * .062f).coerceIn(24f, 30f).sp
+        val headerGap = (maxWidth * .05f).coerceIn(14.dp, 28.dp)
+        Column(Modifier.align(Alignment.TopCenter).width(width).fillMaxHeight()) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(headerGap),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(tint),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(CCIcons.Cat, contentDescription = null, tint = brand, modifier = Modifier.size(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(32.dp).background(colors.tint, RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {
+                        Icon(CCIcons.Cat, null, Modifier.size(17.dp), tint = colors.brand)
                     }
-                    Spacer(Modifier.width(8.dp))
-                    Text("科小喵", color = ink, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                    Text("科小喵", fontSize = 14.sp, color = colors.ink, fontWeight = FontWeight.Bold)
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "第 ${current + 1} / $total 步",
-                        color = grey,
-                        fontSize = 12.sp,
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(CCRadius.Full))
-                            .background(hairline),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth((current + 1).toFloat() / total)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(CCRadius.Full))
-                                .background(brand),
-                        )
+                Column(
+                    Modifier.weight(1f).semantics { contentDescription = "第 " + (current + 1) + " 步，共 4 步" },
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Box(Modifier.fillMaxWidth().height(3.dp).background(colors.border, CircleShape)) {
+                        Box(Modifier.fillMaxWidth((current + 1f) / ONBOARDING_STEPS.size).height(3.dp).background(colors.brand, CircleShape))
                     }
+                    Text((current + 1).toString() + " / " + ONBOARDING_STEPS.size, color = colors.muted, fontSize = 12.sp)
                 }
                 Box(
-                    modifier = Modifier
-                        .size(width = 44.dp, height = 44.dp)
-                        .clickableNoRipple(onClick = onSkip),
-                    contentAlignment = Alignment.CenterEnd,
+                    Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                        .clickableNoRipple(onClick = onSkip), contentAlignment = Alignment.CenterEnd,
                 ) {
-                    Text(
-                        if (replayMode) "关闭" else "跳过",
-                        color = grey,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Text(if (replayMode) "关闭" else "跳过", fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold, color = colors.muted)
                 }
             }
 
-            // ── 中部（`.oobe-body`）：左右滑动切换 ────────────────────────
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        var dragX = 0f
+            AnimatedContent(
+                targetState = current,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+                    .pointerInput(current, density) {
+                        var dx = 0f
+                        var dy = 0f
                         detectHorizontalDragGestures(
-                            onDragEnd = {
-                                if (dragX < -48f * density.density / density.density * 1f && !isLast) {
-                                    go(current + 1)
-                                } else if (dragX > 48f && current > 0) {
-                                    go(current - 1)
-                                }
-                                dragX = 0f
+                            onDragStart = { dx = 0f; dy = 0f },
+                            onHorizontalDrag = { change, horizontal ->
+                                dx += horizontal
+                                dy += change.position.y - change.previousPosition.y
                             },
-                            onHorizontalDrag = { _, amount -> dragX += amount },
+                            onDragEnd = { nextStep(onboardingSwipe(current, dx / density, dy / density)) },
                         )
-                    }
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp, vertical = 20.dp),
-            ) {
-                AnimatedContent(
-                    targetState = current,
-                    transitionSpec = {
-                        val forward = targetState > initialState
-                        val enter = slideInHorizontally(tween(280, easing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0.75f, 0.2f, 1f))) {
-                            if (forward) 20 else -20
-                        } + fadeIn(tween(280))
-                        val exit = slideOutHorizontally(tween(220)) { if (forward) -20 else 20 } + fadeOut(tween(220))
-                        enter togetherWith exit
                     },
-                    label = "onboarding-step",
-                ) { index ->
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
+                label = "setup-step",
+            ) { shown ->
+                BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = gutter)) {
+                    val stageHeight = maxHeight
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = stageHeight)
+                            .padding(top = 8.dp, bottom = 28.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                     ) {
-                        // 标题区（`.oobe-intro`）
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            if (index == 0 || index == total - 1) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(CCRadius.Full))
-                                        .background(tint),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        if (index == total - 1) CCIcons.Check else CCIcons.Cat,
-                                        contentDescription = null,
-                                        tint = brand,
-                                        modifier = Modifier.size(24.dp),
-                                    )
-                                }
-                                Spacer(Modifier.height(12.dp))
-                            }
-                            Text(
-                                text = ONBOARDING_STEPS[index].first,
-                                color = ink,
-                                fontSize = 27.sp,
-                                fontWeight = FontWeight.Bold,
-                                lineHeight = 34.sp,
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                text = if (index == total - 1 && replayMode) {
-                                    "你的偏好已就绪，可以返回主页或切换账号。"
-                                } else {
-                                    ONBOARDING_STEPS[index].second
-                                },
-                                color = grey,
-                                fontSize = 14.5.sp,
-                                lineHeight = 21.sp,
-                            )
+                        val (title, description) = ONBOARDING_STEPS[shown]
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(title, color = colors.ink, fontSize = titleSize,
+                                lineHeight = (titleSize.value * 1.2f).sp, fontWeight = FontWeight.ExtraBold)
+                            Text(description, color = colors.muted, fontSize = 14.sp, lineHeight = 22.sp)
                         }
-
-                        when (index) {
-                            0 -> ThemePicker(theme = theme, onChange = onChangeTheme, dark = dark)
-                            1 -> MiniMapShowcase(dark = dark)
-                            2 -> StudyShowcase(dark = dark)
-                            3 -> CollegePickerStep(
-                                ids = subscribedColleges,
-                                onChange = onChangeColleges,
-                                dark = dark,
+                        when (shown) {
+                            0 -> OnboardingAppearance(theme, campus,
+                                { if (theme != it) { haptics.light(); onChangeTheme(it) } },
+                                { if (campus.ifBlank { "kaiyuan" } != it) { haptics.light(); onChangeCampus(it) } },
+                                colors)
+                            1 -> OnboardingFeatures(colors, trust = false)
+                            2 -> OnboardingColleges(
+                                query = collegeQuery,
+                                updateQuery = { collegeQuery = it },
+                                selected = selected,
+                                choose = { id ->
+                                    val next = toggleOnboardingCollege(selected, id, validIds)
+                                    if (next != selected) { haptics.light(); onChangeColleges(next) }
+                                },
+                                clear = { onChangeColleges(emptyList()) },
+                                colors = colors,
                             )
-                            else -> {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    ONBOARDING_FEATURES.forEach { (title, desc, icon) ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(CCRadius.Tile))
-                                                .background(card)
-                                                .padding(horizontal = 14.dp, vertical = 13.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(RoundedCornerShape(CCRadius.Thumb))
-                                                    .background(tint),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(icon, contentDescription = null, tint = brand, modifier = Modifier.size(18.dp))
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(title, color = ink, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
-                                                Spacer(Modifier.height(2.dp))
-                                                Text(desc, color = grey, fontSize = 12.5.sp, lineHeight = 17.sp)
-                                            }
-                                        }
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(tint)
-                                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    ) {
-                                        Text(
-                                            text = buildString {
-                                                append(ThemeMode.entries.firstOrNull { it == theme }?.label ?: ThemeMode.SYSTEM.label)
-                                                append(" · ")
-                                                val colleges = NoticeRegistry.subscribedSources(subscribedColleges)
-                                                append(if (colleges.isEmpty()) "暂未订阅学院" else colleges.joinToString("、") { it.fullName })
-                                            },
-                                            color = brand,
-                                            fontSize = 12.5.sp,
-                                        )
-                                    }
+                            3 -> OnboardingFeatures(colors, trust = true, copied = groupCopied, copyGroup = {
+                                haptics.light()
+                                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                                if (clipboard != null) {
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("科小喵 QQ 交流群", QQ_GROUP))
+                                    groupCopied = true
                                 }
-                            }
+                            })
                         }
                     }
                 }
             }
 
-            // ── 底部（`.oobe-footer`）─────────────────────────────────────
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = gutter).padding(top = 12.dp, bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (current > 0) OobeButton("上一步", { nextStep(current - 1) }, colors, primary = false, Modifier.width(88.dp))
+                if (current < ONBOARDING_STEPS.lastIndex) {
+                    OobeButton("下一步", { nextStep(current + 1) }, colors, primary = true, Modifier.weight(1f))
+                } else if (replayMode) {
+                    OobeButton("进入新版科小喵", onSkip, colors, primary = true, Modifier.weight(1f))
+                } else {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OobeButton("绑定校园账号", onBindAccount, colors, primary = true, Modifier.fillMaxWidth(), height = 44.dp)
+                        OobeButton("先用示例数据逛逛", onStartDemo, colors, primary = false, Modifier.fillMaxWidth(), height = 44.dp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OobePanel(
+    colors: OobeColors,
+    radius: Dp = 20.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(radius)
+    Column(Modifier.fillMaxWidth().background(colors.surface, shape).border(1.dp, colors.border, shape).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+}
+
+@Composable
+private fun OnboardingAppearance(
+    theme: ThemeMode,
+    campus: String,
+    chooseTheme: (ThemeMode) -> Unit,
+    chooseCampus: (String) -> Unit,
+    colors: OobeColors,
+) {
+    val themes = listOf(
+        Triple(ThemeMode.LIGHT, "浅色", CCIcons.Sun),
+        Triple(ThemeMode.DARK, "深色", CCIcons.Moon),
+        Triple(ThemeMode.SYSTEM, "跟随系统", CCIcons.Monitor),
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        OobePanel(colors) {
+            Text("外观主题", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((mode, label, icon) in themes) {
+                    val chosen = mode == theme
+                    val fg = if (chosen) colors.brand else colors.ink
+                    Column(
+                        oobeChoice(Modifier.weight(1f), chosen, true, 14.dp, colors) { chooseTheme(mode) }
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(icon, null, Modifier.size(18.dp), tint = fg)
+                        Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+            }
+        }
+        OobePanel(colors) {
+            Text("常驻校区（首页 3D 地图默认定位）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (option in ONBOARDING_CAMPUSES) {
+                    val chosen = option.id == campus.ifBlank { "kaiyuan" }
+                    val fg = if (chosen) colors.brand else colors.ink
+                    Column(
+                        oobeChoice(Modifier.weight(1f), chosen, true, 15.dp, colors) { chooseCampus(option.id) }
+                            .padding(horizontal = 12.dp, vertical = 13.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(CCIcons.Map, null, Modifier.size(16.dp), tint = fg)
+                            Text(option.label, color = fg, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(option.subtitle, color = colors.muted, fontSize = 11.5.sp, lineHeight = 16.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun oobeChoice(
+    modifier: Modifier,
+    picked: Boolean,
+    enabled: Boolean,
+    radius: Dp,
+    colors: OobeColors,
+    click: () -> Unit,
+): Modifier {
+    val shape = RoundedCornerShape(radius)
+    return modifier
+        .clip(shape)
+        .background(if (picked) lerp(colors.surface, colors.brand, .12f) else colors.ground)
+        .border(1.5.dp, if (picked) colors.brand else colors.border, shape)
+        .semantics { selected = picked; role = Role.Button }
+        .clickableNoRipple(enabled = enabled, onClick = click)
+}
+
+@Composable
+private fun OnboardingColleges(
+    query: String,
+    updateQuery: (String) -> Unit,
+    selected: List<String>,
+    choose: (String) -> Unit,
+    clear: () -> Unit,
+    colors: OobeColors,
+) {
+    val entries = remember(query) { filterOnboardingColleges(NoticeRegistry.COLLEGES, query) }
+    OobePanel(colors) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("已选 " + selected.size + " / " + ONBOARDING_COLLEGE_LIMIT + " 个学院",
+                color = colors.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            if (selected.isNotEmpty()) Text("清空", Modifier.clickableNoRipple(onClick = clear).padding(4.dp),
+                color = colors.brand, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        val box = RoundedCornerShape(12.dp)
+        BasicTextField(
+            value = query, onValueChange = updateQuery, singleLine = true,
+            modifier = Modifier.fillMaxWidth().height(38.dp).semantics { contentDescription = "搜索学院" },
+            textStyle = TextStyle(color = colors.ink, fontSize = 13.sp),
+            cursorBrush = SolidColor(colors.brand),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            decorationBox = { field ->
+                Row(Modifier.fillMaxSize().background(colors.ground, box).border(1.dp, colors.border, box)
+                    .padding(horizontal = 11.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(CCIcons.Search, null, Modifier.size(15.dp), tint = colors.muted)
+                    Box(Modifier.weight(1f)) {
+                        if (query.isEmpty()) Text("搜索学院名称（可跳过，稍后随时修改）…",
+                            color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        field()
+                    }
+                }
+            },
+        )
+        FlowRow(
+            Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()).padding(vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (entry in entries) {
+                val picked = entry.id in selected
+                val enabled = picked || selected.size < ONBOARDING_COLLEGE_LIMIT
+                Text(
+                    entry.shortName,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (picked) colors.brand else colors.ground)
+                        .border(1.dp, if (picked) colors.brand else colors.border, CircleShape)
+                        .semantics { this.selected = picked; role = Role.Button }
+                        .clickableNoRipple(enabled = enabled) { choose(entry.id) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    fontSize = 12.5.sp, fontWeight = FontWeight.Medium, lineHeight = 17.sp,
+                    color = if (picked) Color.White else colors.ink.copy(alpha = if (enabled) 1f else .4f),
+                )
+            }
+        }
+    }
+}
+
+private enum class OobeTone(val light: Long, val dark: Long, val glow: Long) {
+    Indigo(0xFF4F46E5, 0xFFA5B4FC, 0xFF818CF8),
+    Teal(0xFF0D9488, 0xFF5EEAD4, 0xFF2DD4BF),
+    Sky(0xFF0284C7, 0xFF7DD3FC, 0xFF38BDF8),
+    Amber(0xFFD97706, 0xFFFCD34D, 0xFFFBBF24),
+}
+
+@Composable
+private fun OnboardingFeatures(colors: OobeColors, trust: Boolean, copied: Boolean = false, copyGroup: () -> Unit = {}) {
+    val descriptions = if (trust) ONBOARDING_TRUST else CORE_CARDS
+    val icons = if (trust) listOf(CCIcons.Storage, CCIcons.Card, CCIcons.Sparkles)
+        else listOf(CCIcons.Map, CCIcons.Bolt, CCIcons.Book, CCIcons.Bell)
+    val tones = if (trust) List(3) { OobeTone.Indigo } else OobeTone.entries
+    val shape = RoundedCornerShape(18.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        descriptions.forEachIndexed { index, item ->
+            Row(Modifier.fillMaxWidth().background(colors.surface, shape).border(1.dp, colors.border, shape).padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                OobeFeatureIcon(icons[index], tones[index])
+                OobeFeatureCopy(item, colors)
+            }
+        }
+        if (trust) {
+            val amber = Color(0xFFF59E0B)
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().background(lerp(colors.surface, amber, .08f), shape)
+                    .border(1.dp, lerp(colors.border, amber, .24f), shape).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    if (current > 0) {
-                        Box(
-                            modifier = Modifier
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(CCRadius.Full))
-                                .clickableNoRipple { go(current - 1) }
-                                .padding(horizontal = 14.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(CCIcons.Left, contentDescription = null, tint = grey, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("上一步", color = grey, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                    CCPrimaryButton(
-                        text = if (isLast) {
-                            if (replayMode) "去登录 / 切换账号" else "立即绑定校园账号"
-                        } else {
-                            "下一步"
-                        },
-                        onClick = {
-                            if (isLast) onBindAccount() else go(current + 1)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OobeFeatureIcon(CCIcons.Heart, OobeTone.Amber)
+                    OobeFeatureCopy(OnboardingFeature("致谢所有赞助支持与社区贡献者",
+                        "感谢每一位赞赏支持科小喵的同学，也欢迎加入交流群反馈建议与新需求。"), colors)
                 }
-                if (isLast) {
-                    CCSecondaryButton(
-                        text = if (replayMode) "返回主页" else "先用示例数据逛逛",
-                        onClick = onStartDemo,
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ══════════════════════════════════════════════════════════════════════════
-//  各步插图
-// ══════════════════════════════════════════════════════════════════════════
-
-@Composable
-private fun ThemePicker(theme: ThemeMode, onChange: (ThemeMode) -> Unit, dark: Boolean) {
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val card = if (dark) CCDarkColor.Card else CCColor.Card
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        ThemeMode.entries.forEach { mode ->
-            val selected = theme == mode
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(CCRadius.Tile))
-                    .background(card)
-                    .border(
-                        1.dp,
-                        if (selected) (if (dark) CCDarkColor.Iris else CCColor.Iris) else Color.Transparent,
-                        RoundedCornerShape(CCRadius.Tile),
-                    )
-                    .clickableNoRipple { onChange(mode) }
-                    .padding(vertical = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 44.dp, height = 72.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(
-                            when (mode) {
-                                ThemeMode.LIGHT -> Color(0xFFF4F6FA)
-                                ThemeMode.DARK -> Color(0xFF101014)
-                                ThemeMode.SYSTEM -> Color(0xFF9AA2B2)
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        repeat(4) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(
-                                        when (mode) {
-                                            ThemeMode.LIGHT -> Color(0xFFE0E5EE)
-                                            ThemeMode.DARK -> Color(0xFF2A2A33)
-                                            ThemeMode.SYSTEM -> Color(0xFFE8ECF3)
-                                        },
-                                    ),
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = when (mode) {
-                            ThemeMode.LIGHT -> CCIcons.Sun
-                            ThemeMode.DARK -> CCIcons.Moon
-                            ThemeMode.SYSTEM -> CCIcons.Monitor
-                        },
-                        contentDescription = null,
-                        tint = if (selected) (if (dark) CCDarkColor.Iris else CCColor.Iris) else grey,
-                        modifier = Modifier.size(13.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        mode.label,
-                        color = if (selected) ink else grey,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MiniMapShowcase(dark: Boolean) {
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val card = if (dark) CCDarkColor.Card else CCColor.Card
-    var active by remember { mutableStateOf(0) }
-    val demos = listOf(
-        Triple("快递", "乾园商业街快递点", "圆通 · 中通 · 韵达 · 京东 · 顺丰"),
-        Triple("澡堂", "乾园浴池 / 嘉园浴池", "营业 10:00–21:00 · 可自带吹风机"),
-        Triple("充电桩", "开元实时充电桩", "嘉园 · 菁园 · 乾园空闲桩数实时同步"),
-    )
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(CCRadius.Card))
-            .background(card)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(156.dp)
-                .clip(RoundedCornerShape(CCRadius.Picture))
-                .background(Color(0xFFEEF2F6)),
-        ) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(46.dp)
-                    .background(Color(0xFFD3EBD8)),
-            )
-            Box(
-                Modifier
-                    .align(Alignment.Center)
-                    .size(54.dp)
-                    .clip(RoundedCornerShape(CCRadius.Full))
-                    .background(Color(0xFF9BD1F7)),
-            )
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = 16.dp, start = 18.dp)
-                    .fillMaxWidth(0.55f)
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(CCRadius.Full))
-                    .background(Color.White),
-            )
-            Row(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 34.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xCCFFFFFF))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(CCIcons.Pin, contentDescription = null, tint = if (dark) CCDarkColor.Iris else CCColor.Iris, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(5.dp))
-                Column {
-                    Text(demos[active].second, color = ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Text(demos[active].third, color = grey, fontSize = 10.5.sp, maxLines = 1)
-                }
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            demos.forEachIndexed { idx, item ->
-                val selected = idx == active
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(if (selected) (if (dark) CCDarkColor.IrisTint else CCColor.IrisTint) else Color.Transparent)
-                        .border(
-                            1.dp,
-                            if (selected) (if (dark) CCDarkColor.Iris else CCColor.Iris) else (if (dark) CCDarkColor.Hairline else CCColor.Hairline),
-                            RoundedCornerShape(CCRadius.Full),
-                        )
-                        .clickableNoRipple { active = idx }
-                        .padding(vertical = 7.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        item.first,
-                        color = if (selected) (if (dark) CCDarkColor.Iris else CCColor.Iris) else grey,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-        }
-        Text(
-            "底部上滑即可 120fps 拉出全屏首页卡片，支持实时 GPS 与高德 App 直连导航",
-            color = grey,
-            fontSize = 11.5.sp,
-            lineHeight = 16.sp,
-        )
-    }
-}
-
-@Composable
-private fun StudyShowcase(dark: Boolean) {
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val card = if (dark) CCDarkColor.Card else CCColor.Card
-    var view by remember { mutableStateOf("日") }
-    var phase by remember { mutableStateOf(0) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(CCRadius.Card))
-            .background(card)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(CCIcons.Calendar, contentDescription = null, tint = grey, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("课程表", color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(Modifier.weight(1f))
-            CCSegmented(
-                options = listOf("日" to "日", "周" to "周"),
-                selected = view,
-                onSelect = { view = it },
-                modifier = Modifier.width(120.dp),
-                size = cn.edu.haust.campusassistant.core.design.component.CCSegmentSize.Sm,
-            )
-        }
-        if (view == "日") {
-            listOf(
-                Triple("08:00", "高等数学", "公教 1-203"),
-                Triple("10:15", "大学英语", "公教 2-305"),
-                Triple("14:30", "程序设计", "实验楼 402"),
-            ).forEachIndexed { idx, item ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(item.first, color = grey, fontSize = 12.sp, modifier = Modifier.width(48.dp))
-                    Box(
-                        Modifier
-                            .size(7.dp)
-                            .clip(RoundedCornerShape(CCRadius.Full))
-                            .background(if (idx == 0) (if (dark) CCDarkColor.Iris else CCColor.Iris) else grey),
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Column {
-                        Text(item.second, color = ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text(item.third, color = grey, fontSize = 11.5.sp)
-                    }
-                    if (idx == 0) {
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "上课中",
-                            color = if (dark) CCDarkColor.Iris else CCColor.Iris,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
-        } else {
-            val week = listOf(
-                "周一" to listOf("高数", "", "英语"),
-                "周二" to listOf("高数", "英语", "程序设计"),
-                "周三" to listOf("", "线代", "体育"),
-                "周四" to listOf("英语", "高数", ""),
-                "周五" to listOf("线代", "", "程序设计"),
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                week.forEach { (day, courses) ->
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(day, color = grey, fontSize = 10.5.sp)
-                        courses.forEach { c ->
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(22.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(if (c.isEmpty()) Color.Transparent else (if (dark) CCDarkColor.Chip else CCColor.Chip)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (c.isNotEmpty()) Text(c, color = ink, fontSize = 9.5.sp, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // 左滑忽略沙盒（只演示手势与三态，不改真实课表）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("2025-2026-1", color = grey, fontSize = 10.5.sp)
-                Text("大学英语（上）", color = ink, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(CCRadius.Full))
-                    .background(if (phase == 2) (if (dark) CCDarkColor.Iris else CCColor.Iris) else Color.Transparent)
-                    .border(1.dp, if (dark) CCDarkColor.Outline else CCColor.Outline, RoundedCornerShape(CCRadius.Full))
-                    .clickableNoRipple { if (phase < 2) phase += 1 },
-            ) {
-                Text(
-                    text = when (phase) {
-                        0 -> "忽略 ›"
-                        1 -> "确认忽略"
-                        else -> "已忽略"
-                    },
-                    color = if (phase == 2) Color.White else grey,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                OobeButton(
+                    if (copied) "已复制 QQ 群号 " + QQ_GROUP else "一键复制 QQ 交流群：" + QQ_GROUP,
+                    copyGroup, colors, primary = false, Modifier.fillMaxWidth(), height = 36.dp, icon = CCIcons.Copy,
                 )
             }
         }
-        Text(
-            text = when (phase) {
-                0 -> "← 向左滑动试试忽略"
-                1 -> "点「忽略」继续"
-                else -> "太棒了！你已掌握快速忽略旧学期课程"
-            },
-            color = if (phase == 2) (if (dark) CCDarkColor.Iris else CCColor.Iris) else grey,
-            fontSize = 11.5.sp,
-        )
     }
 }
 
 @Composable
-private fun CollegePickerStep(
-    ids: List<String>,
-    onChange: (List<String>) -> Unit,
-    dark: Boolean,
+private fun OobeFeatureIcon(icon: ImageVector, tone: OobeTone) {
+    val dark = LocalIsDark.current
+    val color = Color(if (dark) tone.dark else tone.light)
+    val tint = Color(if (dark) tone.glow else tone.light).copy(alpha = if (dark) .20f else .14f)
+    Box(Modifier.size(38.dp).background(tint, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(19.dp), tint = color)
+    }
+}
+
+@Composable
+private fun OobeFeatureCopy(item: OnboardingFeature, colors: OobeColors) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(item.title, fontSize = 14.5.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold, color = colors.ink)
+        Text(item.description, fontSize = 12.5.sp, lineHeight = 19.sp, color = colors.muted)
+    }
+}
+
+@Composable
+private fun OobeButton(
+    label: String,
+    click: () -> Unit,
+    colors: OobeColors,
+    primary: Boolean,
+    modifier: Modifier = Modifier,
+    height: Dp = 46.dp,
+    icon: ImageVector? = null,
 ) {
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val card = if (dark) CCDarkColor.Card else CCColor.Card
-    val accent = if (dark) CCDarkColor.Iris else CCColor.Iris
-    var search by remember { mutableStateOf("") }
-    var showAll by remember { mutableStateOf(false) }
-    val query = search.trim().lowercase()
-    val matching: List<CollegeSource> = NoticeRegistry.COLLEGES.filter { c ->
-        if (query.isNotEmpty()) {
-            listOf(c.id, c.shortName, c.fullName, c.group).any { it.lowercase().contains(query) }
-        } else {
-            showAll || c.id in ids || c.id in QUICK_COLLEGES
-        }
-    }
-    val full = ids.size >= NoticeRegistry.MAX_SUBSCRIBED_COLLEGES
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(CCRadius.Card))
-            .background(card)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    val fg = if (primary) Color.White else colors.muted
+    Row(
+        modifier.height(height).clip(CircleShape)
+            .background(if (primary) colors.brand else colors.surface)
+            .border(1.dp, if (primary) colors.brand else colors.border, CircleShape)
+            .semantics { role = Role.Button }.clickableNoRipple(onClick = click).padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp)
-                .clip(RoundedCornerShape(CCRadius.Full))
-                .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(CCIcons.Search, contentDescription = null, tint = grey, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(8.dp))
-            BasicTextField(
-                value = search,
-                onValueChange = { search = it },
-                singleLine = true,
-                textStyle = TextStyle(color = ink, fontSize = 13.sp),
-                cursorBrush = SolidColor(accent),
-                modifier = Modifier.weight(1f),
-                decorationBox = { inner ->
-                    if (search.isEmpty()) Text("搜索学院名称", color = grey, fontSize = 13.sp)
-                    inner()
-                },
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (query.isEmpty()) {
-                Text(
-                    if (showAll) "收起学院" else "查看全部学院",
-                    color = accent,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.clickableNoRipple { showAll = !showAll },
-                )
-            }
-            Spacer(Modifier.weight(1f))
-            Text("已选 ${ids.size} / ${NoticeRegistry.MAX_SUBSCRIBED_COLLEGES}", color = grey, fontSize = 12.sp)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            matching.chunked(2).forEach { line ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    line.forEach { college ->
-                        val selected = college.id in ids
-                        val enabled = selected || !full
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(CCRadius.Full))
-                                .background(if (selected) (if (dark) CCDarkColor.IrisTint else CCColor.IrisTint) else Color.Transparent)
-                                .border(
-                                    1.dp,
-                                    if (selected) accent else (if (dark) CCDarkColor.Hairline else CCColor.Hairline),
-                                    RoundedCornerShape(CCRadius.Full),
-                                )
-                                .then(if (enabled) Modifier.clickableNoRipple {
-                                    onChange(if (selected) ids - college.id else ids + college.id)
-                                } else Modifier)
-                                .padding(horizontal = 9.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (selected) {
-                                Icon(CCIcons.Check, contentDescription = null, tint = accent, modifier = Modifier.size(12.dp))
-                                Spacer(Modifier.width(4.dp))
-                            }
-                            Text(
-                                college.shortName,
-                                color = if (selected) accent else ink.copy(alpha = if (enabled) 1f else 0.45f),
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                    if (line.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-            if (matching.isEmpty()) {
-                Text("没有匹配的学院，换个关键词试试。", color = grey, fontSize = 12.5.sp)
-            }
-        }
+        icon?.let { Icon(it, null, Modifier.size(15.dp), tint = fg) }
+        Text(label, color = fg, fontSize = if (icon == null) 14.5.sp else 13.sp,
+            fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

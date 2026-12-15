@@ -169,8 +169,12 @@ fun StudyScreen(
     onLocateBuilding: ((String) -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     onOpenSection: ((StudyTab) -> Unit)? = null,
+    demoState: StudyUiState? = null,
+    onDemoLogin: ((CampusAuthTarget) -> Unit)? = null,
 ) {
-    val state by repository.state.collectAsState()
+    val liveState by repository.state.collectAsState()
+    val state = demoState ?: liveState
+    val demo = demoState != null
     val userPrefs by prefs.preferences.collectAsState(initial = UserPreferences())
     val scope = rememberCoroutineScope()
     val dark = LocalIsDark.current
@@ -180,6 +184,13 @@ fun StudyScreen(
 
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var authDialog by remember { mutableStateOf<CampusAuthTarget?>(null) }
+    fun login(target: CampusAuthTarget) {
+        if (demo) onDemoLogin?.invoke(target) else authDialog = target
+    }
+    fun refresh() {
+        if (demo) android.widget.Toast.makeText(appContext, "当前为演示模式，登录校园账号后可同步实时数据", android.widget.Toast.LENGTH_SHORT).show()
+        else scope.launch { if (activeTab == StudyTab.CHAOXING) repository.refreshChaoxing() else repository.refreshEams() }
+    }
     var classroomSubtitle by remember { mutableStateOf("自习空教室查询") }
     var classroomRefreshTick by remember { mutableIntStateOf(0) }
     // 课表页头副标题「M/D – M/D · 本周」（由 ScheduleTabContent 回传，`Schedule.tsx:211-214`）
@@ -193,19 +204,19 @@ fun StudyScreen(
     var chaoxingSettingsOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        repository.loadCache()
+        if (!demo) repository.loadCache()
     }
 
     // D11：进入「学习」页自动刷新（60 秒节流；考试安全模式内仓库直接跳过）
     LaunchedEffect(activeTab) {
-        if (activeTab == StudyTab.CHAOXING) {
+        if (!demo && activeTab == StudyTab.CHAOXING) {
             repository.refreshChaoxingIfStale()
         }
     }
 
     // 从首页「查空教室」带校区进入：若当前字典不是该校区，按目标校区重新加载（`App.tsx:2311-2313`）
     LaunchedEffect(initialCampus) {
-        if (initialCampus.isBlank()) return@LaunchedEffect
+        if (demo || initialCampus.isBlank()) return@LaunchedEffect
         val meta = repository.state.value.classroomMeta
         if (meta == null || !meta.campus.contains(initialCampus)) {
             repository.loadClassroomMeta(initialCampus)
@@ -230,7 +241,8 @@ fun StudyScreen(
             else -> state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } }
         }
         val refreshHeader: () -> Unit = {
-            if (activeTab == StudyTab.CLASSROOMS) {
+            if (demo) refresh()
+            else if (activeTab == StudyTab.CLASSROOMS) {
                 val meta = repository.state.value.classroomMeta
                 // C7：有 meta 时只重拉当天教室，不重置楼栋（`Classrooms.tsx:254-257`）
                 if (meta == null) scope.launch { repository.loadClassroomMeta(initialCampus) }
@@ -328,8 +340,8 @@ fun StudyScreen(
             StudyTab.SCHEDULE -> ScheduleTabContent(
                 state = state,
                 userPrefs = userPrefs,
-                onLogin = { authDialog = CampusAuthTarget.EAMS },
-                onRefresh = { scope.launch { repository.refreshEams() } },
+                onLogin = { login(CampusAuthTarget.EAMS) },
+                onRefresh = ::refresh,
                 onLocateBuilding = onLocateBuilding,
                 viewMode = scheduleViewMode,
                 onViewModeChange = { v ->
@@ -337,20 +349,22 @@ fun StudyScreen(
                     scope.launch { prefs.setScheduleViewMode(v) }
                 },
                 onSubtitleChange = { scheduleSubtitle = it },
-                onPersistWeekendPref = { prefs.setScheduleWeekendPref(it) },
-                onPersistWeekAnchor = { week, monday -> prefs.setWeekAnchor(week, monday) },
+                onPersistWeekendPref = { if (!demo) prefs.setScheduleWeekendPref(it) },
+                onPersistWeekAnchor = { week, monday -> if (!demo) prefs.setWeekAnchor(week, monday) },
             )
             StudyTab.EXAMS -> ExamsTabContent(
                 state = state,
-                onLogin = { authDialog = CampusAuthTarget.EAMS },
-                onRefresh = { scope.launch { repository.refreshEams() } },
+                onLogin = { login(CampusAuthTarget.EAMS) },
+                onRefresh = ::refresh,
             )
-            StudyTab.CLASSROOMS -> ClassroomsTabContent(
+            StudyTab.CLASSROOMS -> if (demo) {
+                AuthBannerCard("登录校园账号后查询自习空教室", "去登录") { login(CampusAuthTarget.CLASSROOM) }
+            } else ClassroomsTabContent(
                 state = state,
                 repository = repository,
                 initialCampus = initialCampus,
                 initialBuilding = initialBuilding,
-                onLogin = { authDialog = CampusAuthTarget.CLASSROOM },
+                onLogin = { login(CampusAuthTarget.CLASSROOM) },
                 onLocateBuilding = onLocateBuilding,
                 onSubtitleChange = { classroomSubtitle = it },
                 refreshTick = classroomRefreshTick,
@@ -362,9 +376,10 @@ fun StudyScreen(
                 cookieJar = cookieJar,
                 settingsOpen = chaoxingSettingsOpen,
                 onSettingsOpenChange = { chaoxingSettingsOpen = it },
-                onLogin = { authDialog = CampusAuthTarget.CHAOXING },
-                onRefresh = { scope.launch { repository.refreshChaoxing() } },
+                onLogin = { login(CampusAuthTarget.CHAOXING) },
+                onRefresh = ::refresh,
                 repository = repository,
+                demo = demo,
             )
         }
     }
@@ -2553,6 +2568,7 @@ private fun ChaoxingTabContent(
     onLogin: () -> Unit,
     onRefresh: () -> Unit,
     repository: StudyRepository,
+    demo: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -2561,7 +2577,7 @@ private fun ChaoxingTabContent(
 
     DashboardPanel(
         state = state,
-        userPrefs = userPrefs,
+        userPrefs = if (demo) userPrefs.copy(chaoxingDownloadHistory = emptyList()) else userPrefs,
         loading = state.chaoxingBusy,
         settingsOpen = settingsOpen,
         onSettingsOpenChange = onSettingsOpenChange,
@@ -2570,6 +2586,7 @@ private fun ChaoxingTabContent(
         onOpenItem = { url, title, downloadSubDir ->
             // D3 + 考试安全模式拦截（`App.tsx:1916-1929`）
             when {
+                demo -> android.widget.Toast.makeText(context, "演示模式示例条目，登录学习通后可直接打开原任务页", android.widget.Toast.LENGTH_SHORT).show()
                 url.isBlank() -> Unit
                 userPrefs.chaoxingExamSafeMode -> {
                     android.widget.Toast.makeText(
@@ -2589,7 +2606,8 @@ private fun ChaoxingTabContent(
             }
         },
         onLaunchApp = { launchChaoxingApp(context) },
-        onToggleExamSafeMode = { enabled ->
+        onToggleExamSafeMode = safeMode@{ enabled ->
+            if (demo) return@safeMode
             scope.launch {
                 repository.setExamSafeMode(enabled)
                 android.widget.Toast.makeText(
@@ -2599,9 +2617,10 @@ private fun ChaoxingTabContent(
                 ).show()
             }
         },
-        onToggleManualDone = { key -> scope.launch { prefs.toggleManualDoneTodo(key) } },
-        onRemoveManualDone = { key -> scope.launch { prefs.removeManualDoneTodo(key) } },
-        onSettingsChanged = { next ->
+        onToggleManualDone = { key -> if (!demo) scope.launch { prefs.toggleManualDoneTodo(key) } },
+        onRemoveManualDone = { key -> if (!demo) scope.launch { prefs.removeManualDoneTodo(key) } },
+        onSettingsChanged = settings@{ next ->
+            if (demo) return@settings
             scope.launch {
                 prefs.setIgnoredChaoxingCourses(next.ignoredCourses)
                 prefs.setChaoxingAutoLoadActivities(next.autoLoadActivities)
@@ -2626,10 +2645,10 @@ private fun ChaoxingTabContent(
                 android.widget.Toast.makeText(context, "未找到可打开该文件的应用", android.widget.Toast.LENGTH_SHORT).show()
             }
         },
-        onLogout = { scope.launch { repository.logoutChaoxing() } },
-        onLoadCourses = { scope.launch { repository.loadChaoxingCourses() } },
-        onLoadActivities = { force -> scope.launch { repository.refreshChaoxingActivities(force) } },
-        onLoadProgress = { force -> scope.launch { repository.refreshChaoxingProgress(force) } },
+        onLogout = { if (!demo) scope.launch { repository.logoutChaoxing() } },
+        onLoadCourses = { if (!demo) scope.launch { repository.loadChaoxingCourses() } },
+        onLoadActivities = { force -> if (!demo) scope.launch { repository.refreshChaoxingActivities(force) } },
+        onLoadProgress = { force -> if (!demo) scope.launch { repository.refreshChaoxingProgress(force) } },
     )
 
     materialCourse?.let { course ->

@@ -176,6 +176,7 @@ fun HomeSheetHeaderAndFocus(
     groupCount: Int = 0,
     syncMessage: String = "",
     onLogin: () -> Unit = {},
+    beforeFocus: (@Composable () -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
@@ -275,6 +276,7 @@ fun HomeSheetHeaderAndFocus(
         }
 
         // ── 焦点卡 ────────────────────────────────────────────────────
+        beforeFocus?.invoke()
         if (focus != null) {
             val live = focus.phase == HomeFocusPhase.CURRENT
             FocusCard(
