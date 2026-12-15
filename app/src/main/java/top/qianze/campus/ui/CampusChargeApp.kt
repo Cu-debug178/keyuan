@@ -124,6 +124,10 @@ fun CampusChargeApp() {
     val studyRepo = application.study
     val noticeRepo = application.notices
     val cardRepo = application.card
+    val dormPower = application.dormPower
+    val dormState by dormPower.state.collectAsState()
+    var powerPanel by remember { mutableStateOf<top.qianze.campus.ui.screen.home.HomePowerTab?>(null) }
+    var powerLoginEpoch by remember { mutableIntStateOf(0) }
     val prefs = application.prefs
     val scope = rememberCoroutineScope()
 
@@ -261,6 +265,7 @@ fun CampusChargeApp() {
         launch { studyRepo.loadCache() }
         launch { noticeRepo.loadCached() }
         launch { cardRepo.loadCached() }
+        launch { dormPower.restore(); dormPower.refresh() }
         launch { application.chargeStore.restoreSnapshot() }
         launch {
             reminders.sync()
@@ -516,12 +521,23 @@ fun CampusChargeApp() {
                         notices = noticesState,
                         prefs = userPrefs,
                         card = cardState.info,
-                    ),
+                    ).copy(dorm = dormState.reading?.let { value ->
+                        val stamp = java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(value.syncedAt))
+                        top.qianze.campus.ui.screen.home.HomePowerReading(
+                            "宿舍电费", value.title, value.remaining, "度",
+                            if (dormState.error == null) "更新于 " + stamp else "上次读数 · " + stamp,
+                            usedKwh = value.used,
+                        )
+                    }),
+                    onPowerSettings = { powerPanel = it },
+                    dormRoomLabel = dormState.room?.label,
+                    dormPowerHint = if (dormState.refreshing) "正在查询电量…" else dormState.error,
                     refresh = {
                         scope.launch {
                             launch { charging.refresh() }
                             launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
                             launch { cardRepo.refresh() }
+                            launch { dormPower.refresh() }
                         }
                     },
                     study = {
@@ -685,6 +701,18 @@ fun CampusChargeApp() {
 
     }
 
+    when (powerPanel) {
+        top.qianze.campus.ui.screen.home.HomePowerTab.AIRCON ->
+            top.qianze.campus.ui.screen.AirconServiceDialog { powerPanel = null }
+        top.qianze.campus.ui.screen.home.HomePowerTab.DORM ->
+            top.qianze.campus.ui.screen.DormBindingDialog(
+                dormPower, powerLoginEpoch,
+                onLogin = { globalAuthTarget = CampusAuthTarget.DORM_POWER },
+                onDismiss = { powerPanel = null },
+            )
+        null -> Unit
+    }
+
     globalAuthTarget?.let { target ->
         CampusWebAuthDialog(
             target = target,
@@ -707,6 +735,10 @@ fun CampusChargeApp() {
                             studyRepo.loadClassroomMeta()
                         }
                         CampusAuthTarget.CHAOXING -> studyRepo.refreshChaoxing()
+                        CampusAuthTarget.DORM_POWER -> {
+                            dormPower.sessionChanged()
+                            powerLoginEpoch += 1
+                        }
                     }
                 }
             },

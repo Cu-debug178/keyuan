@@ -104,6 +104,8 @@ fun HomeServices(
     onOpenClassrooms: (() -> Unit)?,
     onOpenGuide: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    dormRoomLabel: String? = null,
+    dormPowerHint: String? = null,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         CCSectionRow(title = "校园服务")
@@ -116,6 +118,8 @@ fun HomeServices(
             hasDormSupport = hasDormSupport,
             aircon = aircon,
             dorm = dorm,
+            dormRoomLabel = dormRoomLabel,
+            dormPowerHint = dormPowerHint,
             onBind = { if (powerTab == HomePowerTab.DORM) onBindDormRoom() else onBindRoom() },
         )
 
@@ -188,6 +192,8 @@ private fun PowerCard(
     hasDormSupport: Boolean,
     aircon: HomePowerReading?,
     dorm: HomePowerReading?,
+    dormRoomLabel: String?,
+    dormPowerHint: String?,
     onBind: () -> Unit,
 ) {
     val dark = LocalIsDark.current
@@ -313,7 +319,7 @@ private fun PowerCard(
                 Spacer(Modifier.weight(1f))
                 // `.power-room`：13sp，渐变卡上 opacity .92
                 Text(
-                    text = reading?.room ?: "未绑定宿舍",
+                    text = reading?.room ?: (if (isDorm) dormRoomLabel else null) ?: "未绑定宿舍",
                     color = onCardSecondary,
                     fontSize = 13.sp,
                     maxLines = 1,
@@ -334,7 +340,11 @@ private fun PowerCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "绑定宿舍，随时查看剩余${if (isDorm) "照明" else "空调"}电量",
+                        text = when {
+                            !isDorm -> "在「我i科大」查看空调电量"
+                            dormRoomLabel == null -> "绑定宿舍，随时查看剩余照明电量"
+                            else -> dormPowerHint ?: "已绑定宿舍 · 刷新电量"
+                        },
                         color = onCard,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,

@@ -163,6 +163,9 @@ fun HomeScreen(
      * 生产调用方不传，行为与之前完全一致。
      */
     previewState: HomePreviewState? = null,
+    onPowerSettings: ((HomePowerTab) -> Unit)? = null,
+    dormRoomLabel: String? = null,
+    dormPowerHint: String? = null,
 ) {
     val context = LocalContext.current
     val dark = LocalIsDark.current
@@ -898,8 +901,10 @@ fun HomeScreen(
                     hasDormSupport = true,
                     aircon = state.aircon,
                     dorm = state.dorm,
-                    onBindRoom = { study() },
-                    onBindDormRoom = { study() },
+                    onBindRoom = { onPowerSettings?.invoke(HomePowerTab.AIRCON) },
+                    onBindDormRoom = { onPowerSettings?.invoke(HomePowerTab.DORM) },
+                    dormRoomLabel = dormRoomLabel,
+                    dormPowerHint = dormPowerHint,
                     chargerFree = state.chargerFree,
                     chargerTotal = state.chargerTotal,
                     chargerStale = state.chargerStale,

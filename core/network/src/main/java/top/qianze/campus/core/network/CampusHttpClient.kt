@@ -16,6 +16,8 @@ import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Request
 import okhttp3.Response
 import java.net.ProtocolException
@@ -262,6 +264,11 @@ class CampusHttpClient internal constructor(
             }
             response.body!!.byteStream().use { stream -> write(mime, stream) }
         }
+    }
+
+    fun postJson(rawUrl: String, json: String, headers: Map<String, String> = emptyMap()): CampusHttpResponse {
+        val request = request(rawUrl, headers).post(json.toRequestBody("application/json".toMediaType())).build()
+        return follow(request, client).use { it.metadata(it.body?.string().orEmpty()) }
     }
 
     fun postForm(

@@ -40,6 +40,7 @@ enum class CampusAuthTarget(val title: String, val startUrl: String) {
     EAMS("教务账号登录", EamsParser.CAS_LOGIN_URL),
     CLASSROOM("空闲教室认证", ClassroomParser.H5_URL),
     CHAOXING("登录学习通", ChaoxingParser.LOGIN_URL),
+    DORM_POWER("统一支付平台登录", "https://cas.haust.edu.cn/cas/login?service=https%3A%2F%2Fcwpay.haust.edu.cn%2Fxysf%2FCasLogin.aspx"),
 }
 
 private const val CX_SMS_URL = "https://passport2.chaoxing.com/login?loginType=2&newversion=true&fid=&refer=https%3A%2F%2Fi.chaoxing.com"
@@ -117,6 +118,7 @@ fun CampusWebAuthDialog(
                 add("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/")
                 add("https://cas-haust-edu-cn-s.haust.edu.cn/cas/")
                 add("https://cas.haust.edu.cn/cas/")
+                add("https://cwpay.haust.edu.cn/xysf/")
             }
         }
         urls.filter(String::isNotBlank).forEach { url -> cookieJar.importHeader(url, cookies.getCookie(url)) }
@@ -157,13 +159,20 @@ fun CampusWebAuthDialog(
                         return@LaunchedEffect
                     }
                 }
+            } else if (target == CampusAuthTarget.DORM_POWER && address.toHttpUrlOrNull()?.let {
+                    it.host == "cwpay.haust.edu.cn" && it.encodedPath.startsWith("/xysf/") &&
+                        !it.encodedPath.contains("login", ignoreCase = true)
+                } == true && !flag("password")
+            ) {
+                verified(web)
+                return@LaunchedEffect
             } else if (cx && CampusAuthPolicy.chaoxingHome(address) && !flag("password")) {
                 val cookies = CampusWebSession.cookiesFor(web).getCookie(address).orEmpty()
                 if (Regex("(?:^|;\\s*)(?:_uid|UID|uf|vc3)=").containsMatchIn(cookies)) {
                     verified(web)
                     return@LaunchedEffect
                 }
-            } else if (!cx && CampusAuthPolicy.schoolHome(address) && flag("school") && !flag("password")) {
+            } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.schoolHome(address) && flag("school") && !flag("password")) {
                 verified(web)
                 return@LaunchedEffect
             }
