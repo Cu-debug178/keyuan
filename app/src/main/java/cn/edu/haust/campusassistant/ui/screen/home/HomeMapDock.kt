@@ -1,0 +1,820 @@
+package cn.edu.haust.campusassistant.ui.screen.home
+
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.edu.haust.campusassistant.core.common.ChargeCore
+import cn.edu.haust.campusassistant.core.design.component.CCCard
+import cn.edu.haust.campusassistant.core.design.component.CCPill
+import cn.edu.haust.campusassistant.core.design.component.CCPillTone
+import cn.edu.haust.campusassistant.core.design.component.CCTextButton
+import cn.edu.haust.campusassistant.core.design.component.clickablePressable
+import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
+import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.token.CCColor
+import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
+import cn.edu.haust.campusassistant.core.design.token.CCMotion
+import cn.edu.haust.campusassistant.core.design.token.CCRadius
+import cn.edu.haust.campusassistant.core.design.token.CCShadow
+import cn.edu.haust.campusassistant.core.design.token.CCSpace
+
+/**
+ * 地图态底部浮层 —— 对应 `Home.tsx:852-1069`，逐段翻译。
+ *
+ * ## 两种形态
+ * 1. **选中了建筑**（`Home.tsx:860-938`）：一张白卡，含分类胶囊、名称、说明、
+ *    今日在这栋楼的课、四个动作按钮（高德导航 / 百度导航 / 打开课表 / 查空教室）
+ * 2. **未选中**（`Home.tsx:942-1066`）：右侧三枚「原位变形胶囊」——快递 / 澡堂 / 充电桩
+ *
+ * ## 三枚胶囊的真实行为（`Home.tsx:946-1017` + `app.css:3690-3760`）
+ * ```
+ * 收起态：min-width:max-content; height:40px; 圆角 999px; 白底;
+ *         边框 1px rgba(15,23,42,.08);
+ *         投影 0 6px 20px rgba(24,30,56,.15), 0 1.5px 4px rgba(24,30,56,.07)
+ *         内容：[图标 20dp 圆底] 标签 [徽标]
+ * 展开态：width:100%; height:46px; 投影加深到 0 10px 28px rgba(24,30,56,.20)
+ *         内容：[← 返回] [横向滚动的选项 chip...]
+ * 其他被挤开：height:0; opacity:0（`.is-away`）
+ * 过渡：  width 300ms / height 260ms / opacity 200ms，曲线 var(--ik-spring)
+ * ```
+ */
+@Composable
+fun HomeMapDock(
+    selectedPlace: HomeMapPlace?,
+    focusHint: String,
+    todayClassesAtSelected: List<HomeClassChip>,
+    poiExpanded: HomePoiFilter?,
+    poisByFilter: Map<HomePoiFilter, List<HomePoi>>,
+    /**
+     * 充电桩胶囊折叠态右侧的大数字 —— **全局空闲口求和**。
+     * 对照 `Home.tsx:957` 的 `badge: chargers ? String(chargers.free) : undefined`。
+     * null = 还没有数据（不渲染徽标，也不编造 0）。
+     */
+    chargerBadge: String? = null,
+    /** 与地图共享的实时 WGS-84 位置 `(经度, 纬度)`（`Home.tsx:290` 的 `userLocation`） */
+    userLocation: Pair<Double, Double>? = null,
+    /** 是否正在定位 —— 选中卡「定位测距」pill 显示「定位中…」 */
+    locating: Boolean = false,
+    /** 点击「定位测距」pill；null 时按钮仍渲染但不可用（与参考端不同：参考端由 App 恒传） */
+    onLocateUser: (() -> Unit)? = null,
+    onCloseSelected: () -> Unit,
+    onExpandPoi: (HomePoiFilter) -> Unit,
+    onCollapsePoi: () -> Unit,
+    onSelectPoi: (HomePoi) -> Unit,
+    /** 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`）。null 时不渲染该按钮。 */
+    onOpenChargerList: (() -> Unit)? = null,
+    /** 选中充电桩后「查看插口明细」带 `chargerKey` 直达站点详情（`Home.tsx:1116-1122`） */
+    onOpenChargerDetail: ((String) -> Unit)? = null,
+    onNavigateAmap: (HomeMapPlace) -> Unit,
+    onNavigateBaidu: (HomeMapPlace) -> Unit,
+    onOpenSchedule: () -> Unit,
+    onOpenClassrooms: (String) -> Unit,
+    onOpenChargers: () -> Unit,
+    onRequestFullSheet: () -> Unit,
+    /** MAP-04：底栏第四枚「空教室」胶囊（`Home.tsx:1239-1256`）。null = 不渲染。 */
+    onOpenClassroomsCapsule: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val dark = LocalIsDark.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = CCSpace.Side, vertical = 8.dp),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (selectedPlace != null) {
+            SelectedPlaceCard(
+                place = selectedPlace,
+                focusHint = focusHint,
+                todayClasses = todayClassesAtSelected,
+                userLocation = userLocation,
+                locating = locating,
+                onLocateUser = onLocateUser,
+                onClose = onCloseSelected,
+                onNavigateAmap = onNavigateAmap,
+                onNavigateBaidu = onNavigateBaidu,
+                onOpenSchedule = onOpenSchedule,
+                onOpenClassrooms = onOpenClassrooms,
+                onOpenChargers = onOpenChargers,
+                onOpenChargerDetail = onOpenChargerDetail,
+            )
+        } else {
+            // 三枚胶囊，顺序固定：快递 → 澡堂 → 充电桩（`Home.tsx:948-960`）
+            PoiCapsule(
+                group = HomePoiFilter.EXPRESS,
+                label = "快递",
+                icon = CCIcons.Pin,
+                tone = PoiTone.Apricot,
+                poiItems = poisByFilter[HomePoiFilter.EXPRESS].orEmpty(),
+                userLocation = userLocation,
+                badge = null,
+                expanded = poiExpanded == HomePoiFilter.EXPRESS,
+                collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.EXPRESS,
+                onExpand = { onExpandPoi(HomePoiFilter.EXPRESS) },
+                onCollapse = onCollapsePoi,
+                onSelect = onSelectPoi,
+            )
+            PoiCapsule(
+                group = HomePoiFilter.BATH,
+                label = "澡堂",
+                icon = CCIcons.Sun,
+                tone = PoiTone.Cyan,
+                poiItems = poisByFilter[HomePoiFilter.BATH].orEmpty(),
+                userLocation = userLocation,
+                badge = null,
+                expanded = poiExpanded == HomePoiFilter.BATH,
+                collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.BATH,
+                onExpand = { onExpandPoi(HomePoiFilter.BATH) },
+                onCollapse = onCollapsePoi,
+                onSelect = onSelectPoi,
+            )
+            PoiCapsule(
+                group = HomePoiFilter.CHARGER,
+                label = "充电桩",
+                icon = CCIcons.Bolt,
+                tone = PoiTone.Teal,
+                poiItems = poisByFilter[HomePoiFilter.CHARGER].orEmpty(),
+                userLocation = userLocation,
+                // ⚠️ 徽标 = **全局空闲口求和**（`Home.tsx:957` 的 `chargers.free`）。
+                // 上一版取的是 `firstOrNull()?.badge`（单个站点的「空闲/总数」），
+                // 那是展开后每个 chip 的徽标口径，两者不是一回事：
+                //   胶囊大数字 = 整个校园还有多少空闲口（如 17）
+                //   chip 徽标   = 这个站点空闲/总数（如 7/100）
+                badge = chargerBadge,
+                expanded = poiExpanded == HomePoiFilter.CHARGER,
+                collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.CHARGER,
+                onExpand = { onExpandPoi(HomePoiFilter.CHARGER) },
+                onCollapse = onCollapsePoi,
+                onSelect = onSelectPoi,
+                // 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`，仅充电桩有）
+                moreLabel = onOpenChargerList?.let { "全部 ›" },
+                onMore = onOpenChargerList,
+            )
+
+            // MAP-04：第四枚「空教室」胶囊（`Home.tsx:1239-1256`，青底 grid 图标，展开其它胶囊时 is-away）
+            if (onOpenClassroomsCapsule != null) {
+                SimplePoiCapsule(
+                    label = "空教室",
+                    icon = CCIcons.Grid,
+                    tone = PoiTone.Cyan,
+                    collapsedAway = poiExpanded != null,
+                    onClick = onOpenClassroomsCapsule,
+                )
+            }
+
+            // MAP-05：「上滑查看卡片」提示按钮（`Home.tsx:1259-1267`，展开胶囊时隐藏）
+            if (poiExpanded == null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(
+                            Brush.linearGradient(
+                                if (dark) listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
+                                else listOf(CCColor.IrisTop, CCColor.Iris),
+                            ),
+                        )
+                        .clickablePressable(onClick = onRequestFullSheet)
+                        .padding(horizontal = 18.dp)
+                        .semantics {
+                            contentDescription = "上滑或点击查看校园卡片"
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = CCIcons.ChevronUp,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = "上滑查看卡片",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** MAP-04：单枚图标胶囊（无展开态，点击直达目标页），样式与 [PoiCapsule] 收起态一致。 */
+@Composable
+private fun SimplePoiCapsule(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tone: PoiTone,
+    collapsedAway: Boolean,
+    onClick: () -> Unit,
+) {
+    if (collapsedAway) return
+    val dark = LocalIsDark.current
+    val (toneBg, toneFg) = toneColors(tone, dark)
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val shape = RoundedCornerShape(CCRadius.Full)
+    Row(
+        modifier = Modifier
+            .height(40.dp)
+            .then(
+                if (dark) {
+                    // DS-15：深色胶囊 0 8px 24px rgba(0,0,0,.45)（app.css:3718-3723）
+                    Modifier.shadow(
+                        elevation = 8.dp,
+                        shape = shape,
+                        ambientColor = CCDarkColor.DockCapsuleShadow,
+                        spotColor = CCDarkColor.DockCapsuleShadow,
+                    )
+                } else {
+                    Modifier.shadow(
+                        elevation = 6.dp,
+                        shape = shape,
+                        ambientColor = CCShadow.VioletGrey.copy(alpha = 0.15f),
+                        spotColor = CCShadow.VioletGrey.copy(alpha = 0.15f),
+                    )
+                }
+            )
+            .clip(shape)
+            .background(if (dark) CCDarkColor.DockCapsuleBg else CCColor.CapsuleBg)
+            .border(
+                width = 1.dp,
+                color = if (dark) CCDarkColor.DockCapsuleBorder else CCColor.CapsuleBorder,
+                shape = shape,
+            )
+            .then(
+                // 深色胶囊顶部 inset 1px 高光 rgba(255,255,255,.22)（app.css:3722）
+                if (dark) {
+                    Modifier.drawWithContent {
+                        drawContent()
+                        val h = 1.dp.toPx()
+                        drawLine(
+                            color = GlassVisuals.capsuleInnerHighlight,
+                            start = Offset(14.dp.toPx(), 0.5f),
+                            end = Offset(size.width - 14.dp.toPx(), 0.5f),
+                            strokeWidth = h,
+                        )
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .clickablePressable(onClick = onClick)
+            .padding(start = 6.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(RoundedCornerShape(CCRadius.Full))
+                .background(toneBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = toneFg,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+        Text(
+            text = label,
+            color = ink,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 胶囊的色调 —— `.fp-apricot` / `.fp-cyan` / `.fp-teal`（`app.css:3516-3518`）。 */
+private enum class PoiTone {
+    Apricot, Cyan, Teal,
+}
+
+@Composable
+private fun toneColors(tone: PoiTone, dark: Boolean): Pair<Color, Color> = when (tone) {
+    PoiTone.Apricot -> (CCColor.FpApricotBg to if (dark) CCColor.HueApricot else CCColor.FpApricotFg)
+    PoiTone.Cyan -> (CCColor.FpCyanBg to if (dark) CCColor.HueTeal else CCColor.FpCyanFg)
+    PoiTone.Teal -> (CCColor.FpTealBg to if (dark) CCDarkColor.HueTeal else CCColor.FpTealFg)
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+//  形态 1：选中建筑卡（Home.tsx:860-938）
+// ══════════════════════════════════════════════════════════════════════════
+
+/**
+ * 选中地点详情卡 —— `.card.cm-selected-card.home-map-selected-float`。
+ *
+ * 结构：分类胶囊 + 名称 + 焦点提示 + 说明 + 今日课程 chip + 四个动作按钮。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SelectedPlaceCard(
+    place: HomeMapPlace,
+    focusHint: String,
+    todayClasses: List<HomeClassChip>,
+    userLocation: Pair<Double, Double>?,
+    locating: Boolean,
+    onLocateUser: (() -> Unit)?,
+    onClose: () -> Unit,
+    onNavigateAmap: (HomeMapPlace) -> Unit,
+    onNavigateBaidu: (HomeMapPlace) -> Unit,
+    onOpenSchedule: () -> Unit,
+    onOpenClassrooms: (String) -> Unit,
+    onOpenChargers: () -> Unit,
+    onOpenChargerDetail: ((String) -> Unit)?,
+) {
+    val dark = LocalIsDark.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+
+    // 5f20d80（`Home.tsx:1019-1042`）：选中卡的直线距离 / 定位测距 pill
+    // - 有用户位置且不是近似兜底点 → 「直线 120 m · 步行约 2 分钟」
+    // - 否则若不是近似点 → 可点的「定位测距」按钮
+    // - 近似点（片区兜底）不参与测距，两种都不显示（绝不编造距离）
+    val selectedDist = selectedPlaceDistance(userLocation, place)
+    val selectedWalk = ChargeCore.walkingHint(selectedDist)
+    val showLocatePill = shouldShowLocatePill(userLocation, place)
+
+    CCCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // ── 头部：分类胶囊 + 距离/定位 pill + 名称 + 关闭按钮 ────────
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CCPill(
+                            text = place.badge.ifBlank { HomeMapAdapter.badgeOf(place.category) },
+                            tone = CCPillTone.Tag,
+                        )
+                        when {
+                            selectedDist != null -> CCPill(
+                                text = "直线 ${ChargeCore.distanceLabel(selectedDist)}" +
+                                    if (selectedWalk.isNotBlank()) " · $selectedWalk" else "",
+                                tone = CCPillTone.Tag,
+                            )
+                            showLocatePill -> DistPillButton(
+                                locating = locating,
+                                onClick = { onLocateUser?.invoke() },
+                            )
+                        }
+                    }
+                    Text(
+                        text = place.name,
+                        color = ink,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (focusHint.isNotBlank()) {
+                        Text(text = focusHint, color = grey, fontSize = 12.sp)
+                    }
+                    if (place.desc.isNotBlank()) {
+                        Text(
+                            text = place.desc,
+                            color = grey,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                        )
+                    }
+                }
+                // 关闭圆钮（`.iconbtn`）
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
+                        .clickablePressable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = CCIcons.Close,
+                        contentDescription = "关闭选中",
+                        tint = grey,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+
+            // ── 今日在这栋楼的课（`Home.tsx:878-889` 的 .cm-class-chip）──
+            if (todayClasses.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    todayClasses.forEach { chip ->
+                        Text(
+                            text = chip.text,
+                            color = if (dark) CCDarkColor.Slate else CCColor.Slate,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            // ── 动作按钮（`.cm-hero-actions` 的 .softbtn）──────────────
+            // ⚠️ 参考端是 `display:flex; flex-wrap:wrap`（app.css:2621-2626）——
+            // 按钮超出宽度时**换行**，不是横向滚动。上一版用 `horizontalScroll`
+            // 会把「查看插口明细 / 全部充电桩」裁到屏幕外，用户根本点不到（功能缺陷）。
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SoftButton(icon = CCIcons.External, label = "高德导航") { onNavigateAmap(place) }
+                SoftButton(icon = CCIcons.External, label = "百度导航") { onNavigateBaidu(place) }
+                SoftButton(icon = CCIcons.Calendar, label = "打开课表", onClick = onOpenSchedule)
+                if (place.category == HomePlaceCategory.TEACHING) {
+                    SoftButton(icon = CCIcons.Grid, label = "查空教室") { onOpenClassrooms(place.name) }
+                }
+                if (place.category == HomePlaceCategory.CHARGER) {
+                    // 5f20d80（`Home.tsx:1110-1129`）：带 chargerKey 直达插口明细 + 全部充电桩
+                    SoftButton(icon = CCIcons.Bolt, label = "查看插口明细") {
+                        if (place.chargerKey.isNotBlank() && onOpenChargerDetail != null) {
+                            onOpenChargerDetail(place.chargerKey)
+                        } else {
+                            onOpenChargers()
+                        }
+                    }
+                    SoftButton(icon = CCIcons.Bolt, label = "全部充电桩", onClick = onOpenChargers)
+                }
+            }
+        }
+    }
+}
+
+/** 选中卡里的「定位测距 / 定位中…」pill（`.cm-dist-btn`，`Home.tsx:1033-1042`）。 */
+@Composable
+private fun DistPillButton(locating: Boolean, onClick: () -> Unit) {
+    val dark = LocalIsDark.current
+    Text(
+        text = if (locating) "定位中…" else "定位测距",
+        color = if (dark) CCDarkColor.Ink else CCColor.Ink,
+        fontSize = 11.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier
+            .clip(RoundedCornerShape(CCRadius.Full))
+            .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
+            .border(
+                width = 1.dp,
+                color = if (dark) CCDarkColor.Hairline else CCColor.Hairline,
+                shape = RoundedCornerShape(CCRadius.Full),
+            )
+            .then(if (!locating) Modifier.clickablePressable(onClick = onClick) else Modifier)
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+    )
+}
+
+/**
+ * 选中地点的直线距离（`Home.tsx:1019-1021`）：
+ * 有用户位置、且不是近似兜底点、且有坐标时才计算；否则返回 null（不显示距离）。
+ * 近似点（片区兜底中心）不参与测距，绝不编造距离。
+ */
+internal fun selectedPlaceDistance(
+    userLocation: Pair<Double, Double>?,
+    place: HomeMapPlace,
+): Double? {
+    if (userLocation == null || place.approximate || place.center == null) return null
+    return ChargeCore.haversineMeters(userLocation, place.center)
+}
+
+/**
+ * 选中卡是否渲染「定位测距」pill（`Home.tsx:1033-1042`）：
+ * 无位置、非近似点、且有坐标时才出现；有位置时显示距离 pill，近似点两种都不显示。
+ */
+internal fun shouldShowLocatePill(
+    userLocation: Pair<Double, Double>?,
+    place: HomeMapPlace,
+): Boolean = userLocation == null && !place.approximate && place.center != null
+
+/** `.softbtn`：白胶囊内的小动作按钮。 */
+@Composable
+private fun SoftButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val dark = LocalIsDark.current
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(CCRadius.Full))
+            .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
+            .clickablePressable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (dark) CCDarkColor.Ink else CCColor.Ink,
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            text = label,
+            color = if (dark) CCDarkColor.Ink else CCColor.Ink,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+//  形态 2：原位变形胶囊（Home.tsx:948-1050）
+// ══════════════════════════════════════════════════════════════════════════
+
+/**
+ * 一枚「原位变形胶囊」。
+ *
+ * 收起：40dp 高、按内容宽度、白底、圆角 999、带徽标
+ * 展开：46dp 高、占满宽、投影加深，内部变成「← + 横向滚动 chip 列表」
+ * 被挤开：高度 0、透明
+ *
+ * 高度/透明度都用 `animateDpAsState` / `graphicsLayer` 做补间，
+ * 曲线取 `CCMotion.PILL_MS`（340ms）与 `base`（280ms）的组合，
+ * 对应 CSS 的 `height 260ms var(--ik-spring)`。
+ */
+@Composable
+private fun PoiCapsule(
+    group: HomePoiFilter,
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tone: PoiTone,
+    poiItems: List<HomePoi>,
+    userLocation: Pair<Double, Double>? = null,
+    badge: String?,
+    expanded: Boolean,
+    collapsedAway: Boolean,
+    onExpand: () -> Unit,
+    onCollapse: () -> Unit,
+    onSelect: (HomePoi) -> Unit,
+    /** 展开列表末尾的「全部 ›」文案；null = 不渲染（快递/澡堂没有） */
+    moreLabel: String? = null,
+    onMore: (() -> Unit)? = null,
+) {
+    val dark = LocalIsDark.current
+    val (toneBg, toneFg) = toneColors(tone, dark)
+
+    val height by animateDpAsState(
+        targetValue = when {
+            collapsedAway -> 0.dp
+            expanded -> 46.dp
+            else -> 40.dp
+        },
+        animationSpec = tween(durationMillis = 260),
+        label = "capsule-height-$group",
+    )
+
+    if (height <= 0.5.dp) return
+
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val shape = RoundedCornerShape(CCRadius.Full)
+    val base = if (expanded) Modifier.fillMaxWidth() else Modifier
+
+    Box(
+        modifier = base
+            .height(height)
+            .then(
+                if (dark) {
+                    // DS-15：深色胶囊底部 0 8px 24px rgba(0,0,0,.45)
+                    Modifier.shadow(
+                        elevation = if (expanded) 10.dp else 8.dp,
+                        shape = shape,
+                        ambientColor = CCDarkColor.DockCapsuleShadow,
+                        spotColor = CCDarkColor.DockCapsuleShadow,
+                    )
+                } else {
+                    Modifier.shadow(
+                        elevation = if (expanded) 10.dp else 6.dp,
+                        shape = shape,
+                        ambientColor = CCShadow.VioletGrey.copy(alpha = if (expanded) 0.20f else 0.15f),
+                        spotColor = CCShadow.VioletGrey.copy(alpha = if (expanded) 0.20f else 0.15f),
+                    )
+                }
+            )
+            .clip(shape)
+            .background(if (dark) CCDarkColor.DockCapsuleBg else CCColor.CapsuleBg)
+            .border(
+                width = 1.dp,
+                color = if (dark) CCDarkColor.DockCapsuleBorder else CCColor.CapsuleBorder,
+                shape = shape,
+            )
+            .then(if (!expanded) Modifier.clickablePressable(onClick = onExpand) else Modifier),
+    ) {
+        // 深色胶囊顶部 inset 1px 高光 rgba(255,255,255,.22)（app.css:3722）
+        if (dark) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .padding(horizontal = 14.dp)
+                    .background(GlassVisuals.capsuleInnerHighlight),
+            )
+        }
+        if (expanded) {
+            // 展开：← 返回 + 横向 chip
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .clickablePressable(onClick = onCollapse),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = CCIcons.Left,
+                        contentDescription = "返回分类胶囊",
+                        tint = ink,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                // ⚠️ Compose 里 `weight(1f)` + `horizontalScroll` / `LazyRow` 组合
+                // 会在「父容器高度固定、宽度由 weight 决定」时把内容测量成 0 宽
+                // （实测：胶囊展开后只剩返回箭头，chip 全部不可见）。
+                // 这里用最稳的写法：外层 Box 吃 weight 确定宽度，
+                // 内层 Row 用 `horizontalScroll` 让内容可以超出。
+                // 关键点：内层 Row 必须**先 fillMaxWidth 再 horizontalScroll**，
+                // 且不能在同一 modifier 链上被 weight 二次约束。
+                Box(
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        poiItems.forEach { poi ->
+                            // 5f20d80（`Home.tsx:1199-1216`）：chip 带直线距离小字；
+                            // 近似兜底点（approximate）不参与测距，不显示距离
+                            val chipDist = if (userLocation != null && !poi.approximate && poi.center != null) {
+                                ChargeCore.haversineMeters(userLocation, poi.center)
+                            } else {
+                                null
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(CCRadius.Full))
+                                    .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
+                                    .clickablePressable(onClick = { onSelect(poi) })
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = poi.name
+                                        .removeSuffix("充电桩")
+                                        .removeSuffix("快递点"),
+                                    color = ink,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                                if (chipDist != null) {
+                                    Text(
+                                        text = ChargeCore.distanceLabel(chipDist),
+                                        color = grey,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (poi.badge.isNotBlank()) {
+                                    Text(
+                                        text = poi.badge,
+                                        color = toneFg,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        if (moreLabel != null && onMore != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(CCRadius.Full))
+                                    .clickablePressable(onClick = onMore)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = moreLabel,
+                                    color = toneFg,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // 收起：[图标] 标签 [徽标]
+            Row(
+                modifier = Modifier.height(40.dp).padding(start = 6.dp, end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(toneBg),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = toneFg,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+                Text(
+                    text = label,
+                    color = ink,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Visible,
+                )
+                if (!badge.isNullOrBlank()) {
+                    Text(
+                        text = badge,
+                        color = toneFg,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .background(toneBg)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
+    }
+}

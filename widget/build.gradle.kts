@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "top.qianze.campus.widget"
+    namespace = "cn.edu.haust.campusassistant.widget"
     compileSdk = libs.versions.compileSdk.get().toInt()
     buildToolsVersion = "36.0.0"
     defaultConfig {

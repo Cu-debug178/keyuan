@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "top.qianze.campus.core.design"
+    namespace = "cn.edu.haust.campusassistant.core.design"
     compileSdk = libs.versions.compileSdk.get().toInt()
     buildToolsVersion = "36.0.0"
 

@@ -1,0 +1,969 @@
+package cn.edu.haust.campusassistant.ui.screen.home
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.token.CCColor
+import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
+import cn.edu.haust.campusassistant.core.design.token.CCMotion
+import cn.edu.haust.campusassistant.core.design.token.CCRadius
+import cn.edu.haust.campusassistant.core.design.token.CCSpace
+import cn.edu.haust.campusassistant.ui.screen.navigateAmap
+import cn.edu.haust.campusassistant.ui.screen.navigateBaidu
+
+/* 首页导航走 [openNavUrl]（带 campusId 的名称前缀）；`navigateAmap`/`navigateBaidu`
+ * 仍用于详情页与「地图找桩」页。这里保留导入仅为方便将来内联调试，编译不受影响。 */
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 首页 —— 1:1 移植 `Home.tsx`（1584 行）的**两态架构**。
+ *
+ * ## 真实结构（Home.tsx:624 起的 return 块）
+ * ```
+ * <div class="home-amap">                       ← 全屏容器，两态共用
+ *   <div class="home-map-backdrop">            ← 1. 全屏校园地图（631-659）
+ *     <KaiyuanMap />
+ *   </div>
+ *   <div class="home-map-topbar">              ← 2. 顶部悬浮栏（660-851）
+ *     日期胶囊 · 动态状态胶囊 · 变形搜索 · 地图工具
+ *   </div>
+ *   <div class="home-map-dock">                ← 3. 底部浮卡（852-1069）
+ *     选中建筑卡 · 快递/澡堂/充电桩三枚变形胶囊
+ *   </div>
+ *   <section class="home-sheet-wrap">          ← 4. 抽屉（1070-1160）
+ *     <div class="home-sheet-surface">
+ *       <div class="home-sheet-scroll">
+ *         <button class="home-sheet-handle-btn">  ← 拖拽手柄
+ *         <header class="home-sheet-inline-head"> ← 日期眉标 + 大标题 + 地图按钮 + 刷新
+ *         <section class="focus">                 ← 5. 焦点卡（1162-1236）
+ *         <section class="focus-exam">            ← 6. 考试倒计时（1237-1261）
+ *         <section class="notice-card">           ← 7. 通知卡（1262-1299）
+ *         <section>今日课表</section>              ← 8.（1300-1349）
+ *         <section class="block">校园服务</section> ← 9.（1350-1584）
+ *       </div>
+ *     </div>
+ *   </section>
+ * </div>
+ * ```
+ *
+ * ## 与上一版的差异（上一版是错的）
+ * 上一版把它当成「一个滚动页」，丢了地图态、顶部悬浮栏、底部浮卡、抽屉两态。
+ * 这不是「少几段」，是**整体骨架错了**。本版按真实结构重做。
+ *
+ * ## 两态
+ * - **抽屉态（首屏默认）**：抽屉铺满，地图元素全部让位
+ * - **地图态**：抽屉整屏下滑推出屏幕，露出地图 + 顶部悬浮栏 + 底部浮卡
+ *
+ * ⚠️ **默认态与参考站源码不一致，这是负责人明确要求的**：
+ * 参考站 `Home.tsx:245` 是 `useState(false)`，且该行注释写着「默认收起隐藏，地图纯净全屏」；
+ * 负责人 2026-12-13 要求 Android 首屏直接是抽屉态（与 `gallery/01-home.png` 拍到的状态一致）。
+ * 两态的**几何与手势**仍严格按参考站实现，只把初值从 `false` 改成 `true`。
+ * 该差异登记在变更报告 D-05。
+ *
+ * ## 位移公式（两个来源，别混）
+ * - 抽屉关闭态：`translate3d(0, 100%, 0)` —— `app.css:3436` 的 `.home-sheet-wrap`
+ * - 底栏隐藏态：`translate3d(0, calc(100% + safe-bottom + 28px), 0)` —— `app.css:1262` 的 `.mobile-nav.in-sub`
+ * 负责人描述里把后者当成了抽屉的位移；本实现按 CSS 真值：抽屉是 `100%`（正好一屏），
+ * 因为 `.home-sheet-wrap` 是 `position:fixed; inset:0; height:100dvh`，`100%` 就已经完全出屏。
+ *
+ * ## 手势（对应 Home.tsx:441-620）
+ * - 抽屉向下拖过阈值 → 收起露地图
+ * - 底部浮卡向上拖 → 展开抽屉
+ */
+@Composable
+fun HomeScreen(
+    onOpenChargers: () -> Unit,
+    onOpenMap: () -> Unit,
+    state: HomeUiState,
+    refresh: () -> Unit,
+    study: () -> Unit,
+    /**
+     * D13：首页两个考试入口（左上考试胶囊 `Home.tsx:915-932` + 考试倒计时卡 `Home.tsx:1440-1462`）
+     * 都进入考试页（`App.tsx:2756` 的 `onExam={() => setSub('exam')}`）。
+     * null = 不渲染胶囊，考试卡回退到 [study]。
+     */
+    onOpenExam: (() -> Unit)? = null,
+    /** (教学楼名?, 校区 id)。默认忽略两个参数直接进学习页（`Home.tsx:2311` 的 `onOpenClassrooms`） */
+    onOpenClassrooms: (String?, String) -> Unit = { _, _ -> study() },
+    /** N-02：校园卡 tile 点击进校园卡页（`App.tsx:2737` 的 `onOpenCard`）。null = 回退到 [study]。 */
+    onOpenCard: (() -> Unit)? = null,
+    /** N-09：首页单条通知点击（先标已读再开详情）。null = 回退到 [notices] 进通知页。 */
+    onOpenNotice: ((HomeNotice) -> Unit)? = null,
+    notices: () -> Unit,
+    /** 抽屉展开状态变化时上报 —— 供外层做其它联动（**不用于隐藏底栏**，见下） */
+    onSheetExpandedChange: (Boolean) -> Unit = {},
+    /**
+     * 选中充电楼栋后「查看插口明细」直达（`Home.tsx:1116-1122` 的 `onOpenChargerDetail`）。
+     * 参数是站点跨端主键 `provider|name|areaId`（= 充电页的 `openKey`）。null = 回退到打开列表。
+     */
+    onOpenChargerDetail: ((String) -> Unit)? = null,
+    /**
+     * 与充电页共享的实时 WGS-84 位置 `(经度, 纬度)`（`Home.tsx:290-300` 的 props 优先）。
+     * 仅在 [onLocateUser] 非空时生效 —— 那时定位状态完全由外层（App）持有。
+     */
+    sharedUserLocation: Pair<Double, Double>? = null,
+    /** 共享「定位中…」状态（同上，随 [onLocateUser] 一起提供） */
+    sharedLocating: Boolean = false,
+    /** 共享定位成功序号（地图相机「飞到当前位置」的触发计数，`Home.tsx:290` 的 locateSeq） */
+    sharedLocateSeq: Int = 0,
+    /** 点击定位（首页顶栏圆钮与选中卡「定位测距」都走它）。null = 首页自持定位 */
+    onLocateUser: (() -> Unit)? = null,
+    /** 打开《河科大生存指北》（`Home.tsx` 的 onOpenGuide；null = 不显示该引导卡） */
+    onOpenGuide: (() -> Unit)? = null,
+    /**
+     * C4：从空闲教室点教室行带来的「定位楼栋」请求（`Home.tsx:381-398` 的 focusRoom）。
+     * 消费后自动收起抽屉、切到对应校区、选中该楼栋并飞过去。
+     */
+    focusRoom: String? = null,
+    onConsumeFocus: () -> Unit = {},
+    /**
+     * 仅 debug 预览页使用：进入首页时直接落到指定交互态（默认 null = 正常首屏）。
+     * 生产调用方不传，行为与之前完全一致。
+     */
+    previewState: HomePreviewState? = null,
+    onPowerSettings: ((HomePowerTab) -> Unit)? = null,
+    dormRoomLabel: String? = null,
+    dormPowerHint: String? = null,
+) {
+    val context = LocalContext.current
+    val scheduleHint = scheduleEmptyMessage(state.refreshingSchedule, state.schoolLoggedIn, state.hasSchedule, state.courseError)
+    val dark = LocalIsDark.current
+    val scope = rememberCoroutineScope()
+
+    // ── 校区偏好（`Home.tsx:82-93` 的 `readSavedCampus`）───────────────────
+    // 空串 = 用户还没手动固定，按今日课表与绑定宿舍自动探测（`detectDefaultCampus`）。
+    val prefsFlow = remember(context) {
+        (context.applicationContext as? cn.edu.haust.campusassistant.Campus)?.prefs?.preferences
+    }
+    val prefs by (prefsFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(cn.edu.haust.campusassistant.core.datastore.UserPreferences()) })
+        .collectAsState(initial = cn.edu.haust.campusassistant.core.datastore.UserPreferences())
+    val savedCampus = prefs.mapCampus.takeIf { it.isNotBlank() }
+    val autoCampus = remember(state.classes, savedCampus) {
+        if (savedCampus != null) {
+            savedCampus
+        } else {
+            CampusMapPois.detectDefaultCampus(rooms = state.classes.map { it.room })
+        }
+    }
+    // 手动固定后写回 DataStore；自动探测只影响当前会话
+    var campusId by remember { mutableStateOf(CampusLayers.normalize(autoCampus)) }
+    var manualCampus by remember { mutableStateOf(savedCampus != null) }
+    LaunchedEffect(autoCampus, manualCampus) {
+        if (!manualCampus) campusId = CampusLayers.normalize(autoCampus)
+    }
+    val campusBounds = remember(campusId) { CampusGeoBounds.of(campusId) }
+
+    // ── 地图数据（IO 线程加载，避免首帧卡顿；校区切换时重载）──────────────
+    var campus by remember { mutableStateOf<CampusMapData.Campus?>(null) }
+    LaunchedEffect(campusId) {
+        campus = withContext(Dispatchers.IO) { JsonCampusSource.load(context, campusId) }
+    }
+
+    // ── 3D 矢量地图的 style（Stage 2 + v0.3.4 双校区）────────────────────
+    // MapLibre 需要**原始 GeoJSON**（含 roofs/podiums 与表达式用到的全部属性），
+    // 与 2D Canvas 用的强类型 `campus` 是两条出口，读同一份 asset。
+    // 在 IO 线程生成 style JSON（开元约 274KB 数据 + 27 个图层），主线程做会掉帧。
+    var mapStyleJson by remember { mutableStateOf<String?>(null) }
+    var roadLabels by remember { mutableStateOf<List<RoadLabelAnchor>>(emptyList()) }
+    LaunchedEffect(dark, campusId) {
+        mapStyleJson = null
+        withContext(Dispatchers.IO) {
+            val source = JsonCampusSource.loadSource(context, campusId) ?: return@withContext
+            val details = CampusMapDetailBuilder.build(campusId, source.rawGeo())
+            roadLabels = details.roadLabels
+            mapStyleJson = CampusMapStyle.build(
+                dark = dark,
+                layers = source.rawLayers(),
+                details = details,
+            )
+        }
+    }
+
+    // ── 定位状态（声明在所有使用点之前）─────────────────────────────────
+    // 5f20d80（`Home.tsx:293-300`）：App 传入 userLocation/locating/onLocateUser 时，
+    // 首页完全复用共享定位（与充电页「定位测距」同一份位置）；否则首页自持 launcher。
+    val sharedLocate = onLocateUser != null
+    var localLocating by remember { mutableStateOf(false) }
+    var localUserLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+    var locateSeq by remember { mutableIntStateOf(0) }
+    var locateTrigger by remember { mutableIntStateOf(0) }
+    val locating = if (sharedLocate) sharedLocating else localLocating
+    val userLocation = if (sharedLocate) sharedUserLocation else localUserLocation
+    // 地图相机跳转序号：共享时用 App 的计数，否则用本地（定位成功时自增）
+    val effectiveLocateSeq = if (sharedLocate) sharedLocateSeq else locateSeq
+
+    // ── 充电桩实时数据（首页底部「充电桩」胶囊要用真实空闲数）──────────────
+    // 对应 `Home.tsx:957` 的 `badge: chargers ? String(chargers.free) : undefined`
+    // 与 `Home.tsx:998` 的 `items: chargerPois`。
+    //
+    // 注意 Compose 规则：`collectAsState()` 是 @Composable，不能塞进 `?.` 链里
+    // （条件调用会破坏 slot table）。这里先拿到 Flow，再无条件调用；
+    // 拿不到 Charging（预览/非 Campus Application）时用一个常量空 Flow。
+    val charging = (context.applicationContext as? cn.edu.haust.campusassistant.Campus)?.charge
+    val chargeFlow = remember(charging) {
+        charging?.feed ?: kotlinx.coroutines.flow.MutableStateFlow(cn.edu.haust.campusassistant.Feed())
+    }
+    val chargeFeed by chargeFlow.collectAsState()
+    val chargeSites = chargeFeed.sites
+    val buildings = remember(campus) { campus?.buildings.orEmpty() }
+    val chargerPois = remember(chargeSites, buildings, campusId, userLocation) {
+        // 5f20d80（`Home.tsx:410-423`）：有用户位置时按「非 0 空闲 → 近似点最后 → 距离」排序
+        ChargerPoiBuilder.build(chargeSites, buildings, campusId, userLocation)
+    }
+    // 参考站 `Home.tsx:1046`：只有开元才显示全局空闲大数字（西苑没有智惠点位）
+    val chargerTotalFree = remember(chargeSites, campusId) {
+        if (campusId == CampusLayers.CAMPUS_KAIYUAN) ChargerPoiBuilder.totalFree(chargeSites) else null
+    }
+
+    // ── 地图地点全集（建筑 + 生活 POI + 充电站点）──────────────────────────
+    // 对照 `Home.tsx:298-308`：三者合成 `allPlaces`，地图/搜索/标签都只认它。
+    val allPlaces = remember(buildings, chargerPois, campusId) {
+        CampusMapPois.all(buildings, chargerPois, campusId)
+    }
+
+    // ── 两态 ────────────────────────────────────────────────────────────
+    // 首屏默认**抽屉展开**（负责人要求；参考站源码初值是 false，差异见类注释 D-05）
+    var sheetOpen by remember { mutableStateOf(previewState?.sheetOpen ?: true) }
+    // 把两态同步给外层
+    LaunchedEffect(sheetOpen) { onSheetExpandedChange(sheetOpen) }
+    val sheetProgress by animateFloatAsState(
+        targetValue = if (sheetOpen) 1f else 0f,
+        animationSpec = tween(durationMillis = CCMotion.SHEET_MS),
+        label = "sheet-progress",
+    )
+
+    // ── 地图交互态 ──────────────────────────────────────────────────────
+    var viewMode by remember { mutableStateOf(HomeMapViewMode.D25) }
+    var resetSeq by remember { mutableIntStateOf(0) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var mapQuery by remember { mutableStateOf("") }
+    var selectedPlace by remember { mutableStateOf<HomeMapPlace?>(null) }
+    var expandedPoi by remember { mutableStateOf(previewState?.expandedPoi) }
+    /** MAP-01：课程胶囊点选楼栋后显示在选中卡上的焦点提示（`Home.tsx:514`）。 */
+    var focusHint by remember { mutableStateOf("") }
+    var powerTab by remember { mutableStateOf(state.powerTab) }
+
+    // ── 埋点（`Home.tsx:370` / `:471`）──────────────────────────────────
+    // Home 只在「用户动作」处上报：切校区、展开充电桩 dock、点开某类 POI。
+    // 不在这里上报 page_view —— 首页常驻，每次重组都会重复计数。
+    val trackApp = (context.applicationContext as? cn.edu.haust.campusassistant.Campus)?.chargeTrack
+    fun trackCharge(name: String, props: Map<String, Any?> = emptyMap(), page: String = "app/map") {
+        trackApp?.track(
+            name,
+            cn.edu.haust.campusassistant.core.common.ChargeTrack.Opts(
+                page = page,
+                campus = campusId,
+                props = props.ifEmpty { null },
+            ),
+        )
+    }
+
+    // ── 定位状态已在上面声明（chargerPois 需要 userLocation 排序）────────────
+
+    // ── 校区切换（`Home.tsx:317-332` 的 `switchCampus`）────────────────────
+    // 切校区时清掉选中 / 筛选 / 搜索 / 定位，并把选择写回 DataStore（手动固定）。
+    fun switchCampus(next: String, savePref: Boolean = true) {
+        val target = CampusLayers.normalize(next)
+        if (target == campusId) return
+        val from = campusId
+        campusId = target
+        if (savePref) manualCampus = true
+        selectedPlace = null
+        expandedPoi = null
+        focusHint = ""
+        searchOpen = false
+        mapQuery = ""
+        if (!sharedLocate) localUserLocation = null
+        if (savePref) {
+            scope.launch {
+                (context.applicationContext as? cn.edu.haust.campusassistant.Campus)?.prefs?.setMapCampus(target)
+            }
+            // `Home.tsx:370` 的 campus_switch 埋点
+            trackCharge("campus_switch", mapOf("from" to from, "to" to target))
+        }
+    }
+
+    // ── MAP-01：课程胶囊点选楼栋（`Home.tsx:502-518` 的 `focusClassOnMap`）────
+    // 命中：必要时切校区（不写偏好、不清搜索词）→ 清筛选 → 选中楼栋 → 写 focusHint；
+    // 未命中：回退打开课表（`props.onOpenSchedule()`）。
+    fun focusClassOnMap() {
+        val focus = state.focus ?: return
+        val primary = focus.sessions.firstOrNull()
+        val roomText = primary?.room?.ifBlank { primary.name }.orEmpty()
+        val matched = CampusMapPois.matchRoomToCampusBuilding(
+            roomText = roomText,
+            preferredCampus = campusId,
+            kaiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_KAIYUAN) buildings else emptyList(),
+            xiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN) buildings else emptyList(),
+        )
+        if (matched == null) {
+            study()
+            return
+        }
+        if (matched.campusId != CampusLayers.normalize(campusId)) {
+            campusId = matched.campusId
+        }
+        expandedPoi = null
+        selectedPlace = CampusMapPois.toHomeMapPlace(matched.place)
+        focusHint = focusHintText(focus, primary)
+    }
+
+    // ── 仅 debug 预览：进入即落到目标交互态（默认 previewState=null 不生效）──
+    var previewApplied by remember { mutableStateOf(false) }
+    LaunchedEffect(previewState, buildings, campus) {
+        val p = previewState ?: return@LaunchedEffect
+        if (previewApplied) return@LaunchedEffect
+        if (campus == null) return@LaunchedEffect
+        if (p.focusClass) {
+            focusClassOnMap()
+        } else if (!p.selectedPlaceId.isNullOrBlank()) {
+            val place = CampusMapPois.find(allPlaces, p.selectedPlaceId)
+            if (place != null) selectedPlace = CampusMapPois.toHomeMapPlace(place)
+        }
+        previewApplied = true
+    }
+
+    // ── C4：消费「定位楼栋」请求（`Home.tsx:381-398` 的 focusRoom 副作用）─────
+    // 从空闲教室点教室行回来后：识别校区 → 必要时切校区 → 选中匹配楼栋 → 收起抽屉。
+    LaunchedEffect(focusRoom, campusId, campus) {
+        val room = focusRoom ?: return@LaunchedEffect
+        // 需要另一校区的建筑表才能匹配，这时先切校区，等 buildings 更新后本效果会再跑一次
+        val detected = CampusMapPois.detectCampusFromText(room)
+        if (detected != null && detected != CampusLayers.normalize(campusId)) {
+            switchCampus(detected)
+            return@LaunchedEffect
+        }
+        // 离线建筑表还没加载完（冷启动瞬间进来）：等 campus 就绪后再匹配，不能提前消费掉请求
+        val loadedCampus = campus ?: return@LaunchedEffect
+        val matched = CampusMapPois.matchRoomToCampusBuilding(
+            roomText = room,
+            preferredCampus = campusId,
+            kaiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_KAIYUAN) loadedCampus.buildings else emptyList(),
+            xiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN) loadedCampus.buildings else emptyList(),
+        )
+        if (matched != null) {
+            selectedPlace = CampusMapPois.toHomeMapPlace(matched.place)
+            expandedPoi = null
+            searchOpen = false
+            mapQuery = ""
+            sheetOpen = false
+        }
+        onConsumeFocus()
+    }
+
+    // 地图只在「用户位置落在当前校区内」时显示定位点（`Home.tsx:300-303` 的 mapUserLocation）
+    val mapUserLocation = remember(userLocation, campusId) {
+        if (userLocation != null && CampusMapPois.isCoordInCampus(userLocation, campusId)) userLocation else null
+    }
+    // 定位权限申请：与 `MapScreen` 同款 `RequestMultiplePermissions`（`MapFavoritesScreens.kt:160-189`）
+    val locator = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        if (result.values.none { it }) {
+            localLocating = false
+        } else {
+            runCatching {
+                val app = context.applicationContext
+                val manager = app.getSystemService(android.location.LocationManager::class.java)
+                val provider = if (
+                    manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) &&
+                    result["android.permission.ACCESS_FINE_LOCATION"] == true
+                ) {
+                    android.location.LocationManager.GPS_PROVIDER
+                } else {
+                    android.location.LocationManager.NETWORK_PROVIDER
+                }
+                androidx.core.location.LocationManagerCompat.getCurrentLocation(
+                    manager,
+                    provider,
+                    null as android.os.CancellationSignal?,
+                    androidx.core.content.ContextCompat.getMainExecutor(app),
+                ) { loc ->
+                    localLocating = false
+                    if (loc != null) {
+                        val lng = loc.longitude
+                        val lat = loc.latitude
+                        // 5f20d80（`Home.tsx:534-570`）：落在哪个校区就自动切到哪个校区；
+                        // 两个校区都不在才回退视角（不再写死开元边界）。
+                        val coord = lng to lat
+                        val inCampus = CampusMapPois.detectCampusAtLocation(coord)
+                        if (inCampus != null) {
+                            if (inCampus != campusId) switchCampus(inCampus, savePref = false)
+                            localUserLocation = coord
+                            locateSeq += 1
+                            charging?.locate(lat, lng)
+                        } else {
+                            localUserLocation = null
+                            resetSeq += 1
+                        }
+                    } else {
+                        resetSeq += 1
+                    }
+                }
+            }.onFailure { localLocating = false }
+        }
+    }
+    LaunchedEffect(locateTrigger) {
+        if (locateTrigger == 0) return@LaunchedEffect
+        localLocating = true
+        locator.launch(
+            arrayOf(
+                "android.permission.ACCESS_COARSE_LOCATION",
+                "android.permission.ACCESS_FINE_LOCATION",
+            ),
+        )
+    }
+    /** 顶栏圆钮 / 选中卡「定位测距」统一入口（`Home.tsx:534` 的 locateUserOnMap）。 */
+    fun locate() {
+        if (onLocateUser != null) onLocateUser() else locateTrigger += 1
+    }
+    // 抽屉「滚到顶仍下拉」的累计位移（单位 px），用于判定是否收起。
+    // 对应参考站 `Home.tsx:508-515` 的 `scrollTop <= 1` 分支。
+    var dragAccum by remember { mutableFloatStateOf(0f) }
+
+    // 从课表定位教室（`focusRoom`）：跨校区自动切换。
+    // 当前 App 的课表页尚未向首页回传 focusRoom，这里保留统一入口：
+    // 选中某栋楼时用 `matchRoomToCampusBuilding` 的同一套口径算「今日在这栋楼的课」。
+    val selectedTodayClasses = remember(selectedPlace, state.classes, campusId, buildings) {
+        val sel = selectedPlace ?: return@remember emptyList()
+        // MAP-07 / Home.tsx:458-463：c.room 为空时回退 c.name；只按匹配楼栋 id 判断
+        state.classes.filter { c ->
+            CampusMapPois.matchRoomToCampusBuilding(
+                roomText = c.room.ifBlank { c.name },
+                preferredCampus = campusId,
+                kaiyuanBuildings = if (campusId == CampusLayers.CAMPUS_KAIYUAN) buildings else emptyList(),
+                xiyuanBuildings = if (campusId == CampusLayers.CAMPUS_XIYUAN) buildings else emptyList(),
+            )?.place?.id == sel.id
+        }
+    }
+
+    // 可见地点（`Home.tsx:310-322`）：搜索优先于分类筛选
+    val visiblePlaces = remember(allPlaces, expandedPoi, mapQuery) {
+        CampusMapPois.visible(allPlaces, expandedPoi, mapQuery)
+    }
+    val searchResults = remember(visiblePlaces, mapQuery) {
+        CampusMapPois.search(visiblePlaces, mapQuery)
+    }
+    // 选中态下的底部浮卡高度（`bottomPaddingPx = selectedPlace ? 220 : 120`）
+    val bottomInsetDp = if (selectedPlace != null) 220 else 120
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize(),
+    ) {
+        // ══ 1. 地图背景层（Home.tsx:631-659）═══════════════════════════
+        // Stage 2：换成 MapLibre Native 的 3D 矢量渲染（含 roofs/podiums、
+        // fill-extrusion 立体光照、道路双层描边）。
+        // 旧的 Canvas 2D 版（CampusMapView）保留在仓库里作为降级备选 ——
+        // 如果 style 加载失败（mapStyleJson == null），退回 Canvas，不让用户看到白屏。
+        if (mapStyleJson != null) {
+            MapLibreCampusView(
+                styleJson = mapStyleJson,
+                viewMode = viewMode,
+                resetSeq = resetSeq,
+                places = visiblePlaces,
+                selectedId = selectedPlace?.id,
+                alwaysShowLabels = expandedPoi != null || mapQuery.trim().isNotEmpty(),
+                showBadges = expandedPoi != null,
+                dark = dark,
+                bottomInsetDp = bottomInsetDp,
+                userLocation = mapUserLocation,
+                locateSeq = effectiveLocateSeq,
+                paused = sheetOpen,
+                campusId = campusId,
+                bounds = campusBounds,
+                roadLabels = roadLabels,
+                modifier = Modifier
+                    .fillMaxSize()
+                    // ⚠️ 地图层**不加任何 transform**：参考站 `.home-map-backdrop`
+                    // （app.css:3000-3004）只有 `position:absolute; inset:0; z-index:1`，
+                    // 抽屉打开时它是被 `z-index:14` 的 `.home-sheet-wrap` 直接盖住。
+                ,
+                onSelect = { place ->
+                    // 统一走 `CampusMapPois.toHomeMapPlace`：
+                    // 徽标回退是 `BUILDING_CATEGORY_LABEL`（图书馆 / 校门出入口 …），
+                    // 不是 7 类枚举的粗分类（校园 / 教学楼 …）。两处口径必须一致，
+                    // 否则标签是「图书馆」、浮卡却显示「校园」。
+                    selectedPlace = CampusMapPois.toHomeMapPlace(place)
+                    expandedPoi = null
+                    focusHint = ""
+                    searchOpen = false
+                    mapQuery = ""
+                },
+                onTapEmpty = {
+                    if (selectedPlace != null) selectedPlace = null
+                    if (expandedPoi != null) expandedPoi = null
+                    if (focusHint.isNotEmpty()) focusHint = ""
+                    if (searchOpen) {
+                        searchOpen = false
+                        mapQuery = ""
+                    }
+                },
+            )
+        } else {
+            CampusMapView(
+                campus = campus,
+                selectedId = selectedPlace?.id,
+                viewMode = viewMode,
+                dark = dark,
+                onSelect = { building ->
+                    selectedPlace = HomeMapAdapter.toPlace(building)
+                    expandedPoi = null
+                    focusHint = ""
+                },
+                onTapEmpty = {
+                    selectedPlace = null
+                    expandedPoi = null
+                    focusHint = ""
+                    if (searchOpen) {
+                        searchOpen = false
+                        mapQuery = ""
+                    }
+                },
+                resetSeq = resetSeq,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // ══ 2. 顶部悬浮栏（Home.tsx:660-851）════════════════════════════
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                // `.home-map-topbar.is-pushed { transform: translate3d(0,-56px,0); opacity:0 }`
+                // （app.css:3021-3024）—— 只上移 56px 并淡出，不是整屏位移。
+                .graphicsLayer {
+                    alpha = HomeSheetGeometry.topBarAlpha(sheetProgress)
+                    translationY = HomeSheetGeometry.topBarTranslationY(sheetProgress)
+                },
+        ) {
+            HomeTopBar(
+                dayText = state.dayText,
+                dateText = state.dateText,
+                week = state.week,
+                focus = state.focus,
+                unreadCount = state.unreadCount,
+                todoCount = state.todoCount,
+                mapQuery = mapQuery,
+                searchOpen = searchOpen,
+                searchResults = searchResults,
+                onResetCamera = {
+                    // `resetMapCamera`（`Home.tsx:389-396`）：清选中、筛选、POI 展开，再复位相机
+                    selectedPlace = null
+                    expandedPoi = null
+                    focusHint = ""
+                    searchOpen = false
+                    mapQuery = ""
+                    resetSeq += 1
+                },
+                onQueryChange = { mapQuery = it },
+                onOpenSearch = { searchOpen = true },
+                onCloseSearch = {
+                    searchOpen = false
+                    mapQuery = ""
+                },
+                onSelectPlace = { result ->
+                    // 搜索结果的 id 可能来自三类来源：建筑、生活 POI、充电站
+                    selectedPlace = CampusMapPois.find(allPlaces, result.id)?.let(CampusMapPois::toHomeMapPlace)
+                    focusHint = ""
+                    searchOpen = false
+                    mapQuery = ""
+                },
+                onFocusClass = { focusClassOnMap() },
+                onOpenNotices = notices,
+                onOpenDashboard = study,
+                exam = state.exam,
+                onOpenExam = onOpenExam,
+                // 参考站 `Home.tsx:821-847` 右上角工具列三颗圆钮
+                refreshing = chargeFeed.busy,
+                onRefresh = refresh,
+                viewModeLabel = viewMode.label,
+                onCycleViewMode = {
+                    // `cycleViewMode`：2.5D → 3D → 2D → 2.5D（`Home.tsx:383-388`）
+                    viewMode = when (viewMode) {
+                        HomeMapViewMode.D25 -> HomeMapViewMode.D3
+                        HomeMapViewMode.D3 -> HomeMapViewMode.D2
+                        HomeMapViewMode.D2 -> HomeMapViewMode.D25
+                    }
+                },
+                locating = locating,
+                onLocate = { locate() },
+                campusLabel = if (campusId == CampusLayers.CAMPUS_XIYUAN) "西苑" else "开元",
+                onCycleCampus = {
+                    switchCampus(
+                        if (campusId == CampusLayers.CAMPUS_XIYUAN) {
+                            CampusLayers.CAMPUS_KAIYUAN
+                        } else {
+                            CampusLayers.CAMPUS_XIYUAN
+                        },
+                    )
+                },
+            )
+        }
+
+        // ══ 3. 底部浮卡（Home.tsx:852-1069）═════════════════════════════
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                // `.home-map-dock { bottom: calc(var(--nav-h) + var(--safe-bottom) + 14px) }`
+                // （app.css:3228-3232）—— dock 必须**让开底栏**，否则三枚 POI 胶囊
+                // 会和玻璃底栏叠在一起（实测出现过「充电桩 4/10」压在底栏上）。
+                // --nav-h=60 + 14 = 74dp（safe 已由上面的 navigationBarsPadding 承担）。
+                .padding(bottom = HomeSheetGeometry.DOCK_BOTTOM_INSET_DP.dp)
+                // MAP-05：dock 上滑打开抽屉（`Home.tsx:1012-1016` 的 `beginDrag(e, 'dock')`，
+                // 阈值取同文件抽屉关闭阈值的反向值；展开胶囊时不抢手势）
+                .pointerInput(expandedPoi) {
+                    if (expandedPoi != null) return@pointerInput
+                    var accum = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { accum = 0f },
+                        onVerticalDrag = { change, dy ->
+                            accum += dy
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            if (accum < -HomeSheetGeometry.DRAG_CLOSE_THRESHOLD_PX) {
+                                sheetOpen = true
+                            }
+                            accum = 0f
+                        },
+                        onDragCancel = { accum = 0f },
+                    )
+                }
+                // `.home-map-dock.is-hidden { transform: translate3d(0,28px,0); opacity:0 }`
+                // （app.css:3241-3245）—— 只下沉 28px 并淡出。
+                .graphicsLayer {
+                    alpha = HomeSheetGeometry.dockAlpha(sheetProgress)
+                    translationY = HomeSheetGeometry.dockTranslationY(sheetProgress)
+                },
+        ) {
+            HomeMapDock(
+                selectedPlace = selectedPlace,
+                focusHint = focusHint,
+                // MAP-07：课程 chip 文案「第 start–end 节 · name（room）」
+                todayClassesAtSelected = selectedTodayClasses.map { c -> HomeClassChip(c.id, c.classChipText) },
+                poiExpanded = expandedPoi,
+                poisByFilter = mapOf(
+                    // ⚠️ 快递/澡堂必须来自 `CampusMapPois.pois(campusId)`（按当前校区取表），
+                    // **不能**从 `buildings` 按 category 过滤：GeoJSON 的 buildings 图层里
+                    // 没有 express/bath 这些生活 POI，过滤结果恒为空（实测 size=0）。
+                    HomePoiFilter.EXPRESS to CampusMapPois.pois(campusId)
+                        .filter { it.category == "express" }
+                        .map { HomePoi(it.id, it.name, it.desc, it.badge.orEmpty(), it.center) },
+                    HomePoiFilter.BATH to CampusMapPois.pois(campusId)
+                        .filter { it.category == "bath" }
+                        .map { HomePoi(it.id, it.name, it.desc, it.badge.orEmpty(), it.center) },
+                    // ⚠️ 不再写死单条「地图找桩」。
+                    // 对照 `Home.tsx:998` 的 `items: chargerPois`：展开后横向列出
+                    // **真实校园充电站点**（每个 chip 带站级「空闲/总数」徽标），
+                    // 末尾由 HomeMapDock 追加「全部 ›」。
+                    HomePoiFilter.CHARGER to chargerPois.mapIndexed { idx, p ->
+                        HomePoi(
+                            id = p.id,
+                            // MAP-09：带「充电桩」后缀，chip 渲染时再裁剪（`Home.tsx:214/1214`）
+                            name = p.mapName.ifBlank { p.label },
+                            desc = p.desc,
+                            badge = p.badge.orEmpty(),
+                            center = p.center,
+                            approximate = p.approximate,
+                            chargerKey = p.chargerKey,
+                        )
+                    },
+                ),
+                // 胶囊折叠态右侧大数字 = 全局空闲口求和（`Home.tsx:957`；v0.3.4 仅开元显示）
+                chargerBadge = chargerTotalFree?.toString(),
+                userLocation = userLocation,
+                locating = locating,
+                onLocateUser = { locate() },
+                onCloseSelected = { selectedPlace = null; focusHint = "" },
+                onExpandPoi = { filter ->
+                    expandedPoi = filter
+                    focusHint = ""
+                    // 5f20d80（`Home.tsx:471-480`）：展开充电桩 dock 时记 page_view + map_view
+                    if (filter == HomePoiFilter.CHARGER) {
+                        trackCharge("page_view")
+                        trackCharge("map_view", mapOf("entry" to "charger_dock"))
+                    }
+                },
+                onCollapsePoi = { expandedPoi = null },
+                onSelectPoi = { poi ->
+                    // 点 chip → 选中该地点并飞过去（`Home.tsx:1009-1014`）。
+                    // 三类 id 都在 `allPlaces` 里：建筑、生活 POI、充电站点。
+                    val place = CampusMapPois.find(allPlaces, poi.id)
+                    focusHint = ""
+                    if (place != null) {
+                        selectedPlace = CampusMapPois.toHomeMapPlace(place)
+                    } else if (poi.id.startsWith("poi-charger-placeholder-")) {
+                        // 无数据占位条：没有坐标可飞，退回到「打开充电列表」
+                        onOpenChargers()
+                    } else {
+                        onOpenChargers()
+                    }
+                },
+                // 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`）
+                onOpenChargerList = onOpenChargers,
+                // 选中充电桩卡「查看插口明细」带 chargerKey 直达站点详情（5f20d80）
+                onOpenChargerDetail = onOpenChargerDetail,
+                onNavigateAmap = {
+                    val p = selectedPlace
+                    val c = p?.center
+                    if (p != null && c != null) {
+                        openNavUrl(
+                            context,
+                            CampusMapPois.amapAppUrl(p.name, c, campusId),
+                            CampusMapPois.externalNavUrl(p.name, c, campusId),
+                            amapPackage = "com.autonavi.minimap",
+                            failToast = "未安装可用地图应用",
+                        )
+                    }
+                },
+                onNavigateBaidu = {
+                    val p = selectedPlace
+                    val c = p?.center
+                    if (p != null && c != null) {
+                        openNavUrl(
+                            context,
+                            CampusMapPois.baiduAppUrl(p.name, c, campusId),
+                            CampusMapPois.baiduWebNavUrl(p.name, c, campusId),
+                            amapPackage = "com.baidu.BaiduMap",
+                            failToast = "未安装百度地图或系统地图",
+                        )
+                    }
+                },
+                onOpenSchedule = { study() },
+                onOpenClassrooms = { name -> onOpenClassrooms(name, campusId) },
+                onOpenClassroomsCapsule = { onOpenClassrooms(null, campusId) },
+                onOpenChargers = onOpenChargers,
+                onRequestFullSheet = { sheetOpen = true },
+            )
+        }
+
+        // ══ 4. 抽屉（Home.tsx:1070-1160）════════════════════════════════
+        HomeSheet(
+            expanded = sheetOpen,
+            onExpand = { sheetOpen = true },
+            onCollapse = { sheetOpen = false },
+            focus = state.focus,
+            exam = state.exam,
+            modifier = Modifier
+                .fillMaxSize()
+                // clipToBounds 必须开：抽屉未展开时整体在屏幕下方，
+                // 不裁剪的话它的内容会从底栏缝隙里露出来（实测过）。
+                .clipToBounds()
+                // `.home-sheet-wrap { transform: translate3d(0,100%,0) }`（app.css:3436）
+                // → 关闭态整体下移恰好一屏高度（`inset:0; height:100dvh`，100% 就是整屏）。
+                // `.is-open { transform: translate3d(0,0,0) }`（app.css:3443）。
+                .graphicsLayer {
+                    translationY = HomeSheetGeometry.sheetTranslationY(sheetProgress, size.height)
+                },
+        ) {
+            // 抽屉内可滚动区（`.home-sheet-scroll`，app.css:3452-3458）
+            //
+            // ⚠️ 结构与 CSS 的一一对应（上一版写错了）：
+            //   CSS: `overflow-y:auto` + `padding: ...` —— **padding 在滚动容器自身上，
+            //   内容滚动时不会进入 padding 区**。
+            //   Compose: 若把 padding 写在 `verticalScroll` 之后（内侧），padding 会跟着内容一起滚，
+            //   结果标题会滚进状态栏下面（实测出现过）。
+            //   正确做法是拆成两层：
+            //     外层 Box：fillMaxSize + 所有 inset/padding（固定不动）
+            //     内层 Column：fillMaxSize + verticalScroll（只滚内容）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .navigationBarsPadding()
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = 6.dp,
+                        // padding-bottom: calc(var(--nav-h) + safe + 26)
+                        // 参考站 --nav-h=60（含底栏 8px 底距的余量）、safe≈24、26 → 110px。
+                        // 本端底栏实际占位 = BottomMargin(8) + Padding(5)*2 + ButtonHeight(48) = 66dp，
+                        // 比参考站的 60 多 6dp；safe 已由上面的 navigationBarsPadding() 承担，
+                        // 所以这里再留 66 + 26 + 6(补差) = 98dp，取 100dp。
+                        bottom = HomeSheetGeometry.SHEET_SCROLL_BOTTOM_DP.dp,
+                    ),
+            ) {
+                // 用 rememberUpdatedState 持有最新回调，避免 nestedScroll 的
+                // remember 闭包捕获旧值（sheetOpen 变化后仍读到 true）。
+                val collapseSheetState = rememberUpdatedState(newValue = { sheetOpen = false })
+                val isSheetOpenState = rememberUpdatedState(sheetOpen)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // ⚠️ 这是参考站 `locked='drag'` 分支的 Compose 等价物：
+                        // CSS 版在 `Home.tsx:508-515` 判断「向下拖 且 scrollTop <= 1」时才让抽屉
+                        // 接管手势，否则交给滚动。Compose 里对应 `nestedScroll`：
+                        // 列表已经在顶部时，多余的向下拖动（available.y > 0）转成「收起抽屉」。
+                        .nestedScroll(
+                            remember {
+                                object : NestedScrollConnection {
+                                    override fun onPostScroll(
+                                        consumed: Offset,
+                                        available: Offset,
+                                        source: NestedScrollSource,
+                                    ): Offset {
+                                        // available.y > 0 = 用户还在往下拉，但列表已到顶
+                                        if (available.y > 0f && isSheetOpenState.value) {
+                                            dragAccum += available.y
+                                            if (dragAccum > HomeSheetGeometry.DRAG_CLOSE_THRESHOLD_PX) {
+                                                dragAccum = 0f
+                                                collapseSheetState.value()
+                                            }
+                                            return available
+                                        }
+                                        if (available.y < 0f) dragAccum = 0f
+                                        return Offset.Zero
+                                    }
+                                }
+                            }
+                        )
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
+                ) {
+                // 5. 焦点卡 + 标题行（Home.tsx:1092-1236）
+                HomeSheetHeaderAndFocus(
+                    dayText = state.dayText,
+                    dateText = state.dateText,
+                    week = state.week,
+                    refreshing = state.chargerLoading || state.refreshingSchedule,
+                    focus = state.focus,
+                    onRefresh = refresh,
+                    onBackToMap = { sheetOpen = false },
+                    onOpenSchedule = study,
+                    emptyMessage = scheduleHint,
+                )
+
+                // 6. 考试倒计时（Home.tsx:1237-1261）
+                state.exam?.let { exam ->
+                    HomeExamCard(exam = exam, onClick = onOpenExam ?: study)
+                }
+
+                // 7. 通知卡（Home.tsx:1262-1299）—— N-10：始终渲染（无未读时显示「已全部已读」）
+                HomeNoticeCard(
+                    unreadCount = state.unreadCount,
+                    notices = state.notices,
+                    onOpenAll = notices,
+                    onOpenNotice = { notice -> onOpenNotice?.invoke(notice) ?: notices() },
+                )
+
+                // 8. 今日课表（Home.tsx:1300-1349）
+                HomeTodaySchedule(
+                    classes = state.classes,
+                    onOpenSchedule = study,
+                    emptyMessage = scheduleHint,
+                )
+
+                // 9. 校园服务（Home.tsx:1350-1584）
+                HomeServices(
+                    powerTab = powerTab,
+                    onSelectPowerTab = { powerTab = it },
+                    hasDormSupport = true,
+                    aircon = state.aircon,
+                    dorm = state.dorm,
+                    onBindRoom = { onPowerSettings?.invoke(HomePowerTab.AIRCON) },
+                    onBindDormRoom = { onPowerSettings?.invoke(HomePowerTab.DORM) },
+                    dormRoomLabel = dormRoomLabel,
+                    dormPowerHint = dormPowerHint,
+                    chargerFree = state.chargerFree,
+                    chargerTotal = state.chargerTotal,
+                    chargerStale = state.chargerStale,
+                    chargerLocalCache = state.chargerLocalCache,
+                    chargerLoading = state.chargerLoading,
+                    cardBalance = state.cardBalance,
+                    cardSyncText = state.cardSyncText,
+                    onOpenChargers = onOpenChargers,
+                    onOpenCard = onOpenCard ?: { study() },
+                    onOpenClassrooms = { onOpenClassrooms(null, campusId) },
+                    onOpenGuide = onOpenGuide,
+                )
+                }   // 内层 Column（滚动内容）
+            }       // 外层 Box（固定 inset/padding）
+        }
+    }
+
+    // 底部浮卡向上拖时给一点触觉反馈（对应 kexiaomiao 的 haptic('light')）
+    LaunchedEffect(sheetOpen) {
+        if (sheetOpen) scope.launch { /* 触觉反馈接入点 */ }
+    }
+}
+
+/**
+ * MAP-01：课程胶囊点选楼栋后选中卡上的焦点提示（`Home.tsx:502-518`）：
+ * `正在上课 · 课程名（教室）` / `下一节 08:00 · 课程名（教室）`；
+ * 教室为空显示「教室待定」。
+ */
+internal fun focusHintText(focus: HomeFocus, session: HomeSession?): String = buildString {
+    append(if (focus.phase == HomeFocusPhase.CURRENT) "正在上课" else "下一节 ${focus.start}")
+    append(" · ")
+    append(session?.name.orEmpty())
+    append("（")
+    append(session?.room?.ifBlank { "教室待定" } ?: "教室待定")
+    append("）")
+}
+
+
+/**
+ * 打开导航：先试 App 深链（`androidamap://` / `baidumap://`），失败再退网页链接，
+ * 都失败才 Toast（`Home.tsx:420-437` 的 `navigateWithAmapApp` / `navigateWithBaiduApp`）。
+ */
+private fun openNavUrl(
+    context: android.content.Context,
+    appUrl: String,
+    webUrl: String,
+    amapPackage: String,
+    failToast: String,
+) {
+    val app = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(appUrl))
+        .setPackage(amapPackage)
+    val ok = runCatching { context.startActivity(app) }.isSuccess ||
+        runCatching {
+            context.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(webUrl)),
+            )
+        }.isSuccess
+    if (!ok) android.widget.Toast.makeText(context, failToast, android.widget.Toast.LENGTH_SHORT).show()
+}

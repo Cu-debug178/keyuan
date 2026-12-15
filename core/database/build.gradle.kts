@@ -6,7 +6,7 @@ plugins {
 apply(plugin = "com.google.devtools.ksp")
 
 android {
-    namespace = "top.qianze.campus.core.database"
+    namespace = "cn.edu.haust.campusassistant.core.database"
     compileSdk = libs.versions.compileSdk.get().toInt()
     buildToolsVersion = "36.0.0"
     defaultConfig {

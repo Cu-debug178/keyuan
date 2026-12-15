@@ -7,12 +7,12 @@ plugins {
 }
 
 android {
-    namespace = "top.qianze.campus"
+    namespace = "cn.edu.haust.campusassistant"
     compileSdk = libs.versions.compileSdk.get().toInt()
     buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "top.qianze.campus"
+        applicationId = "cn.edu.haust.campusassistant"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         val localProps = Properties().apply {

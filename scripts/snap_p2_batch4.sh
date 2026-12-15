@@ -6,9 +6,9 @@ ADB="adb -s emulator-5554"
 
 snap() {
   local mode="$1" out="$2" wait="${3:-6}"
-  MSYS_NO_PATHCONV=1 $ADB shell am force-stop top.qianze.campus
+  MSYS_NO_PATHCONV=1 $ADB shell am force-stop cn.edu.haust.campusassistant
   sleep 2
-  MSYS_NO_PATHCONV=1 $ADB shell "am start -W -n top.qianze.campus/.debug.PreviewActivity --es mode $mode" >/dev/null 2>&1
+  MSYS_NO_PATHCONV=1 $ADB shell "am start -W -n cn.edu.haust.campusassistant/.debug.PreviewActivity --es mode $mode" >/dev/null 2>&1
   sleep "$wait"
   MSYS_NO_PATHCONV=1 $ADB shell screencap -p "/sdcard/$out.png"
   MSYS_NO_PATHCONV=1 $ADB pull "/sdcard/$out.png" "docs/screenshots/$out.png" >/dev/null 2>&1

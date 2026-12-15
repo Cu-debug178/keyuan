@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "top.qianze.campus.core.model"
+    namespace = "cn.edu.haust.campusassistant.core.model"
     compileSdk = libs.versions.compileSdk.get().toInt()
     buildToolsVersion = "36.0.0"
     defaultConfig {

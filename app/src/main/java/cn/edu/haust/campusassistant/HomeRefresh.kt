@@ -1,0 +1,96 @@
+package cn.edu.haust.campusassistant
+
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.*
+import cn.edu.haust.campusassistant.core.datastore.CampusAccount
+import cn.edu.haust.campusassistant.core.datastore.UserPreferences
+import cn.edu.haust.campusassistant.core.network.RefreshQueue
+
+/** Home state is normalized into the existing Room snapshots and notice tables. These timestamps
+ * preserve per-source freshness across process death without duplicating a private timetable. */
+internal data class HomeSnapshot(
+    val academicAt: Long = 0,
+    val noticeAt: Long = 0,
+    val cardAt: Long = 0,
+    val dormAt: Long = 0,
+    val noticeSchools: String = "",
+) {
+    fun encode(): String = buildJsonObject {
+        put("academic", academicAt); put("notices", noticeAt); put("card", cardAt); put("dorm", dormAt)
+        put("noticeSchools", noticeSchools)
+    }.toString()
+
+    fun stale(at: Long, now: Long, slow: Boolean = false): Boolean {
+        val ttl = if (slow) 6 * 60 * 60_000L else 10 * 60_000L
+        return at <= 0 || now - at !in 0 until ttl
+    }
+
+    companion object {
+        fun decode(raw: String?): HomeSnapshot = runCatching {
+            val obj = Json.parseToJsonElement(raw.orEmpty()).jsonObject
+            fun at(name: String) = obj[name]?.jsonPrimitive?.longOrNull ?: 0L
+            HomeSnapshot(at("academic"), at("notices"), at("card"), at("dorm"),
+                obj["noticeSchools"]?.jsonPrimitive?.contentOrNull.orEmpty())
+        }.getOrDefault(HomeSnapshot())
+    }
+}
+
+internal class HomeRefresh(private val app: Campus) {
+    private val run = RefreshQueue()
+    private val restored = AtomicBoolean(false)
+
+    suspend fun restore() = run.run("restore") { restoreSources() }
+
+    private suspend fun restoreSources() {
+        if (restored.get()) return
+        app.study.loadCache()
+        coroutineScope {
+            launch { app.notices.loadCached() }
+            launch { app.card.loadCached() }
+            launch { app.dormPower.restore() }
+            launch { app.chargeStore.restoreSnapshot() }
+        }
+        restored.set(true)
+    }
+
+    suspend fun refresh(settings: UserPreferences, force: Boolean) {
+        run.run(if (force) "manual" else "automatic") {
+            withContext(Dispatchers.IO) {
+                restoreSources()
+                val state = HomeSnapshot.decode(app.db.load(KEY))
+                val now = System.currentTimeMillis()
+                val selected = settings.subscribedColleges.sorted().joinToString(",")
+                val school = app.campusCookies.hasCookieForHost("haust.edu.cn") ||
+                    app.campusLogin.load(CampusAccount.SCHOOL) != null
+                coroutineScope {
+                    if (force) launch { app.charge.refresh() }
+                    if (force || state.stale(state.noticeAt, now) || selected != state.noticeSchools) {
+                        launch { app.notices.refreshAll(settings.subscribedColleges) }
+                    }
+                    if (school && (force || state.stale(state.academicAt, now, slow = true))) {
+                        launch { app.study.refreshEams() }
+                    }
+                    if (school && (force || state.stale(state.cardAt, now))) launch { app.card.refresh() }
+                    if (force || state.stale(state.dormAt, now)) launch { app.dormPower.refresh() }
+                    if (!settings.demoMode) launch { app.study.refreshChaoxingIfStale(force = force) }
+                }
+                val study = app.study.state.value
+                val notices = app.notices.state.value
+                val card = app.card.state.value.info
+                val dorm = app.dormPower.state.value.reading
+                app.db.save(KEY, HomeSnapshot(
+                    academicAt = minOf(study.courses.fetchedAt, study.exams.fetchedAt).coerceAtLeast(state.academicAt),
+                    noticeAt = maxOf(notices.lastSyncedAt, state.noticeAt),
+                    cardAt = card?.fetchedAt ?: 0L,
+                    dormAt = dorm?.syncedAt ?: 0L,
+                    noticeSchools = if (notices.lastSyncedAt > state.noticeAt) selected else state.noticeSchools,
+                ).encode())
+            }
+        }
+    }
+    private companion object { const val KEY = "school:home_refresh" }
+}
