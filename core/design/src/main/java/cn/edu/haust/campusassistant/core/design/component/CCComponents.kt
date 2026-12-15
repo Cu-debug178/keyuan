@@ -81,10 +81,11 @@ fun CCCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     contentPadding: Dp? = null,
+    cornerRadius: Dp = CCRadius.Card,
     content: @Composable () -> Unit,
 ) {
     val dark = LocalIsDark.current
-    val shape = RoundedCornerShape(CCRadius.Card)
+    val shape = RoundedCornerShape(cornerRadius)
     val base = if (dark) {
         modifier
     } else {

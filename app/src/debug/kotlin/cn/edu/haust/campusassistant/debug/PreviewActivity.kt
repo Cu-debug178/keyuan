@@ -376,6 +376,9 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
     var showHome by remember { mutableStateOf(mode == "home-focus" || mode == "home-exam") }
     var showExam by remember { mutableStateOf(false) }
     when {
+        mode.startsWith("charger-") -> {
+            PreviewCharger(mode)
+        }
         mode.startsWith("statistics-privacy") -> {
             var enabled by remember(mode) { mutableStateOf(mode != "statistics-privacy-off") }
             cn.edu.haust.campusassistant.ui.screen.StatisticsPrivacyContent(enabled, { enabled = it }, {})
@@ -1438,6 +1441,308 @@ private fun PreviewDarkCharger() {
                 }
             }
         }
+        }
+    }
+}
+
+@Composable
+private fun PreviewCharger(mode: String) {
+    val dark = LocalIsDark.current
+    val (canvasTop, canvasRest) = cn.edu.haust.campusassistant.core.design.theme.GlassVisuals.canvasGradient(dark)
+    val qianyuanKey = "zzsx|河科大开元校区乾园8|27"
+    val jingyuanKey = "zzsx|河科大开元校区菁园12|31"
+    val previewDevices = remember {
+        val elapsedForFirst = listOf(265, 210, 120, 45, 195, 50, 60, 145, 225, 35)
+        fun connectorsOf(sid: String, elapsedList: List<Int>, freeIndex: Int = -1) = (0..9).map { idx ->
+            cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef(
+                stationId = sid,
+                connectorId = idx.toString(),
+                status = if (idx == freeIndex) "AVAILABLE" else "CHARGING",
+                elapsedMinutes = if (idx == freeIndex) 0 else elapsedList[idx % elapsedList.size],
+                power = null,
+                chargingSince = if (idx == 4) "2026-12-15T10:27:00+08:00" else null,
+            )
+        }
+        listOf(
+            cn.edu.haust.campusassistant.core.common.ChargeRows.DeviceRow(
+                provider = "zzsx",
+                stationId = "SGR00000322",
+                rawName = "河科大开元校区乾园8",
+                areaId = "27",
+                zone = "north",
+                totalPorts = 10,
+                freePorts = 0,
+                chargingPorts = 10,
+                maxElapsedMinutes = 265,
+                distanceMeters = 65.0,
+                connectors = listOf(
+                    cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef("SGR00000322", "0", "CHARGING", 265, null),
+                    cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef("SGR00000322", "1", "CHARGING", 215, null),
+                    cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef("SGR00000322", "2", "CHARGING", 115, null),
+                    cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef("SGR00000322", "3", "CHARGING", 55, null),
+                    cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef("SGR00000322", "4", "CHARGING", 256, null, "2026-12-15T10:27:00+08:00"),
+                    cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef("SGR00000322", "5", "CHARGING", 40, null),
+                    cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef("SGR00000322", "6", "CHARGING", 45, null),
+                    cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef("SGR00000322", "7", "CHARGING", 145, null),
+                    cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef("SGR00000322", "8", "CHARGING", 225, null),
+                    cn.edu.haust.campusassistant.core.common.ChargeCore.ConnectorRef("SGR00000322", "9", "CHARGING", 30, null),
+                ),
+                jumpName = "中州充电",
+                jumpAppId = "wx0000000000000001",
+                online = true,
+            ),
+            cn.edu.haust.campusassistant.core.common.ChargeRows.DeviceRow(
+                provider = "zzsx",
+                stationId = "SGR00000321",
+                rawName = "河科大开元校区乾园8",
+                areaId = "27",
+                zone = "north",
+                totalPorts = 10,
+                freePorts = 0,
+                chargingPorts = 10,
+                maxElapsedMinutes = 240,
+                distanceMeters = 65.0,
+                connectors = connectorsOf("SGR00000321", elapsedForFirst),
+                jumpName = "中州充电",
+                jumpAppId = "wx0000000000000001",
+                online = true,
+            ),
+        ) + (320 downTo 313).map { num ->
+            val sid = "SGR00000$num"
+            val zone = if (num <= 315) "south" else "north"
+            val freeIdx = if (num == 313) 0 else -1
+            cn.edu.haust.campusassistant.core.common.ChargeRows.DeviceRow(
+                provider = "zzsx",
+                stationId = sid,
+                rawName = "河科大开元校区乾园8",
+                areaId = "27",
+                zone = zone,
+                totalPorts = 10,
+                freePorts = if (freeIdx >= 0) 1 else 0,
+                chargingPorts = if (freeIdx >= 0) 9 else 10,
+                maxElapsedMinutes = 200,
+                distanceMeters = 68.0,
+                connectors = connectorsOf(sid, elapsedForFirst, freeIdx),
+                jumpName = "中州充电",
+                jumpAppId = "wx0000000000000001",
+                online = true,
+            )
+        }
+    }
+    val qianyuanRow = remember {
+        cn.edu.haust.campusassistant.core.common.ChargeRows.Row(
+            key = qianyuanKey,
+            provider = "zzsx",
+            providerName = "双新电器",
+            name = "乾园8号楼",
+            rawName = "河科大开元校区乾园8",
+            areaId = "27",
+            zone = null,
+            zoneLabel = null,
+            stationIds = previewDevices.map { it.stationId },
+            deviceCount = 10,
+            totalPorts = 100,
+            freePorts = 1,
+            chargingPorts = 99,
+            maxElapsedMinutes = 265,
+            distanceMeters = 65.0,
+            lat = 34.602,
+            lng = 112.422,
+            connectors = emptyList(),
+            jumpName = "中州充电",
+            jumpAppId = "wx0000000000000001",
+            online = true,
+            full = false,
+        )
+    }
+    val allPreviewRows = remember {
+        val jingyuan12 = cn.edu.haust.campusassistant.core.common.ChargeRows.Row(
+            key = jingyuanKey,
+            provider = "zzsx",
+            providerName = "双新电器",
+            name = "菁园12号楼",
+            rawName = "河科大开元校区菁园12",
+            areaId = "31",
+            zone = null,
+            zoneLabel = null,
+            stationIds = listOf("SGR00000401"),
+            deviceCount = 5,
+            totalPorts = 50,
+            freePorts = 2,
+            chargingPorts = 48,
+            maxElapsedMinutes = 180,
+            distanceMeters = 838.0,
+            lat = 34.597,
+            lng = 112.413,
+            connectors = emptyList(),
+            jumpName = "中州充电",
+            jumpAppId = "wx0000000000000001",
+            online = true,
+            full = false,
+        )
+        val extraFree = (1..57).map { idx ->
+            cn.edu.haust.campusassistant.core.common.ChargeRows.Row(
+                key = "zzsx|free-$idx|$idx",
+                provider = "zzsx",
+                providerName = "双新电器",
+                name = "示例站点 $idx",
+                rawName = "示例站点 $idx",
+                areaId = "$idx",
+                zone = null,
+                zoneLabel = null,
+                stationIds = listOf("DEV$idx"),
+                deviceCount = 2,
+                totalPorts = 20,
+                freePorts = 6,
+                chargingPorts = 14,
+                maxElapsedMinutes = 90,
+                distanceMeters = 900.0 + idx,
+                lat = null,
+                lng = null,
+                connectors = emptyList(),
+                jumpName = "中州充电",
+                jumpAppId = null,
+                online = true,
+                full = false,
+            )
+        }
+        val extraFull = (1..22).map { idx ->
+            cn.edu.haust.campusassistant.core.common.ChargeRows.Row(
+                key = "zzsx|full-$idx|$idx",
+                provider = "zzsx",
+                providerName = "双新电器",
+                name = "满载站点 $idx",
+                rawName = "满载站点 $idx",
+                areaId = "f$idx",
+                zone = null,
+                zoneLabel = null,
+                stationIds = listOf("FULL$idx"),
+                deviceCount = 2,
+                totalPorts = 20,
+                freePorts = 0,
+                chargingPorts = 10,
+                maxElapsedMinutes = 120,
+                distanceMeters = 1200.0 + idx,
+                lat = null,
+                lng = null,
+                connectors = emptyList(),
+                jumpName = "中州充电",
+                jumpAppId = null,
+                online = true,
+                full = true,
+            )
+        }
+        listOf(qianyuanRow, jingyuan12) + extraFree + extraFull
+    }
+    var filter by remember { mutableStateOf("all") }
+    var sort by remember { mutableStateOf(cn.edu.haust.campusassistant.core.common.ChargeCore.SortMode.DISTANCE) }
+    var query by remember { mutableStateOf("") }
+    var favs by remember { mutableStateOf(emptySet<String>()) }
+    var subs by remember { mutableStateOf(mapOf(qianyuanKey to "乾园8号楼")) }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0f to canvasTop,
+                        cn.edu.haust.campusassistant.core.design.theme.GlassVisuals.CANVAS_GRADIENT_STOP to canvasRest,
+                        1f to canvasRest,
+                    ),
+                ),
+            )
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        when (mode) {
+            "charger-list" -> cn.edu.haust.campusassistant.ui.screen.ChargerListContent(
+                title = "充电桩",
+                allRows = allPreviewRows,
+                visibleRows = allPreviewRows,
+                deviceCount = 174,
+                totalPorts = 1752,
+                freePorts = 368,
+                chargingPorts = 1282,
+                loading = false,
+                error = null,
+                isLocalCache = false,
+                isBackendStale = true,
+                syncClock = "14:43",
+                ageSec = 19,
+                favorites = favs,
+                subscriptions = subs,
+                notifyDisabled = false,
+                busyKey = null,
+                liveStatus = cn.edu.haust.campusassistant.core.common.ChargeLiveIsland.Status(
+                    supported = true,
+                    sdkInt = 36,
+                    notificationsEnabled = true,
+                    permissionGranted = true,
+                    promotedAllowed = true,
+                    backgroundPollEnabled = true,
+                ),
+                onlyMode = false,
+                filter = filter,
+                onFilterChange = { filter = it },
+                sort = sort,
+                onSortChange = { sort = it },
+                query = query,
+                onQueryChange = { query = it },
+                userLocation = null,
+                locating = false,
+                onLocate = {},
+                onBack = {},
+                onRefresh = {},
+                onOpenBgGuide = {},
+                onOpenStation = {},
+                onToggleFavorite = { r -> favs = if (r.key in favs) favs - r.key else favs + r.key },
+                onToggleSubscribe = { r -> subs = if (r.key in subs) subs - r.key else subs + (r.key to r.name) },
+            )
+            "charger-station" -> cn.edu.haust.campusassistant.ui.screen.StationDetailScreenV2(
+                row = qianyuanRow,
+                detail = cn.edu.haust.campusassistant.ui.screen.ChargeBackendDetail(
+                    row = qianyuanRow,
+                    devices = previewDevices,
+                    totalPorts = 100,
+                    freePorts = 1,
+                    chargingPorts = 99,
+                    generatedAt = "2026-12-15T14:43:00+08:00",
+                ),
+                loading = false,
+                error = "",
+                favorites = favs,
+                subscriptions = subs,
+                notifyDisabled = false,
+                busy = false,
+                onBack = {},
+                onRefresh = {},
+                onToggleFavorite = { favs = if (qianyuanKey in favs) favs - qianyuanKey else favs + qianyuanKey },
+                onToggleSubscribe = { subs = if (qianyuanKey in subs) subs - qianyuanKey else subs + (qianyuanKey to "乾园8号楼") },
+                onOpenPort = { _, _ -> },
+                toast = {},
+            )
+            "charger-port" -> cn.edu.haust.campusassistant.ui.screen.PortDetailScreenV2(
+                row = qianyuanRow,
+                deviceId = "SGR00000322",
+                connector = previewDevices.first().connectors[4],
+                subscriptions = subs,
+                notifyDisabled = false,
+                liveStatus = cn.edu.haust.campusassistant.core.common.ChargeLiveIsland.Status(
+                    supported = true,
+                    sdkInt = 36,
+                    notificationsEnabled = true,
+                    permissionGranted = true,
+                    promotedAllowed = true,
+                ),
+                liveBusy = false,
+                onBack = {},
+                onRefresh = {},
+                onTogglePortNotify = {},
+                onToggleLive = {},
+                onOpenPromotedGuide = {},
+                toast = {},
+            )
         }
     }
 }

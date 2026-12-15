@@ -12,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.FlowRow
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.items
@@ -50,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -59,6 +62,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import cn.edu.haust.campusassistant.Campus
 import cn.edu.haust.campusassistant.ChargeJson
@@ -292,9 +296,48 @@ fun ChargerListScreen(
             ?.let { deviceId to it }
     }
 
-    // 打开详情时拉一次实时插口明细
+    // 列表页浏览与搜索防抖上报（对齐 ChargersPage.tsx:1290-1305）
+    LaunchedEffect(openedRow == null) {
+        if (openedRow == null) {
+            app.chargeTrack.track("page_view", ChargeTrack.Opts(page = "app/chargers"))
+        }
+    }
+    LaunchedEffect(query, rows.size, openedRow == null) {
+        val keyword = query.trim()
+        if (keyword.isEmpty() || openedRow != null) return@LaunchedEffect
+        delay(700)
+        app.chargeTrack.track(
+            "search",
+            ChargeTrack.Opts(
+                page = "app/chargers",
+                props = mapOf("keyword" to keyword.take(32), "resultCount" to rows.size.toString()),
+            ),
+        )
+    }
+
+    // 打开详情时清理旧站状态并拉取实时插口明细（对齐 ChargersPage.tsx:673-700, 1453）
     LaunchedEffect(openedRow?.key) {
-        val row = openedRow ?: return@LaunchedEffect
+        val row = openedRow
+        if (row == null) {
+            detail = null
+            detailError = ""
+            selectedPort = null
+            return@LaunchedEffect
+        }
+        if (detail?.row?.key != row.key) {
+            detail = null
+            selectedPort = null
+        }
+        val campus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name }) ?: CampusMapPois.CAMPUS_KAIYUAN
+        val sid = row.stationIds.firstOrNull() ?: row.rawName.ifBlank { row.name }
+        app.chargeTrack.track(
+            "page_view",
+            ChargeTrack.Opts(page = "app/station", campus = campus, provider = row.provider, stationId = sid),
+        )
+        app.chargeTrack.track(
+            "station_view",
+            ChargeTrack.Opts(page = "app/station", campus = campus, provider = row.provider, stationId = sid),
+        )
         detailLoading = true
         detailError = ""
         runCatching { app.chargeStore.fetchSiteDetail(row.rawName, row.provider) }
@@ -313,9 +356,27 @@ fun ChargerListScreen(
                     ?: e.message ?: "实时插口数据加载失败"
             }
         detailLoading = false
+    }
+
+    // 单口详情浏览上报（仅切换具体插口时上报一次，对齐 ChargersPage.tsx:329-347）
+    LaunchedEffect(openedRow?.key, activePort?.first, activePort?.second?.connectorId) {
+        val row = openedRow ?: return@LaunchedEffect
+        val (deviceId, connector) = activePort ?: return@LaunchedEffect
+        val campus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name }) ?: CampusMapPois.CAMPUS_KAIYUAN
+        val status = ChargeCore.normalizeStatus(connector.status)
         app.chargeTrack.track(
-            "station_view",
-            ChargeTrack.Opts(page = "app/station", provider = row.provider, stationId = row.stationIds.firstOrNull()),
+            "page_view",
+            ChargeTrack.Opts(page = "app/port", campus = campus, provider = row.provider, stationId = deviceId),
+        )
+        app.chargeTrack.track(
+            "pile_view",
+            ChargeTrack.Opts(
+                page = "app/port",
+                campus = campus,
+                provider = row.provider,
+                stationId = deviceId,
+                props = mapOf("connectorId" to connector.connectorId, "status" to status),
+            ),
         )
     }
 
@@ -323,6 +384,8 @@ fun ChargerListScreen(
     if (openedRow != null && activePort != null) {
         val (deviceId, connector) = activePort
         val portLabel = ChargeCore.pinLabel(connector.connectorId)
+        val portCampus = CampusMapPois.detectCampusFromText(openedRow.rawName.ifBlank { openedRow.name })
+            ?: CampusMapPois.CAMPUS_KAIYUAN
         val portInput = ChargeLiveIsland.StartInput(
             provider = openedRow.provider,
             stationName = openedRow.rawName,
@@ -344,20 +407,33 @@ fun ChargerListScreen(
             connector = connector,
             subscriptions = subscriptions,
             notifyDisabled = storeState.notifyDisabled,
+            busy = busyKey == openedRow.key,
+            refreshing = detailLoading,
             liveStatus = liveStatus,
             liveBusy = liveBusy,
             onBack = { selectedPort = null },
             onRefresh = {
                 scope.launch {
+                    detailLoading = true
+                    detailError = ""
                     runCatching { app.chargeStore.fetchSiteDetail(openedRow.rawName, openedRow.provider) }
                         .onSuccess { site ->
-                            detail = detail?.copy(
+                            detail = ChargeBackendDetail(
+                                row = openedRow,
                                 devices = ChargeJson.devices(site.devices),
                                 totalPorts = site.totalPorts,
                                 freePorts = site.freePorts,
                                 chargingPorts = site.chargingPorts,
+                                generatedAt = site.generatedAt,
                             )
                         }
+                        .onFailure { e ->
+                            val msg = (e as? cn.edu.haust.campusassistant.core.network.ChargeApiError)?.userMessage()
+                                ?: e.message ?: "实时插口数据加载失败"
+                            detailError = msg
+                            toast = msg
+                        }
+                    detailLoading = false
                 }
             },
             onTogglePortNotify = {
@@ -375,6 +451,7 @@ fun ChargerListScreen(
                                 "notify_subscribe",
                                 ChargeTrack.Opts(
                                     page = "app/port",
+                                    campus = portCampus,
                                     provider = openedRow.provider,
                                     stationId = deviceId,
                                     props = mapOf("kind" to "port", "connectorId" to connector.connectorId),
@@ -390,6 +467,18 @@ fun ChargerListScreen(
                 if (portLive) stopLiveIsland() else startLiveIsland(portInput, portLabel, alsoEnableBgPoll = false)
             },
             onOpenPromotedGuide = { guide = GuideState.Promoted },
+            onTrackProviderJump = { target ->
+                app.chargeTrack.track(
+                    "provider_jump",
+                    ChargeTrack.Opts(
+                        page = "app/port",
+                        campus = portCampus,
+                        provider = openedRow.provider,
+                        stationId = deviceId,
+                        props = mapOf("target" to target),
+                    ),
+                )
+            },
             toast = { toast = it },
         )
         GuideDialog(
@@ -407,6 +496,8 @@ fun ChargerListScreen(
 
     // ── 站点详情 ──────────────────────────────────────────────────────────
     if (openedRow != null) {
+        val stationCampus = CampusMapPois.detectCampusFromText(openedRow.rawName.ifBlank { openedRow.name })
+            ?: CampusMapPois.CAMPUS_KAIYUAN
         StationDetailScreenV2(
             row = openedRow,
             detail = detail,
@@ -420,6 +511,7 @@ fun ChargerListScreen(
             onRefresh = {
                 scope.launch {
                     detailLoading = true
+                    detailError = ""
                     runCatching { app.chargeStore.fetchSiteDetail(openedRow.rawName, openedRow.provider) }
                         .onSuccess { site ->
                             detail = ChargeBackendDetail(
@@ -441,8 +533,9 @@ fun ChargerListScreen(
             onToggleFavorite = {
                 scope.launch {
                     busyKey = openedRow.key
-                    val err = app.chargeStore.toggleFavorite(openedRow)
-                    if (err != null) toast = err else toast = if (favorites?.contains(openedRow.key) == true) "已取消收藏" else "已收藏该站点"
+                    val wasFav = favorites?.contains(openedRow.key) == true
+                    val err = app.chargeStore.toggleFavorite(openedRow, page = "app/station", campus = stationCampus)
+                    toast = err ?: if (wasFav) "已取消收藏" else "已收藏该站点"
                     busyKey = null
                 }
             },
@@ -450,7 +543,7 @@ fun ChargerListScreen(
                 scope.launch {
                     busyKey = openedRow.key
                     val wasSub = subscriptions?.containsKey(openedRow.key) == true
-                    val err = app.chargeStore.toggleStationNotify(openedRow)
+                    val err = app.chargeStore.toggleStationNotify(openedRow, page = "app/station", campus = stationCampus)
                     if (err != null) {
                         toast = err
                     } else {
@@ -466,16 +559,19 @@ fun ChargerListScreen(
                 }
             },
             onOpenPort = { deviceId, connectorId ->
+                selectedPort = deviceId to connectorId
+            },
+            onTrackProviderJump = { target ->
                 app.chargeTrack.track(
-                    "pile_view",
+                    "provider_jump",
                     ChargeTrack.Opts(
-                        page = "app/port",
+                        page = "app/station",
+                        campus = stationCampus,
                         provider = openedRow.provider,
-                        stationId = deviceId,
-                        props = mapOf("connectorId" to connectorId),
+                        stationId = openedRow.stationIds.firstOrNull() ?: openedRow.rawName.ifBlank { openedRow.name },
+                        props = mapOf("target" to target),
                     ),
                 )
-                selectedPort = deviceId to connectorId
             },
             toast = { toast = it },
         )
@@ -493,179 +589,76 @@ fun ChargerListScreen(
     }
 
     // ── 列表 ──────────────────────────────────────────────────────────────
-    val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+    val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val syncClock = if (storeState.updatedAt > 0) fmt.format(Date(storeState.updatedAt)) else ""
-    val isLocalCache = storeState.localCache
-    val isBackendStale = storeState.stale && !storeState.localCache
-    val freeSites = storeState.rows.count { it.freePorts > 0 }
+    val isLocalCache = storeState.localCache || (!storeState.error.isNullOrBlank() && storeState.rows.isNotEmpty())
+    val isBackendStale = storeState.stale && !isLocalCache
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        ChargeHeader(
-            title = if (only != null) "我的收藏" else "充电桩",
-            subtitle = "空闲 " + storeState.freePorts + " / " + storeState.totalPorts + " · " + rows.size + " 座站点",
-            onBack = onBack,
-            onRefresh = { scope.launch { app.chargeStore.refresh(); app.chargeStore.syncActions() } },
-            busy = storeState.loading,
-        )
-        LazyColumn(
-            contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 6.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (isLocalCache) {
-                        InfoBanner((storeState.error ?: "网络刷新失败") + "，当前显示本机离线缓存。")
-                    } else if (isBackendStale) {
-                        InfoBanner("后端部分平台采集延迟，当前显示服务端上次同步数据。")
-                    } else if (storeState.error != null) {
-                        InfoBanner(storeState.error!!)
-                    }
-
-                    val subscriptionCount = subscriptions?.size ?: 0
-                    if (liveStatus.supported && subscriptionCount > 0 &&
-                        (!liveStatus.backgroundPollEnabled || !liveStatus.notificationsEnabled || !liveStatus.permissionGranted)
-                    ) {
-                        ChargeListBanner(CCIcons.Bell, "已订阅 $subscriptionCount 个空闲提醒 · 后台轮询未开启",
-                            "点此引导开启 15 分钟后台检测与通知权限，切出应用也能收到提醒",
-                            CCColor.Charging, { guide = GuideState.BackgroundPoll() })
-                    }
-                    val favoritesFree = resolvedRows.filter { it.freePorts > 0 && favorites?.contains(it.key) == true }
-                    if (favoritesFree.isNotEmpty()) {
-                        val names = favoritesFree.take(2).joinToString("、") { it.name }
-                        val more = if (favoritesFree.size > 2) " 等 " + favoritesFree.size + " 处" else ""
-                        ChargeListBanner(CCIcons.Bolt, "你收藏的站点现在有空闲",
-                            names + more + " · 共 " + favoritesFree.sumOf { it.freePorts } + " 个空闲口",
-                            CCColor.Available, { filter = "fav" })
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        KpiCard(storeState.rows.size.toString(), "充电站", ink, grey, Modifier.weight(1f))
-                        KpiCard(storeState.totalPorts.toString(), "总接口", ink, grey, Modifier.weight(1f))
-                        KpiCard(storeState.freePorts.toString(), "空闲中", CCColor.Available, CCColor.Available, Modifier.weight(1f))
-                        KpiCard(storeState.chargingPorts.toString(), "充电中", CCColor.Charging, CCColor.Charging, Modifier.weight(1f))
-                    }
-
-                    val syncAccent = if (isLocalCache) CCColor.Fault else if (isBackendStale) CCColor.Charging else CCColor.Available
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically) {
-                            ChargePulse(syncAccent)
-                            Text(
-                                if (isLocalCache) "本地离线缓存" else if (isBackendStale) "服务端缓存延迟" else "电桩遥测在线",
-                                fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
-                                color = if (dark) CCDarkColor.Slate else CCColor.Slate,
-                            )
-                            if (syncClock.isNotEmpty()) Text("· 更新于 $syncClock", fontSize = 11.sp, color = grey)
-                            if (!isLocalCache) storeState.ageSec?.let { Text("· " + it + "s 前采集", fontSize = 11.sp, color = grey) }
-                        }
-                        Text(storeState.devices.size.toString() + " 台设备", fontSize = 11.sp, color = grey)
-                    }
-
-                    ChargeSearch(query) { query = it }
-
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (only == null) ChargeChip("常用收藏", { filter = "fav" }, filter == "fav",
-                            icon = CCIcons.Heart, count = favorites?.size ?: 0, favorite = true)
-                        ChargeChip("全部", { filter = "all" }, filter == "all")
-                        ChargeChip("有空闲", { filter = "free" }, filter == "free", count = freeSites)
-                        PROVIDER_CODES.forEach { code ->
-                            ChargeChip(ChargeCore.providerLabel(code), { filter = code }, filter == code, dot = providerDot(code))
-                        }
-                    }
-
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("排序", fontSize = 12.sp, color = grey)
-                        ChargeSegments(
-                            options = listOf(ChargeCore.SortMode.DISTANCE to "距离", ChargeCore.SortMode.FREE to "空闲数",
-                                ChargeCore.SortMode.ELAPSED to "已充时长"),
-                            current = sort,
-                            onChange = { sort = it },
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (onLocate != null) {
-                            ChargeChip(if (locating) "定位中…" else if (userLocation != null) "已定位" else "定位测距",
-                                onLocate, selected = userLocation != null, enabled = !locating, icon = CCIcons.Pin)
-                        }
-                    }
-
-                    when {
-                        storeState.loading && storeState.rows.isEmpty() -> LoadingSkeleton()
-                        only == null && filter == "fav" && favorites == null -> CCEmpty(
-                            title = "收藏暂未同步",
-                            sub = "请点击右上角刷新重试。",
-                            icon = CCIcons.Heart,
-                        )
-                        rows.isEmpty() -> CCEmpty(
-                            title = "没有匹配的楼栋",
-                            sub = "换个关键词或筛选条件试试。",
-                            icon = CCIcons.Bolt,
-                        )
+    ChargerListContent(
+        title = if (only != null) "我的收藏" else "充电桩",
+        allRows = resolvedRows,
+        visibleRows = rows,
+        deviceCount = storeState.devices.size,
+        totalPorts = storeState.totalPorts,
+        freePorts = storeState.freePorts,
+        chargingPorts = storeState.chargingPorts,
+        loading = storeState.loading,
+        error = storeState.error,
+        isLocalCache = isLocalCache,
+        isBackendStale = isBackendStale,
+        syncClock = syncClock,
+        ageSec = storeState.ageSec,
+        favorites = favorites,
+        subscriptions = subscriptions,
+        notifyDisabled = storeState.notifyDisabled,
+        busyKey = busyKey,
+        liveStatus = liveStatus,
+        onlyMode = only != null,
+        filter = filter,
+        onFilterChange = { filter = it },
+        sort = sort,
+        onSortChange = { sort = it },
+        query = query,
+        onQueryChange = { query = it },
+        userLocation = userLocation,
+        locating = locating,
+        onLocate = onLocate,
+        onBack = onBack,
+        onRefresh = { scope.launch { app.chargeStore.refresh(); app.chargeStore.syncActions() } },
+        onOpenBgGuide = { guide = GuideState.BackgroundPoll() },
+        onOpenStation = { row ->
+            if (row.key.isBlank()) return@ChargerListContent
+            onOpenKey(row.key)
+        },
+        onToggleFavorite = { row ->
+            scope.launch {
+                busyKey = row.key
+                val wasFav = favorites?.contains(row.key) == true
+                val campus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name })
+                    ?: CampusMapPois.CAMPUS_KAIYUAN
+                val err = app.chargeStore.toggleFavorite(row, page = "app/chargers", campus = campus)
+                toast = err ?: if (wasFav) "已取消收藏" else "已收藏该站点"
+                busyKey = null
+            }
+        },
+        onToggleSubscribe = { row ->
+            scope.launch {
+                busyKey = row.key
+                val wasSub = subscriptions?.containsKey(row.key) == true
+                val campus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name })
+                    ?: CampusMapPois.CAMPUS_KAIYUAN
+                val err = app.chargeStore.toggleStationNotify(row, page = "app/chargers", campus = campus)
+                toast = err ?: if (wasSub) "已关闭该站点提醒" else "已订阅「空闲了提醒我一次」"
+                if (err == null && !wasSub) {
+                    val st = app.chargeLive.refreshStatus()
+                    if (ChargeLiveIsland.resolvePostSubscribeGuide(st, "station") == ChargeLiveIsland.Guide.SUBSCRIBE_BG) {
+                        guide = GuideState.BackgroundPoll(row.name)
                     }
                 }
+                busyKey = null
             }
-
-            items(rows, key = { it.key }) { row ->
-                ChargeStationCard(
-                    row = row,
-                    isFav = favorites?.contains(row.key) == true,
-                    isSubscribed = subscriptions?.containsKey(row.key) == true,
-                    favReady = favorites != null,
-                    subReady = subscriptions != null,
-                    notifyDisabled = storeState.notifyDisabled,
-                    busy = busyKey == row.key,
-                    onOpen = {
-                        if (row.key.isBlank()) return@ChargeStationCard
-                        app.chargeTrack.track(
-                            "page_view",
-                            ChargeTrack.Opts(page = "app/chargers", provider = row.provider),
-                        )
-                        onOpenKey(row.key)
-                    },
-                    onToggleFavorite = {
-                        scope.launch {
-                            busyKey = row.key
-                            val wasFav = favorites?.contains(row.key) == true
-                            val err = app.chargeStore.toggleFavorite(row)
-                            toast = err ?: if (wasFav) "已取消收藏" else "已收藏该站点"
-                            busyKey = null
-                        }
-                    },
-                    onToggleSubscribe = {
-                        scope.launch {
-                            busyKey = row.key
-                            val wasSub = subscriptions?.containsKey(row.key) == true
-                            val err = app.chargeStore.toggleStationNotify(row)
-                            toast = err ?: if (wasSub) "已关闭该站点提醒" else "已订阅「空闲了提醒我一次」"
-                            if (err == null && !wasSub) {
-                                // 与参考端一致：先用 `resolvePostSubscribeGuide` 决定是否弹后台轮询引导（`ChargersPage.tsx:1204-1216`）
-                                val st = app.chargeLive.refreshStatus()
-                                if (ChargeLiveIsland.resolvePostSubscribeGuide(st, "station") == ChargeLiveIsland.Guide.SUBSCRIBE_BG) {
-                                    guide = GuideState.BackgroundPoll(row.name)
-                                }
-                            }
-                            busyKey = null
-                        }
-                    },
-                )
-            }
-
-            item {
-                val cacheSuffix = if (isLocalCache) "（本地离线缓存）" else if (isBackendStale) "（服务端缓存）" else ""
-                val ageSuffix = if (!isLocalCache && storeState.ageSec != null) " · ${storeState.ageSec}s 前采集" else ""
-                Text(
-                    text = "数据来自自建充电后端$cacheSuffix$ageSuffix",
-                    fontSize = 11.sp,
-                    color = grey,
-                )
-            }
-        }
-    }
+        },
+    )
 
     GuideDialog(
         state = guide,
@@ -677,6 +670,233 @@ fun ChargerListScreen(
         onOpenPromotedSettings = { app.chargeLive.openPromotedSettings() },
         onStartLiveIsland = { input, portLabel -> startLiveIsland(input, portLabel, alsoEnableBgPoll = true) },
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ChargerListContent(
+    title: String,
+    allRows: List<ChargeRows.Row>,
+    visibleRows: List<ChargeRows.Row>,
+    deviceCount: Int,
+    totalPorts: Int,
+    freePorts: Int,
+    chargingPorts: Int,
+    loading: Boolean,
+    error: String?,
+    isLocalCache: Boolean,
+    isBackendStale: Boolean,
+    syncClock: String,
+    ageSec: Int?,
+    favorites: Set<String>?,
+    subscriptions: Map<String, String>?,
+    notifyDisabled: Boolean,
+    busyKey: String?,
+    liveStatus: ChargeLiveIsland.Status,
+    onlyMode: Boolean,
+    filter: String,
+    onFilterChange: (String) -> Unit,
+    sort: ChargeCore.SortMode,
+    onSortChange: (ChargeCore.SortMode) -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    userLocation: Pair<Double, Double>?,
+    locating: Boolean,
+    onLocate: (() -> Unit)?,
+    onBack: (() -> Unit)?,
+    onRefresh: () -> Unit,
+    onOpenBgGuide: () -> Unit,
+    onOpenStation: (ChargeRows.Row) -> Unit,
+    onToggleFavorite: (ChargeRows.Row) -> Unit,
+    onToggleSubscribe: (ChargeRows.Row) -> Unit,
+    stationCountOverride: Int? = null,
+) {
+    val dark = LocalIsDark.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val freeSites = remember(allRows) { allRows.count { it.freePorts > 0 } }
+    val stationCount = stationCountOverride ?: allRows.size
+    val subtitleCount = stationCountOverride ?: visibleRows.size
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        ChargeHeader(
+            title = title,
+            subtitle = "空闲 $freePorts / $totalPorts · $subtitleCount 座站点",
+            onBack = onBack,
+            onRefresh = onRefresh,
+            busy = loading,
+        )
+        LazyColumn(
+            contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 6.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (isLocalCache) {
+                        InfoBanner((error ?: "网络刷新失败") + "，当前显示本机离线缓存。")
+                    } else if (isBackendStale) {
+                        InfoBanner("后端部分平台采集延迟，当前显示服务端上次同步数据。")
+                    } else if (!error.isNullOrBlank()) {
+                        InfoBanner(error)
+                    }
+
+                    val subscriptionCount = subscriptions?.size ?: 0
+                    if (liveStatus.supported && subscriptionCount > 0 &&
+                        (!liveStatus.backgroundPollEnabled || !liveStatus.notificationsEnabled || !liveStatus.permissionGranted)
+                    ) {
+                        ChargeListBanner(
+                            CCIcons.Bell,
+                            "已订阅 $subscriptionCount 个空闲提醒 · 后台轮询未开启",
+                            "点此引导开启 15 分钟后台检测与通知权限，切出应用也能收到提醒",
+                            CCColor.Available,
+                            onOpenBgGuide,
+                        )
+                    }
+                    val favoritesFree = allRows.filter { it.freePorts > 0 && favorites?.contains(it.key) == true }
+                    if (favoritesFree.isNotEmpty()) {
+                        val names = favoritesFree.take(2).joinToString("、") { it.name }
+                        val more = if (favoritesFree.size > 2) " 等 ${favoritesFree.size} 处" else ""
+                        ChargeListBanner(
+                            CCIcons.Bolt,
+                            "你收藏的站点现在有空闲",
+                            names + more + " · 共 " + favoritesFree.sumOf { it.freePorts } + " 个空闲口",
+                            CCColor.Available,
+                            { onFilterChange("fav") },
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KpiCard(stationCount.toString(), "充电站", ink, grey, Modifier.weight(1f))
+                        KpiCard(totalPorts.toString(), "总接口", ink, grey, Modifier.weight(1f))
+                        KpiCard(freePorts.toString(), "空闲中", CCColor.Available, CCColor.Available, Modifier.weight(1f))
+                        KpiCard(chargingPorts.toString(), "充电中", CCColor.Charging, CCColor.Charging, Modifier.weight(1f))
+                    }
+
+                    val syncAccent = if (isLocalCache) CCColor.Fault else if (isBackendStale) CCColor.Charging else CCColor.Available
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FlowRow(
+                            Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            ChargePulse(syncAccent)
+                            Text(
+                                if (isLocalCache) "本地离线缓存" else if (isBackendStale) "服务端缓存延迟" else "电桩遥测在线",
+                                fontSize = 12.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium,
+                                color = if (dark) CCDarkColor.Slate else CCColor.Slate,
+                            )
+                            if (syncClock.isNotEmpty()) Text("· 更新于 $syncClock", fontSize = 11.sp, color = grey)
+                            if (!isLocalCache && ageSec != null) Text("· ${ageSec}s 前采集", fontSize = 11.sp, color = grey)
+                        }
+                        Text("$deviceCount 台设备", fontSize = 11.sp, color = grey)
+                    }
+
+                    ChargeSearch(query, onQueryChange)
+
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (!onlyMode) {
+                            ChargeChip(
+                                "常用收藏",
+                                { onFilterChange("fav") },
+                                filter == "fav",
+                                icon = CCIcons.Heart,
+                                count = favorites?.size ?: 0,
+                                favorite = true,
+                            )
+                        }
+                        ChargeChip("全部", { onFilterChange("all") }, filter == "all")
+                        ChargeChip("有空闲", { onFilterChange("free") }, filter == "free", count = freeSites)
+                        PROVIDER_CODES.forEach { code ->
+                            ChargeChip(
+                                ChargeCore.providerLabel(code),
+                                { onFilterChange(code) },
+                                filter == code,
+                                dot = providerDot(code),
+                            )
+                        }
+                    }
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("排序", fontSize = 12.sp, color = grey)
+                        CCSegmented(
+                            options = listOf(
+                                ChargeCore.SortMode.DISTANCE to "距离",
+                                ChargeCore.SortMode.FREE to "空闲数",
+                                ChargeCore.SortMode.ELAPSED to "已充时长",
+                            ),
+                            selected = sort,
+                            onSelect = onSortChange,
+                            modifier = Modifier.weight(1f),
+                            size = CCSegmentSize.Sm,
+                        )
+                        if (onLocate != null) {
+                            ChargeChip(
+                                label = if (locating) "定位中…" else if (userLocation != null) "已定位" else "定位测距",
+                                onClick = onLocate,
+                                selected = userLocation != null,
+                                enabled = !locating,
+                                icon = CCIcons.Pin,
+                                compact = true,
+                            )
+                        }
+                    }
+
+                    when {
+                        loading && allRows.isEmpty() -> LoadingSkeleton()
+                        !onlyMode && filter == "fav" && favorites == null -> CCEmpty(
+                            title = "收藏暂未同步",
+                            sub = "请点击右上角刷新重试。",
+                            icon = CCIcons.Heart,
+                        )
+                        visibleRows.isEmpty() -> CCEmpty(
+                            title = "没有匹配的楼栋",
+                            sub = "换个关键词或筛选条件试试。",
+                            icon = CCIcons.Bolt,
+                        )
+                    }
+                }
+            }
+
+            items(visibleRows, key = { it.key }) { row ->
+                ChargeStationCard(
+                    row = row,
+                    isFav = favorites?.contains(row.key) == true,
+                    isSubscribed = subscriptions?.containsKey(row.key) == true,
+                    favReady = favorites != null,
+                    subReady = subscriptions != null,
+                    notifyDisabled = notifyDisabled,
+                    busy = busyKey == row.key,
+                    onOpen = { onOpenStation(row) },
+                    onToggleFavorite = { onToggleFavorite(row) },
+                    onToggleSubscribe = { onToggleSubscribe(row) },
+                )
+            }
+
+            item {
+                val cacheSuffix = if (isLocalCache) "（本地离线缓存）" else if (isBackendStale) "（服务端缓存）" else ""
+                val ageSuffix = if (!isLocalCache && ageSec != null) " · ${ageSec}s 前采集" else ""
+                Text(
+                    text = "数据来自自建充电后端$cacheSuffix$ageSuffix",
+                    fontSize = 11.sp,
+                    color = grey,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp),
+                )
+            }
+        }
+    }
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -737,7 +957,7 @@ private fun ChargeStationCard(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                     ) {
                         Icon(CCIcons.Pin, contentDescription = null, modifier = Modifier.size(12.dp), tint = grey)
-                        Text(row.distanceText, fontSize = 11.sp, color = grey)
+                        Text(row.distanceText, fontSize = 12.sp, color = grey)
                     }
                 }
 
@@ -746,14 +966,21 @@ private fun ChargeStationCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
                             "${row.freePorts}",
                             fontSize = 26.sp,
+                            lineHeight = 28.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (row.totalPorts <= 0 || row.freePorts <= 0) CCColor.Offline else CCColor.Available,
+                            modifier = Modifier.alignByBaseline(),
                         )
-                        Text("空闲 / ${row.totalPorts} 总数", fontSize = 12.sp, color = grey)
+                        Text(
+                            "空闲 / ${row.totalPorts} 总数",
+                            fontSize = 12.sp,
+                            color = grey,
+                            modifier = Modifier.alignByBaseline(),
+                        )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         row.zoneLabel?.let { MetaPill(it) }
@@ -777,22 +1004,22 @@ private fun ChargeStationCard(
                 }
             }
             val footBorder = if (dark) CCDarkColor.Hairline else CCColor.Hairline
+            val footBase = lerp(
+                if (dark) CCDarkColor.Card else CCColor.Card,
+                if (dark) CCDarkColor.Chip else CCColor.Chip,
+                0.36f,
+            )
             val favBg = CCColor.Charging.copy(alpha = 0.10f)
             val subBg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint
-            // `.cc-station-foot`：顶部 1px hairline；底色 chip 36% 混白；两等分按钮间 1px 分隔
+            // `.cc-station-foot`：顶部 1px hairline；底色 chip 36% 混 card；两等分按钮间 1px 分隔
+            Box(Modifier.fillMaxWidth().height(1.dp).background(footBorder))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(if (dark) CCDarkColor.Chip.copy(alpha = 0.55f) else CCColor.Chip.copy(alpha = 0.36f)),
+                    .height(IntrinsicSize.Min)
+                    .background(footBase),
             ) {
-                Box(Modifier.fillMaxWidth().height(1.dp).background(footBorder))
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(if (dark) CCDarkColor.Chip.copy(alpha = 0.55f) else CCColor.Chip.copy(alpha = 0.36f)),
-            ) {
-                Box(Modifier.weight(1f).background(if (isFav) favBg else Color.Transparent)) {
+                Box(Modifier.weight(1f).fillMaxHeight().background(if (isFav) favBg else Color.Transparent)) {
                     FootButton(
                         label = if (!favReady) "收藏未同步" else if (isFav) "已收藏" else "收藏站点",
                         active = isFav,
@@ -803,8 +1030,8 @@ private fun ChargeStationCard(
                         onClick = onToggleFavorite,
                     )
                 }
-                Box(Modifier.width(1.dp).height(42.dp).background(footBorder))
-                Box(Modifier.weight(1f).background(if (isSubscribed) subBg else Color.Transparent)) {
+                Box(Modifier.width(1.dp).fillMaxHeight().background(footBorder))
+                Box(Modifier.weight(1f).fillMaxHeight().background(if (isSubscribed) subBg else Color.Transparent)) {
                     FootButton(
                         label = when {
                             notifyDisabled -> "提醒未启用"
@@ -840,7 +1067,7 @@ data class ChargeBackendDetail(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StationDetailScreenV2(
+internal fun StationDetailScreenV2(
     row: ChargeRows.Row,
     detail: ChargeBackendDetail?,
     loading: Boolean,
@@ -854,6 +1081,7 @@ private fun StationDetailScreenV2(
     onToggleFavorite: () -> Unit,
     onToggleSubscribe: () -> Unit,
     onOpenPort: (String, String) -> Unit,
+    onTrackProviderJump: (String) -> Unit = {},
     toast: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -863,7 +1091,7 @@ private fun StationDetailScreenV2(
     val slate = if (dark) CCDarkColor.Slate else CCColor.Slate
     val devices = detail?.devices.orEmpty()
     val groups = remember(devices) { ChargeRows.deviceGroups(devices) }
-    val connectors = remember(devices) {
+    val connectors = remember(devices, detail?.freePorts, detail?.totalPorts) {
         ChargeCore.sitePorts(
             devices.map { ChargeCore.DevicePorts(it.stationId, it.zone.ifBlank { null }, it.totalPorts, it.connectors) },
             detail?.freePorts,
@@ -871,7 +1099,7 @@ private fun StationDetailScreenV2(
         )
     }
     val counts = remember(connectors.connectors) { ChargeCore.countByStatus(connectors.connectors) }
-    var zoneTab by remember { mutableStateOf("all") }
+    var zoneTab by remember(row.key) { mutableStateOf("all") }
     val dual = ChargeRows.hasDualZone(groups)
     val visible = remember(groups, zoneTab, dual) {
         if (!dual) groups else ChargeRows.filterZone(groups, zoneTab)
@@ -880,7 +1108,8 @@ private fun StationDetailScreenV2(
     val isSub = subscriptions?.containsKey(row.key) == true
     val totalPorts = detail?.totalPorts?.takeIf { it > 0 } ?: row.totalPorts
     val freeTotal = detail?.freePorts ?: row.freePorts
-    val chargingTotal = detail?.chargingPorts ?: row.chargingPorts
+    val chargingTotal = detail?.chargingPorts
+        ?: if (connectors.connectors.isNotEmpty()) (counts["CHARGING"] ?: 0) else row.chargingPorts
     val offlineFaultTotal = if (connectors.connectors.isNotEmpty()) {
         (counts["OFFLINE"] ?: 0) + (counts["FAULT"] ?: 0) + (counts["UNKNOWN"] ?: 0)
     } else {
@@ -911,16 +1140,14 @@ private fun StationDetailScreenV2(
                 CCCard(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 15.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // `.cc-site-meta > .cc-row-head`：运营商签、快充签与距离贴左并排（ref-station-detail.jpg）
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                ProviderTag(row.provider)
-                                if (row.provider == "isfdz") MetaPill("快充兼容")
-                            }
+                            ProviderTag(row.provider)
+                            if (row.provider == "isfdz") MetaPill("快充兼容")
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Icon(CCIcons.Pin, contentDescription = null, modifier = Modifier.size(12.dp), tint = grey)
                                 Text(row.distanceText, fontSize = 12.sp, color = grey)
@@ -935,9 +1162,12 @@ private fun StationDetailScreenV2(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("${groups.size.takeIf { it > 0 } ?: row.deviceCount} 台设备 · 共 $totalPorts 个充电口",
+                            Text("${connectors.deviceCount.takeIf { it > 0 } ?: row.deviceCount} 台设备 · 共 $totalPorts 个充电口",
                                 fontSize = 12.sp, color = slate)
-                            detail?.generatedAt?.let { Text("更新于 ${clockOf(it)}", fontSize = 11.sp, color = grey) }
+                            detail?.generatedAt?.let {
+                                val clock = clockOf(it)
+                                if (clock.isNotEmpty()) Text("更新于 $clock", fontSize = 11.sp, color = grey)
+                            }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             SiteKpi("$freeTotal", "空闲可用", CCColor.Available,
@@ -950,15 +1180,17 @@ private fun StationDetailScreenV2(
                     }
                 }
             }
-            // ── coverage / 加载提示 ────────────────────────────────────
-            if (error.isNotEmpty() || connectors.notice.isNotEmpty()) {
+            // ── coverage / 加载提示（与 ChargersPage.tsx:840-845 一致：error 与 detail&&notice 独立展示）──
+            if (error.isNotEmpty()) {
                 item {
                     InfoBanner(
-                        text = when {
-                            error.isNotEmpty() -> "$error。当前显示${if (detail != null) "上次详情" else "列表统计"}，请刷新重试。"
-                            else -> connectors.notice
-                        },
+                        text = "$error。当前显示${if (detail != null) "上次详情" else "列表统计"}，请刷新重试。",
                     )
+                }
+            }
+            if (detail != null && connectors.notice.isNotEmpty()) {
+                item {
+                    InfoBanner(text = connectors.notice)
                 }
             }
             if (loading && detail == null) {
@@ -968,7 +1200,7 @@ private fun StationDetailScreenV2(
                         textAlign = TextAlign.Center)
                 }
             }
-            // ── cc-actions（必须 wrap，不能横向截断，app.css:4333）────
+            // ── cc-actions（必须 wrap，不能横向截断，app.css:4333；收藏楼栋为普通 chip，非橙边）──
             item {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -985,7 +1217,6 @@ private fun StationDetailScreenV2(
                         selected = isFav,
                         enabled = !busy && favorites != null,
                         icon = CCIcons.Heart,
-                        favorite = true,
                     )
                     ChargeChip(
                         label = when {
@@ -1014,9 +1245,9 @@ private fun StationDetailScreenV2(
                 }
             }
             if (connectors.connectors.isNotEmpty()) {
-                // ── cc-legend ────────────────────────────────────────
+                // ── cc-legend（app.css:4098 border-radius: --ik-radius-picture）──
                 item {
-                    CCCard(modifier = Modifier.fillMaxWidth()) {
+                    CCCard(modifier = Modifier.fillMaxWidth(), cornerRadius = CCRadius.Picture) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1076,9 +1307,15 @@ private fun StationDetailScreenV2(
                             )
                         }
                         if (wxAppId.isNotEmpty()) {
-                            ChargeChip("打开小程序", {
-                                openMiniProgram(context, wxAppId, jumpName, toast)
-                            }, icon = CCIcons.External)
+                            ChargeSoftButton(
+                                text = "打开小程序",
+                                icon = CCIcons.External,
+                                fullWidth = false,
+                                onClick = {
+                                    onTrackProviderJump(jumpName)
+                                    openMiniProgram(context, wxAppId, jumpName, toast)
+                                },
+                            )
                         } else {
                             Text("请到 $jumpName 小程序扫码", fontSize = 11.sp, color = grey)
                         }
@@ -1218,13 +1455,14 @@ private fun PortColumn(
     track: Color,
     onOpen: () -> Unit,
 ) {
+    val dark = LocalIsDark.current
     val status = ChargeCore.normalizeStatus(connector.status)
     val color = when (status) {
         "AVAILABLE" -> CCColor.Available
         "CHARGING" -> CCColor.Charging
         "FAULT" -> CCColor.Fault
         "OFFLINE" -> CCColor.Offline
-        else -> CCColor.Unknown
+        else -> CCColor.Offline
     }
     val fill = when (status) {
         "CHARGING" -> ChargeCore.capProgress(connector.elapsedMinutes).coerceAtLeast(10f) / 100f
@@ -1242,7 +1480,8 @@ private fun PortColumn(
     ) {
         Box(
             modifier = Modifier
-                .width(18.dp)
+                .widthIn(max = 18.dp)
+                .fillMaxWidth()
                 .height(44.dp)
                 .clip(RoundedCornerShape(5.dp))
                 .background(track),
@@ -1251,14 +1490,14 @@ private fun PortColumn(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(fill.coerceIn(0.08f, 1f))
+                    .fillMaxHeight(fill.coerceIn(0.10f, 1f))
                     .clip(RoundedCornerShape(4.dp))
                     .background(color),
                 contentAlignment = Alignment.Center,
             ) {
                 if (status == "FAULT") {
                     Text("!", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                } else if (status == "OFFLINE") {
+                } else if (status != "AVAILABLE" && status != "CHARGING") {
                     Text("×", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -1268,7 +1507,7 @@ private fun PortColumn(
             fontSize = 10.sp,
             lineHeight = 12.sp,
             fontWeight = if (status == "AVAILABLE") FontWeight.Bold else FontWeight.Normal,
-            color = if (status == "AVAILABLE") CCColor.Available else CCColor.Grey,
+            color = if (status == "AVAILABLE") CCColor.Available else (if (dark) CCDarkColor.Grey else CCColor.Grey),
             maxLines = 1,
         )
     }
@@ -1279,12 +1518,14 @@ private fun PortColumn(
 // ══════════════════════════════════════════════════════════════════════════
 
 @Composable
-private fun PortDetailScreenV2(
+internal fun PortDetailScreenV2(
     row: ChargeRows.Row,
     deviceId: String,
     connector: ChargeCore.ConnectorRef,
     subscriptions: Map<String, String>?,
     notifyDisabled: Boolean,
+    busy: Boolean = false,
+    refreshing: Boolean = false,
     liveStatus: ChargeLiveIsland.Status,
     liveBusy: Boolean,
     onBack: () -> Unit,
@@ -1292,6 +1533,7 @@ private fun PortDetailScreenV2(
     onTogglePortNotify: () -> Unit,
     onToggleLive: () -> Unit,
     onOpenPromotedGuide: () -> Unit,
+    onTrackProviderJump: (String) -> Unit = {},
     toast: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -1338,6 +1580,7 @@ private fun PortDetailScreenV2(
             subtitle = "$deviceId · $portNo 号口",
             onBack = onBack,
             onRefresh = onRefresh,
+            refreshBusy = refreshing,
         )
         Column(
             modifier = Modifier
@@ -1429,14 +1672,20 @@ private fun PortDetailScreenV2(
                                             fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ink)
                                     }
                                 }
-                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
                                         if (charge.minutes != null) charge.elapsed else "时长未知",
                                         fontSize = 22.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (charge.overtime) CCColor.Fault else CCColor.Available,
+                                        modifier = Modifier.alignByBaseline(),
                                     )
-                                    Text("/ 12 小时", fontSize = 12.sp, color = grey, modifier = Modifier.padding(bottom = 2.dp))
+                                    Text(
+                                        "/ 12 小时",
+                                        fontSize = 12.sp,
+                                        color = grey,
+                                        modifier = Modifier.alignByBaseline(),
+                                    )
                                 }
                                 Text(
                                     charge.sub,
@@ -1445,13 +1694,27 @@ private fun PortDetailScreenV2(
                                     color = if (charge.overtime) CCColor.Fault else CCColor.Available,
                                 )
                                 OccTrack(
-                                    percent = charge.percent,
+                                    fraction = ChargeCore.capProgress(charge.minutes) / 100f,
                                     tone = if (charge.overtime) "full" else "free",
                                     track = if (dark) CCDarkColor.ChipGround else CCColor.ChipGround,
                                 )
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("已走 ${charge.percent}%（按预计 12 小时算）", fontSize = 11.sp, color = grey)
-                                    Text("预计最多充 12 小时", fontSize = 11.sp, color = grey)
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "已走 ${charge.percent}%（按预计 12 小时算）",
+                                        fontSize = 11.sp,
+                                        color = grey,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        "预计最多充 12 小时",
+                                        fontSize = 11.sp,
+                                        color = grey,
+                                        textAlign = TextAlign.End,
+                                    )
                                 }
                             }
                         }
@@ -1486,7 +1749,7 @@ private fun PortDetailScreenV2(
                             label = label,
                             onClick = onTogglePortNotify,
                             selected = isPortSubscribed,
-                            enabled = !notifyDisabled && subscriptions != null && portKey.isNotEmpty(),
+                            enabled = !busy && !notifyDisabled && subscriptions != null && portKey.isNotEmpty(),
                             icon = CCIcons.Bell,
                         )
                     }
@@ -1512,21 +1775,24 @@ private fun PortDetailScreenV2(
                         }
                     }
 
-                    // ── cc-telemetry-grid：两张 metric-box ────────────────
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // ── cc-telemetry-grid：两张等高 metric-box ────────────
+                    Row(
+                        Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         MetricBox(
                             title = "实时功率",
-                            value = connector.power?.let { "${it.toInt()}" } ?: "—",
+                            value = formatPowerWatts(connector.power),
                             unit = "W",
                             hint = if (connector.power != null) "平台实时回传" else "平台未提供实时功率",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                         MetricBox(
                             title = "起充参考",
                             value = sinceClock.ifEmpty { statusLabel },
                             unit = "",
                             hint = if (sinceClock.isNotEmpty()) "采集器记录起充时刻" else "以现场设备指示灯为准",
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
 
@@ -1552,6 +1818,7 @@ private fun PortDetailScreenV2(
                         if (hasWxAppId) {
                             ChargePrimaryCta("打开「$jumpName」去扫码") {
                                 val appId = row.jumpAppId.orEmpty()
+                                onTrackProviderJump(jumpName)
                                 openMiniProgram(context, appId, jumpName, toast)
                             }
                         }
@@ -1708,6 +1975,11 @@ private fun MetaPill(text: String) {
 
 @Composable
 private fun OccTrack(percent: Int, tone: String, track: Color) {
+    OccTrack(fraction = percent.coerceIn(0, 100) / 100f, tone = tone, track = track)
+}
+
+@Composable
+private fun OccTrack(fraction: Float, tone: String, track: Color) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1717,12 +1989,18 @@ private fun OccTrack(percent: Int, tone: String, track: Color) {
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(percent.coerceIn(0, 100) / 100f)
+                .fillMaxWidth(fraction.coerceIn(0f, 1f))
                 .height(6.dp)
                 .clip(RoundedCornerShape(CCRadius.Full))
                 .background(toneColor(tone)),
         )
     }
+}
+
+internal fun formatPowerWatts(power: Double?): String {
+    if (power == null || !power.isFinite()) return "—"
+    val rounded = power.toLong()
+    return if (power == rounded.toDouble()) rounded.toString() else power.toString()
 }
 
 @Composable
@@ -1757,9 +2035,9 @@ private fun FootButton(
 
 @Composable
 private fun KpiCard(value: String, label: String, valueColor: Color, labelColor: Color, modifier: Modifier) {
-    SolidCard(modifier = modifier) {
+    CCCard(modifier = modifier, cornerRadius = CCRadius.Tile) {
         Column(
-            modifier = Modifier.heightIn(min = 66.dp).padding(vertical = 12.dp, horizontal = 6.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 66.dp).padding(vertical = 12.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
         ) {
@@ -1774,7 +2052,7 @@ private fun SiteKpi(value: String, label: String, valueColor: Color, bg: Color, 
     val slate = if (LocalIsDark.current) CCDarkColor.Slate else CCColor.Slate
     Surface(color = bg, shape = RoundedCornerShape(CCRadius.Picture), modifier = modifier) {
         Column(
-            modifier = Modifier.padding(vertical = 11.dp, horizontal = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(vertical = 11.dp, horizontal = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -1831,9 +2109,9 @@ private fun ChargeListBanner(icon: ImageVector, title: String, text: String, tin
 @Composable
 private fun LegendDot(color: Color, text: String) {
     val dark = LocalIsDark.current
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(color))
-        Text(text, fontSize = 10.5.sp, color = if (dark) CCDarkColor.Slate else CCColor.Slate)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+        Text(text, fontSize = 11.sp, color = if (dark) CCDarkColor.Slate else CCColor.Slate)
     }
 }
 

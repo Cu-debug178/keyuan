@@ -133,7 +133,18 @@ fun ChargeApiError.isNotifyDisabled(): Boolean = code == "NOTIFY_DISABLED"
  *
  * 所有方法都是 suspend，由 Compose 生命周期 / WorkManager 调用。
  */
-class ChargeStore(private val app: Campus) {
+class ChargeStore internal constructor(
+    private val backendProvider: () -> ChargeBackend,
+    private val loadRawSnapshot: () -> String?,
+    private val saveRawSnapshot: (String) -> Unit,
+    private val trackEvent: (String, ChargeTrack.Opts) -> Unit,
+) {
+    constructor(app: Campus) : this(
+        backendProvider = { app.chargeBackend },
+        loadRawSnapshot = { app.db.load(KEY_STATIONS) },
+        saveRawSnapshot = { app.db.save(KEY_STATIONS, it) },
+        trackEvent = { name, opts -> app.chargeTrack.track(name, opts) },
+    )
 
     data class State(
         val rows: List<ChargeRows.Row> = emptyList(),
@@ -155,7 +166,7 @@ class ChargeStore(private val app: Campus) {
     }
 
     private val backend: ChargeBackend
-        get() = app.chargeBackend
+        get() = backendProvider()
 
     private val _state = kotlinx.coroutines.flow.MutableStateFlow(State())
     val state: kotlinx.coroutines.flow.StateFlow<State> = _state
@@ -183,7 +194,7 @@ class ChargeStore(private val app: Campus) {
                 if (rows.isEmpty()) {
                     throw IllegalStateException("充电后端没有返回任何站点（接口可能变更或采集器离线）")
                 }
-                app.db.save(KEY_STATIONS, ChargeJson.snapshot(list, System.currentTimeMillis()).toString())
+                saveRawSnapshot(ChargeJson.snapshot(list, System.currentTimeMillis()).toString())
                 _state.value = _state.value.copy(
                     rows = rows,
                     devices = devices,
@@ -204,8 +215,9 @@ class ChargeStore(private val app: Campus) {
                 _state.value = _state.value.copy(
                     loading = false,
                     error = msg,
-                    // 有缓存时保持数据并标 stale（CONTRACT §5.1：不得切到纯 error）
+                    // 有缓存时保持数据并标本机离线缓存（CONTRACT §5.1 / ChargersPage.tsx:1480）
                     stale = _state.value.rows.isNotEmpty(),
+                    localCache = _state.value.rows.isNotEmpty(),
                     deviceRevoked = revoked,
                 )
             }
@@ -236,30 +248,22 @@ class ChargeStore(private val app: Campus) {
         }
     }
 
-    /** 收藏/订阅同步（进入页面时调用）。 */
+    /** 收藏/订阅同步（进入页面时调用）；两者独立容错，互不抹掉（ChargersPage.tsx:1116-1123）。 */
     suspend fun syncActions() = withContext(Dispatchers.IO) {
         mutex.withLock {
-            runCatching {
-                val favs = backend.listFavorites()
-                val subs = backend.listNotifySubs()
-                _state.value = _state.value.copy(
-                    favorites = favs.mapNotNull { (it["key"] as? JsonPrimitive)?.contentOrNull }.toSet(),
-                    subscriptions = subs.associate {
-                        val favKey = (it["favKey"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        val name = (it["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        val connector = (it["connectorId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        favKey to "$name $connector".trim()
-                    },
-                    notifyDisabled = false,
-                )
-            }.onFailure { e ->
-                val err = e as? ChargeApiError
-                _state.value = _state.value.copy(
-                    favorites = null,
-                    subscriptions = null,
-                    notifyDisabled = err?.code == "NOTIFY_DISABLED",
-                )
+            val favResult = runCatching {
+                backend.listFavorites()
+                    .mapNotNull { (it["key"] as? JsonPrimitive)?.contentOrNull }
+                    .toSet()
             }
+            val subResult = runCatching {
+                subMap(backend.listNotifySubs())
+            }
+            _state.value = _state.value.copy(
+                favorites = favResult.getOrNull(),
+                subscriptions = subResult.getOrNull(),
+                notifyDisabled = (subResult.exceptionOrNull() as? ChargeApiError)?.code == "NOTIFY_DISABLED",
+            )
         }
     }
 
@@ -267,7 +271,11 @@ class ChargeStore(private val app: Campus) {
      * 切换站点收藏；回读确认后才改状态（避免「本地已收藏、服务端没存」）。
      * @return null 表示成功，否则为中文错误消息
      */
-    suspend fun toggleFavorite(row: ChargeRows.Row): String? = withContext(Dispatchers.IO) {
+    suspend fun toggleFavorite(
+        row: ChargeRows.Row,
+        page: String = "app/chargers",
+        campus: String? = null,
+    ): String? = withContext(Dispatchers.IO) {
         mutex.withLock {
             val favKey = row.key
             if (!ChargeCore.isValidFavKey(favKey)) return@withLock "该楼栋缺少有效标识，无法收藏"
@@ -292,10 +300,11 @@ class ChargeStore(private val app: Campus) {
                     return@withLock "收藏状态未同步，请刷新确认"
                 }
                 _state.value = _state.value.copy(favorites = saved)
-                app.chargeTrack.track(
+                trackEvent(
                     if (wasFav) "favorite_remove" else "favorite_add",
                     ChargeTrack.Opts(
-                        page = "app/chargers",
+                        page = page,
+                        campus = campus,
                         provider = row.provider,
                         stationId = row.stationIds.firstOrNull() ?: row.rawName,
                     ),
@@ -308,7 +317,11 @@ class ChargeStore(private val app: Campus) {
     }
 
     /** 切换站点级空闲提醒。 */
-    suspend fun toggleStationNotify(row: ChargeRows.Row): String? = withContext(Dispatchers.IO) {
+    suspend fun toggleStationNotify(
+        row: ChargeRows.Row,
+        page: String = "app/chargers",
+        campus: String? = null,
+    ): String? = withContext(Dispatchers.IO) {
         mutex.withLock {
             val favKey = row.key
             if (!ChargeCore.isValidFavKey(favKey)) return@withLock "该楼栋缺少有效标识，无法订阅提醒"
@@ -332,17 +345,19 @@ class ChargeStore(private val app: Campus) {
                     return@withLock "提醒状态未同步，请刷新确认"
                 }
                 _state.value = _state.value.copy(
-                    subscriptions = saved.associate {
-                        val k = (it["favKey"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        val name = (it["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        k to name
-                    },
+                    subscriptions = subMap(saved),
                     notifyDisabled = false,
                 )
                 if (!wasSub) {
-                    app.chargeTrack.track(
+                    trackEvent(
                         "notify_subscribe",
-                        ChargeTrack.Opts(page = "app/chargers", provider = row.provider, props = mapOf("kind" to "station")),
+                        ChargeTrack.Opts(
+                            page = page,
+                            campus = campus,
+                            provider = row.provider,
+                            stationId = row.stationIds.firstOrNull() ?: row.rawName,
+                            props = mapOf("kind" to "station"),
+                        ),
                     )
                 }
                 null
@@ -386,11 +401,7 @@ class ChargeStore(private val app: Campus) {
                     return@withLock "插口提醒状态未同步，请刷新确认"
                 }
                 _state.value = _state.value.copy(
-                    subscriptions = saved.associate {
-                        val k = (it["favKey"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        val name = (it["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        k to name
-                    },
+                    subscriptions = subMap(saved),
                     notifyDisabled = false,
                 )
                 null
@@ -426,11 +437,7 @@ class ChargeStore(private val app: Campus) {
                 backend.removeNotifySub(favKey)
                 val saved = backend.listNotifySubs()
                 _state.value = _state.value.copy(
-                    subscriptions = saved.associate {
-                        val k = (it["favKey"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        val name = (it["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                        k to name
-                    },
+                    subscriptions = subMap(saved),
                 )
                 null
             } catch (e: Exception) {
@@ -478,8 +485,15 @@ class ChargeStore(private val app: Campus) {
         withContext(Dispatchers.IO) { backend.revokeDevice() }
     }
 
+    private fun subMap(items: List<JsonObject>): Map<String, String> = items.associate {
+        val favKey = (it["favKey"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val name = (it["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        val connector = (it["connectorId"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+        favKey to "$name $connector".trim()
+    }
+
     private fun loadSnapshot() {
-        val raw = app.db.load(KEY_STATIONS) ?: return
+        val raw = loadRawSnapshot() ?: return
         val obj = ChargeJson.parse(raw) ?: return
         val items = (obj["items"] as? kotlinx.serialization.json.JsonArray).orEmpty()
             .mapNotNull { it as? JsonObject }

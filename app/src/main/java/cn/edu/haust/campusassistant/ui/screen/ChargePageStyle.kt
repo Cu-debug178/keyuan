@@ -15,12 +15,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.haust.campusassistant.core.design.component.CCPageHeader
@@ -60,6 +58,7 @@ internal fun ChargeChip(
     dot: Color? = null,
     count: Int = 0,
     favorite: Boolean = false,
+    compact: Boolean = false,
 ) {
     val dark = LocalIsDark.current
     val card = if (dark) CCDarkColor.Card else CCColor.Card
@@ -76,15 +75,24 @@ internal fun ChargeChip(
             .border(1.dp, if (selected) Color.Transparent else if (favorite) accent.copy(alpha = .28f) else neutral, CircleShape)
             .semantics { this.selected = selected }
             .clickableNoRipple(enabled = enabled, onClick = onClick)
-            .defaultMinSize(minHeight = 32.dp)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .defaultMinSize(minHeight = if (compact) 30.dp else 32.dp)
+            .padding(
+                horizontal = if (compact) 10.dp else 14.dp,
+                vertical = if (compact) 5.dp else 6.dp,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        icon?.let { Icon(it, null, Modifier.size(14.dp), tint = fgEnabled) }
+        icon?.let { Icon(it, null, Modifier.size(if (compact) 13.dp else 14.dp), tint = fgEnabled) }
         dot?.let { Box(Modifier.size(6.dp).background(it, CircleShape)) }
-        Text(label, fontSize = 13.sp, lineHeight = 18.sp, color = fgEnabled,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+        Text(
+            label,
+            fontSize = if (compact) 12.sp else 13.sp,
+            lineHeight = if (compact) 16.sp else 18.sp,
+            color = fgEnabled,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+        )
         if (count > 0) {
             Box(
                 Modifier.defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
@@ -125,33 +133,6 @@ internal fun ChargeSearch(query: String, change: (String) -> Unit) {
 }
 
 @Composable
-internal fun <T> ChargeSegments(
-    options: List<Pair<T, String>>,
-    current: T,
-    onChange: (T) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val dark = LocalIsDark.current
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val track = if (dark) CCDarkColor.ChipGround else CCColor.ChipGround
-    val thumb = if (dark) CCDarkColor.Card else Color.White
-    Row(modifier.background(track, CircleShape).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        for ((key, label) in options) {
-            val active = key == current
-            Box(
-                Modifier.weight(1f).defaultMinSize(minHeight = 28.dp).clip(CircleShape)
-                    .background(if (active) thumb else Color.Transparent)
-                    .semantics { selected = active }.clickableNoRipple { onChange(key) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(label, color = ink, fontSize = 13.sp, lineHeight = 19.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
-}
-
-@Composable
 internal fun ChargeInset(
     modifier: Modifier = Modifier,
     roundness: androidx.compose.ui.unit.Dp = CCRadius.Picture,
@@ -168,12 +149,13 @@ internal fun ChargeInset(
     )
 }
 
-/** 全宽次级按钮 —— 对齐 `app.css:82-88` 的 `.softbtn`（42dp 高、`--ui-chip` 底、1dp 描边、胶囊）。 */
+/** 次级按钮 —— 对齐 `app.css:82-88` 的 `.softbtn`（42dp 高、`--ui-chip` 底、1dp 描边、胶囊）。 */
 @Composable
 internal fun ChargeSoftButton(
     text: String,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    fullWidth: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
@@ -183,7 +165,7 @@ internal fun ChargeSoftButton(
     val stroke = if (dark) CCDarkColor.Hairline else CCColor.Hairline
     Row(
         modifier
-            .fillMaxWidth()
+            .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
             .heightIn(min = 42.dp)
             .clip(CircleShape)
             .background(bg)
@@ -202,6 +184,7 @@ internal fun ChargeSoftButton(
             color = ink.copy(alpha = if (enabled) 1f else .5f),
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
         )
     }
 }
