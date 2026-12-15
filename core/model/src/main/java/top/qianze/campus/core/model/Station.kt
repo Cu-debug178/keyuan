@@ -51,6 +51,8 @@ data class Station(
     val connectors: List<Connector> = emptyList(),
     val zone:String = "",
     val operator:String = "",
+    /** MAP-06：聚合组内的设备台数（`ChargeRows.Row.deviceCount` = stationIds.size）。0 = 未知。 */
+    val deviceCount: Int = 0,
 ) {
     /**
      * 满载判定 —— 契约 §4.3。

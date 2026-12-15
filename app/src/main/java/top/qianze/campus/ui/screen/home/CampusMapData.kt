@@ -58,6 +58,10 @@ object CampusMapData {
         val center: Pair<Double, Double>,
         val polygon: List<Pair<Double, Double>>,
         val context: Boolean = false,
+        /** MAP-08：建筑自带说明（GeoJSON `properties.desc`，`campus-map.ts:28`）。 */
+        val desc: String = "",
+        /** MAP-08：建筑自带徽标（GeoJSON `properties.badge`）。 */
+        val badge: String? = null,
     )
 
     /** 一条道路。`kind` 取 path / campus / major，对应不同线宽与颜色。 */

@@ -28,7 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,6 +104,8 @@ fun HomeMapDock(
     onOpenClassrooms: (String) -> Unit,
     onOpenChargers: () -> Unit,
     onRequestFullSheet: () -> Unit,
+    /** MAP-04：底栏第四枚「空教室」胶囊（`Home.tsx:1239-1256`）。null = 不渲染。 */
+    onOpenClassroomsCapsule: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -179,24 +184,114 @@ fun HomeMapDock(
                 onMore = onOpenChargerList,
             )
 
-            // 上滑手柄：拖起打开抽屉（`Home.tsx:1060-1065`）
-            Spacer(Modifier.height(2.dp))
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .clickablePressable(onClick = onRequestFullSheet)
-                    .padding(vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(38.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(if (LocalIsDark.current) CCDarkColor.Outline else CCColor.Outline),
+            // MAP-04：第四枚「空教室」胶囊（`Home.tsx:1239-1256`，青底 grid 图标，展开其它胶囊时 is-away）
+            if (onOpenClassroomsCapsule != null) {
+                SimplePoiCapsule(
+                    label = "空教室",
+                    icon = CCIcons.Grid,
+                    tone = PoiTone.Cyan,
+                    collapsedAway = poiExpanded != null,
+                    onClick = onOpenClassroomsCapsule,
                 )
             }
+
+            // MAP-05：「上滑查看卡片」提示按钮（`Home.tsx:1259-1267`，展开胶囊时隐藏）
+            if (poiExpanded == null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(CCColor.IrisTop, CCColor.Iris),
+                            ),
+                        )
+                        .clickablePressable(onClick = onRequestFullSheet)
+                        .padding(horizontal = 18.dp)
+                        .semantics {
+                            contentDescription = "上滑或点击查看校园卡片"
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = CCIcons.ChevronUp,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = "上滑查看卡片",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
         }
+    }
+}
+
+/** MAP-04：单枚图标胶囊（无展开态，点击直达目标页），样式与 [PoiCapsule] 收起态一致。 */
+@Composable
+private fun SimplePoiCapsule(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tone: PoiTone,
+    collapsedAway: Boolean,
+    onClick: () -> Unit,
+) {
+    if (collapsedAway) return
+    val dark = LocalIsDark.current
+    val (toneBg, toneFg) = toneColors(tone, dark)
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val shape = RoundedCornerShape(CCRadius.Full)
+    Row(
+        modifier = Modifier
+            .height(40.dp)
+            .then(
+                if (dark) Modifier
+                else Modifier.shadow(
+                    elevation = 6.dp,
+                    shape = shape,
+                    ambientColor = CCShadow.VioletGrey.copy(alpha = 0.15f),
+                    spotColor = CCShadow.VioletGrey.copy(alpha = 0.15f),
+                )
+            )
+            .clip(shape)
+            .background(if (dark) CCDarkColor.CapsuleBg else CCColor.CapsuleBg)
+            .border(
+                width = 1.dp,
+                color = if (dark) CCDarkColor.CapsuleBorder else CCColor.CapsuleBorder,
+                shape = shape,
+            )
+            .clickablePressable(onClick = onClick)
+            .padding(start = 6.dp, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(RoundedCornerShape(CCRadius.Full))
+                .background(toneBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = toneFg,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+        Text(
+            text = label,
+            color = ink,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }
 

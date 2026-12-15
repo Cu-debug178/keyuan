@@ -127,6 +127,10 @@ fun HomeScreen(
     onOpenExam: (() -> Unit)? = null,
     /** (教学楼名?, 校区 id)。默认忽略两个参数直接进学习页（`Home.tsx:2311` 的 `onOpenClassrooms`） */
     onOpenClassrooms: (String?, String) -> Unit = { _, _ -> study() },
+    /** N-02：校园卡 tile 点击进校园卡页（`App.tsx:2737` 的 `onOpenCard`）。null = 回退到 [study]。 */
+    onOpenCard: (() -> Unit)? = null,
+    /** N-09：首页单条通知点击（先标已读再开详情）。null = 回退到 [notices] 进通知页。 */
+    onOpenNotice: ((HomeNotice) -> Unit)? = null,
     notices: () -> Unit,
     /** 抽屉展开状态变化时上报 —— 供外层做其它联动（**不用于隐藏底栏**，见下） */
     onSheetExpandedChange: (Boolean) -> Unit = {},
@@ -154,6 +158,11 @@ fun HomeScreen(
      */
     focusRoom: String? = null,
     onConsumeFocus: () -> Unit = {},
+    /**
+     * 仅 debug 预览页使用：进入首页时直接落到指定交互态（默认 null = 正常首屏）。
+     * 生产调用方不传，行为与之前完全一致。
+     */
+    previewState: HomePreviewState? = null,
 ) {
     val context = LocalContext.current
     val dark = LocalIsDark.current
@@ -252,7 +261,7 @@ fun HomeScreen(
 
     // ── 两态 ────────────────────────────────────────────────────────────
     // 首屏默认**抽屉展开**（负责人要求；参考站源码初值是 false，差异见类注释 D-05）
-    var sheetOpen by remember { mutableStateOf(true) }
+    var sheetOpen by remember { mutableStateOf(previewState?.sheetOpen ?: true) }
     // 把两态同步给外层
     LaunchedEffect(sheetOpen) { onSheetExpandedChange(sheetOpen) }
     val sheetProgress by animateFloatAsState(
@@ -267,7 +276,9 @@ fun HomeScreen(
     var searchOpen by remember { mutableStateOf(false) }
     var mapQuery by remember { mutableStateOf("") }
     var selectedPlace by remember { mutableStateOf<HomeMapPlace?>(null) }
-    var expandedPoi by remember { mutableStateOf<HomePoiFilter?>(null) }
+    var expandedPoi by remember { mutableStateOf(previewState?.expandedPoi) }
+    /** MAP-01：课程胶囊点选楼栋后显示在选中卡上的焦点提示（`Home.tsx:514`）。 */
+    var focusHint by remember { mutableStateOf("") }
     var powerTab by remember { mutableStateOf(state.powerTab) }
 
     // ── 埋点（`Home.tsx:370` / `:471`）──────────────────────────────────
@@ -297,6 +308,7 @@ fun HomeScreen(
         if (savePref) manualCampus = true
         selectedPlace = null
         expandedPoi = null
+        focusHint = ""
         searchOpen = false
         mapQuery = ""
         if (!sharedLocate) localUserLocation = null
@@ -307,6 +319,46 @@ fun HomeScreen(
             // `Home.tsx:370` 的 campus_switch 埋点
             trackCharge("campus_switch", mapOf("from" to from, "to" to target))
         }
+    }
+
+    // ── MAP-01：课程胶囊点选楼栋（`Home.tsx:502-518` 的 `focusClassOnMap`）────
+    // 命中：必要时切校区（不写偏好、不清搜索词）→ 清筛选 → 选中楼栋 → 写 focusHint；
+    // 未命中：回退打开课表（`props.onOpenSchedule()`）。
+    fun focusClassOnMap() {
+        val focus = state.focus ?: return
+        val primary = focus.sessions.firstOrNull()
+        val roomText = primary?.room?.ifBlank { primary.name }.orEmpty()
+        val matched = CampusMapPois.matchRoomToCampusBuilding(
+            roomText = roomText,
+            preferredCampus = campusId,
+            kaiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_KAIYUAN) buildings else emptyList(),
+            xiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN) buildings else emptyList(),
+        )
+        if (matched == null) {
+            study()
+            return
+        }
+        if (matched.campusId != CampusLayers.normalize(campusId)) {
+            campusId = matched.campusId
+        }
+        expandedPoi = null
+        selectedPlace = CampusMapPois.toHomeMapPlace(matched.place)
+        focusHint = focusHintText(focus, primary)
+    }
+
+    // ── 仅 debug 预览：进入即落到目标交互态（默认 previewState=null 不生效）──
+    var previewApplied by remember { mutableStateOf(false) }
+    LaunchedEffect(previewState, buildings, campus) {
+        val p = previewState ?: return@LaunchedEffect
+        if (previewApplied) return@LaunchedEffect
+        if (campus == null) return@LaunchedEffect
+        if (p.focusClass) {
+            focusClassOnMap()
+        } else if (!p.selectedPlaceId.isNullOrBlank()) {
+            val place = CampusMapPois.find(allPlaces, p.selectedPlaceId)
+            if (place != null) selectedPlace = CampusMapPois.toHomeMapPlace(place)
+        }
+        previewApplied = true
     }
 
     // ── C4：消费「定位楼栋」请求（`Home.tsx:381-398` 的 focusRoom 副作用）─────
@@ -410,17 +462,16 @@ fun HomeScreen(
     // 从课表定位教室（`focusRoom`）：跨校区自动切换。
     // 当前 App 的课表页尚未向首页回传 focusRoom，这里保留统一入口：
     // 选中某栋楼时用 `matchRoomToCampusBuilding` 的同一套口径算「今日在这栋楼的课」。
-    val selectedTodayClasses = remember(selectedPlace, state.classes, campusId) {
+    val selectedTodayClasses = remember(selectedPlace, state.classes, campusId, buildings) {
         val sel = selectedPlace ?: return@remember emptyList()
+        // MAP-07 / Home.tsx:458-463：c.room 为空时回退 c.name；只按匹配楼栋 id 判断
         state.classes.filter { c ->
-            // 优先按楼名包含（保持旧行为），再用跨校区匹配兜底
-            c.room.contains(sel.name) ||
-                CampusMapPois.matchRoomToCampusBuilding(
-                    roomText = c.room,
-                    preferredCampus = campusId,
-                    kaiyuanBuildings = if (campusId == CampusLayers.CAMPUS_KAIYUAN) buildings else emptyList(),
-                    xiyuanBuildings = if (campusId == CampusLayers.CAMPUS_XIYUAN) buildings else emptyList(),
-                )?.place?.id == sel.id
+            CampusMapPois.matchRoomToCampusBuilding(
+                roomText = c.room.ifBlank { c.name },
+                preferredCampus = campusId,
+                kaiyuanBuildings = if (campusId == CampusLayers.CAMPUS_KAIYUAN) buildings else emptyList(),
+                xiyuanBuildings = if (campusId == CampusLayers.CAMPUS_XIYUAN) buildings else emptyList(),
+            )?.place?.id == sel.id
         }
     }
 
@@ -474,12 +525,14 @@ fun HomeScreen(
                     // 否则标签是「图书馆」、浮卡却显示「校园」。
                     selectedPlace = CampusMapPois.toHomeMapPlace(place)
                     expandedPoi = null
+                    focusHint = ""
                     searchOpen = false
                     mapQuery = ""
                 },
                 onTapEmpty = {
                     if (selectedPlace != null) selectedPlace = null
                     if (expandedPoi != null) expandedPoi = null
+                    if (focusHint.isNotEmpty()) focusHint = ""
                     if (searchOpen) {
                         searchOpen = false
                         mapQuery = ""
@@ -495,10 +548,12 @@ fun HomeScreen(
                 onSelect = { building ->
                     selectedPlace = HomeMapAdapter.toPlace(building)
                     expandedPoi = null
+                    focusHint = ""
                 },
                 onTapEmpty = {
                     selectedPlace = null
                     expandedPoi = null
+                    focusHint = ""
                     if (searchOpen) {
                         searchOpen = false
                         mapQuery = ""
@@ -535,6 +590,7 @@ fun HomeScreen(
                     // `resetMapCamera`（`Home.tsx:389-396`）：清选中、筛选、POI 展开，再复位相机
                     selectedPlace = null
                     expandedPoi = null
+                    focusHint = ""
                     searchOpen = false
                     mapQuery = ""
                     resetSeq += 1
@@ -548,10 +604,11 @@ fun HomeScreen(
                 onSelectPlace = { result ->
                     // 搜索结果的 id 可能来自三类来源：建筑、生活 POI、充电站
                     selectedPlace = CampusMapPois.find(allPlaces, result.id)?.let(CampusMapPois::toHomeMapPlace)
+                    focusHint = ""
                     searchOpen = false
                     mapQuery = ""
                 },
-                onFocusClass = { sheetOpen = true },
+                onFocusClass = { focusClassOnMap() },
                 onOpenNotices = notices,
                 onOpenDashboard = study,
                 exam = state.exam,
@@ -593,6 +650,26 @@ fun HomeScreen(
                 // 会和玻璃底栏叠在一起（实测出现过「充电桩 4/10」压在底栏上）。
                 // --nav-h=60 + 14 = 74dp（safe 已由上面的 navigationBarsPadding 承担）。
                 .padding(bottom = HomeSheetGeometry.DOCK_BOTTOM_INSET_DP.dp)
+                // MAP-05：dock 上滑打开抽屉（`Home.tsx:1012-1016` 的 `beginDrag(e, 'dock')`，
+                // 阈值取同文件抽屉关闭阈值的反向值；展开胶囊时不抢手势）
+                .pointerInput(expandedPoi) {
+                    if (expandedPoi != null) return@pointerInput
+                    var accum = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { accum = 0f },
+                        onVerticalDrag = { change, dy ->
+                            accum += dy
+                            change.consume()
+                        },
+                        onDragEnd = {
+                            if (accum < -HomeSheetGeometry.DRAG_CLOSE_THRESHOLD_PX) {
+                                sheetOpen = true
+                            }
+                            accum = 0f
+                        },
+                        onDragCancel = { accum = 0f },
+                    )
+                }
                 // `.home-map-dock.is-hidden { transform: translate3d(0,28px,0); opacity:0 }`
                 // （app.css:3241-3245）—— 只下沉 28px 并淡出。
                 .graphicsLayer {
@@ -602,8 +679,9 @@ fun HomeScreen(
         ) {
             HomeMapDock(
                 selectedPlace = selectedPlace,
-                focusHint = "",
-                todayClassesAtSelected = selectedTodayClasses.map { c -> HomeClassChip(c.id, c.name) },
+                focusHint = focusHint,
+                // MAP-07：课程 chip 文案「第 start–end 节 · name（room）」
+                todayClassesAtSelected = selectedTodayClasses.map { c -> HomeClassChip(c.id, c.classChipText) },
                 poiExpanded = expandedPoi,
                 poisByFilter = mapOf(
                     // ⚠️ 快递/澡堂必须来自 `CampusMapPois.pois(campusId)`（按当前校区取表），
@@ -622,8 +700,9 @@ fun HomeScreen(
                     HomePoiFilter.CHARGER to chargerPois.mapIndexed { idx, p ->
                         HomePoi(
                             id = p.id,
-                            name = p.label,
-                            desc = if (p.badge != null) "空闲 ${p.badge}" else "待同步",
+                            // MAP-09：带「充电桩」后缀，chip 渲染时再裁剪（`Home.tsx:214/1214`）
+                            name = p.mapName.ifBlank { p.label },
+                            desc = p.desc,
                             badge = p.badge.orEmpty(),
                             center = p.center,
                             approximate = p.approximate,
@@ -636,9 +715,10 @@ fun HomeScreen(
                 userLocation = userLocation,
                 locating = locating,
                 onLocateUser = { locate() },
-                onCloseSelected = { selectedPlace = null },
+                onCloseSelected = { selectedPlace = null; focusHint = "" },
                 onExpandPoi = { filter ->
                     expandedPoi = filter
+                    focusHint = ""
                     // 5f20d80（`Home.tsx:471-480`）：展开充电桩 dock 时记 page_view + map_view
                     if (filter == HomePoiFilter.CHARGER) {
                         trackCharge("page_view")
@@ -650,6 +730,7 @@ fun HomeScreen(
                     // 点 chip → 选中该地点并飞过去（`Home.tsx:1009-1014`）。
                     // 三类 id 都在 `allPlaces` 里：建筑、生活 POI、充电站点。
                     val place = CampusMapPois.find(allPlaces, poi.id)
+                    focusHint = ""
                     if (place != null) {
                         selectedPlace = CampusMapPois.toHomeMapPlace(place)
                     } else if (poi.id.startsWith("poi-charger-placeholder-")) {
@@ -691,6 +772,7 @@ fun HomeScreen(
                 },
                 onOpenSchedule = { study() },
                 onOpenClassrooms = { name -> onOpenClassrooms(name, campusId) },
+                onOpenClassroomsCapsule = { onOpenClassrooms(null, campusId) },
                 onOpenChargers = onOpenChargers,
                 onRequestFullSheet = { sheetOpen = true },
             )
@@ -796,15 +878,13 @@ fun HomeScreen(
                     HomeExamCard(exam = exam, onClick = onOpenExam ?: study)
                 }
 
-                // 7. 通知卡（Home.tsx:1262-1299）
-                if (state.unreadCount > 0) {
-                    HomeNoticeCard(
-                        unreadCount = state.unreadCount,
-                        notices = state.notices,
-                        onOpenAll = notices,
-                        onOpenNotice = { notices() },
-                    )
-                }
+                // 7. 通知卡（Home.tsx:1262-1299）—— N-10：始终渲染（无未读时显示「已全部已读」）
+                HomeNoticeCard(
+                    unreadCount = state.unreadCount,
+                    notices = state.notices,
+                    onOpenAll = notices,
+                    onOpenNotice = { notice -> onOpenNotice?.invoke(notice) ?: notices() },
+                )
 
                 // 8. 今日课表（Home.tsx:1300-1349）
                 HomeTodaySchedule(
@@ -829,7 +909,7 @@ fun HomeScreen(
                     cardBalance = state.cardBalance,
                     cardSyncText = state.cardSyncText,
                     onOpenChargers = onOpenChargers,
-                    onOpenCard = { study() },
+                    onOpenCard = onOpenCard ?: { study() },
                     onOpenClassrooms = { onOpenClassrooms(null, campusId) },
                     onOpenGuide = onOpenGuide,
                 )
@@ -843,6 +923,21 @@ fun HomeScreen(
         if (sheetOpen) scope.launch { /* 触觉反馈接入点 */ }
     }
 }
+
+/**
+ * MAP-01：课程胶囊点选楼栋后选中卡上的焦点提示（`Home.tsx:502-518`）：
+ * `正在上课 · 课程名（教室）` / `下一节 08:00 · 课程名（教室）`；
+ * 教室为空显示「教室待定」。
+ */
+internal fun focusHintText(focus: HomeFocus, session: HomeSession?): String = buildString {
+    append(if (focus.phase == HomeFocusPhase.CURRENT) "正在上课" else "下一节 ${focus.start}")
+    append(" · ")
+    append(session?.name.orEmpty())
+    append("（")
+    append(session?.room?.ifBlank { "教室待定" } ?: "教室待定")
+    append("）")
+}
+
 
 /**
  * 打开导航：先试 App 深链（`androidamap://` / `baidumap://`），失败再退网页链接，

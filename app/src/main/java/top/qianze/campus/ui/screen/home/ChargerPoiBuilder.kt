@@ -40,6 +40,7 @@ data class ChargerPoi(
     val id: String,
     /** 跨端主键 `provider|name|areaId`（= 后端 `favKey`），用于「查看插口明细」 */
     val chargerKey: String,
+    /** chip 上显示的名称（参考端渲染时裁掉「充电桩」后缀，`Home.tsx:1214`） */
     val label: String,
     val badge: String?,
     val provider: String,
@@ -47,6 +48,11 @@ data class ChargerPoi(
     val center: Pair<Double, Double>? = null,
     val desc: String = "",
     val approximate: Boolean = false,
+    /**
+     * MAP-09：地图 POI / 选中浮卡上的名字（`Home.tsx:214` 的 `${row.name}充电桩`）。
+     * 空串 = 自动用 [label] + "充电桩"；占位点（如「嘉园充电桩区」）不再追加后缀。
+     */
+    val mapName: String = "",
 ) {
     /** 兼容旧字段名（部分测试/旧页面用 `stationKey`）。 */
     val stationKey: String get() = chargerKey
@@ -92,12 +98,14 @@ object ChargerPoiBuilder {
                     id = "poi-charger-${area}",
                     chargerKey = "",
                     label = "${area}充电桩区",
-                    badge = null,
+                    // MAP-09：参考端占位 badge 恒为字符串「待同步」（`Home.tsx:177/188/199`）
+                    badge = "待同步",
                     provider = "",
                     stationId = "",
                     center = centers[area],
                     desc = "${area}各宿舍楼下电动自行车充电点，点下方「查看充电桩」刷新实时空闲数。",
                     approximate = true,
+                    mapName = "${area}充电桩区",
                 )
             }
         }
@@ -106,22 +114,21 @@ object ChargerPoiBuilder {
         val pois = filtered.mapIndexed { idx, s ->
             val label = trimSuffix(s.name)
             val resolved = resolveCenter(s, label, buildings, usedCoords, id)
-            val badge = if (s.totalPorts > 0) "${s.freePorts}/${s.totalPorts}" else null
+            // MAP-09：参考端 badge 恒为 "${free}/${total}"（可为 "0/0"，`Home.tsx:218/233/261`）
+            val badge = "${s.freePorts}/${s.totalPorts}"
             ChargerPoi(
                 id = "poi-charger-$id-$idx-${s.id}",
                 chargerKey = s.key,
                 label = label,
-                // 站级「空闲/总数」；两个都为 0 时不显示徽标（避免「0/0」这种噪音）
+                // 站级「空闲/总数」
                 badge = badge,
                 provider = s.provider,
                 stationId = s.id,
                 center = resolved.first,
-                desc = if (badge != null) {
-                    "实时空闲 ${s.freePorts} / 共 ${s.totalPorts} 桩（${s.chargingPorts} 桩充电中，${deviceCount(s)} 台设备）。"
-                } else {
-                    "${trimSuffix(s.name)}暂未接入实时数据，稍后刷新再看空闲数。"
-                },
+                desc = "实时空闲 ${s.freePorts} / 共 ${s.totalPorts} 桩（${s.chargingPorts} 桩充电中，${deviceCount(s)} 台设备）。",
                 approximate = resolved.second,
+                // MAP-09：地图 POI 名称带「充电桩」后缀（chip 仍用 label 短名）
+                mapName = "${trimSuffix(s.name)}充电桩",
             )
         }
         if (userLocation == null) return pois
@@ -136,7 +143,11 @@ object ChargerPoiBuilder {
         )
     }
 
-    private fun deviceCount(s: Station): Int = 1
+    /**
+     * MAP-06：设备台数。改为读聚合后的 [Station.deviceCount]（`ChargeRows.Row.deviceCount`
+     * = 组内 stationIds.size），不再硬编码 1。
+     */
+    private fun deviceCount(s: Station): Int = s.deviceCount.coerceAtLeast(1)
 
     /**
      * 坐标解析（`Home.tsx:211-261`），返回 `(坐标, 是否近似兜底)`：

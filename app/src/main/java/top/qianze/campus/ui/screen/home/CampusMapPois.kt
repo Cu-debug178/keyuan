@@ -217,7 +217,7 @@ object CampusMapPois {
         "嘉园2号楼" to "六人间 · 上下铺 · 独卫；网口 100M，寝室电费入口刷卡机充值，空调电费「我i科大」充值。",
         "嘉园3号楼" to "四人间 · 上床下桌 · 独卫；网口 100M，寝室电费入口刷卡机充值，空调电费「我i科大」充值。",
         "嘉园4号楼" to "四人间 · 上床下桌 · 独卫；网口 100M，寝室电费入口刷卡机充值，空调电费「我i科大」充值。",
-        "嘉园5号楼" to "六人间 · 上下铺；网口 100M，寝室电费入口刷卡机充值，空调电费「我i科大」充值。",
+        "嘉园5号楼" to "六人间 · 上床下桌；网口 100M，寝室电费入口刷卡机充值，空调电费「我i科大」充值。",
         "嘉园6号楼" to "六人间 · 上下铺 · 独卫；网口 100M，寝室电费入口刷卡机充值，空调电费「我i科大」充值。",
         "嘉园7号楼" to "六人间 · 上下铺 · 独卫；网口 100M，寝室电费入口刷卡机充值，空调电费「我i科大」充值。",
         "嘉园8号楼" to "六人间 · 上下铺 · 独卫；网口 100M，寝室电费入口刷卡机充值，空调电费「我i科大」充值。",
@@ -643,15 +643,31 @@ object CampusMapPois {
         val names = named.map { it.name }.toSet()
         val merged = named.map { b ->
             val poi = campusPois.firstOrNull { it.name == b.name }
-            MapPlace(
-                id = b.id,
-                name = b.name,
-                category = b.category,
-                desc = poi?.desc ?: guideTip(b.name).orEmpty(),
-                badge = poi?.badge,
-                center = b.center,
-                height = b.height,
-            )
+            // MAP-08（`Home.tsx:429-432`）：
+            // tip = poi?.desc || guideTip(b.name)；只有 tip 或 poi.badge 为真时才覆盖，
+            // 否则原样保留建筑自带的 desc / badge（西苑 25 条、开元 1 条）。
+            val tip = poi?.desc?.takeIf { it.isNotBlank() } ?: guideTip(b.name)
+            if (!tip.isNullOrBlank() || poi?.badge != null) {
+                MapPlace(
+                    id = b.id,
+                    name = b.name,
+                    category = b.category,
+                    desc = tip.orEmpty(),
+                    badge = poi?.badge,
+                    center = b.center,
+                    height = b.height,
+                )
+            } else {
+                MapPlace(
+                    id = b.id,
+                    name = b.name,
+                    category = b.category,
+                    desc = b.desc,
+                    badge = b.badge,
+                    center = b.center,
+                    height = b.height,
+                )
+            }
         }
         val extras = campusPois.filter { it.name !in names }
         val fallback = areaCenters(id)[if (id == CAMPUS_XIYUAN) "西苑" else "开元"]
@@ -659,7 +675,8 @@ object CampusMapPois {
         val chargers = chargerPois.map { p ->
             MapPlace(
                 id = p.id,
-                name = p.label,
+                // MAP-09：地图 POI 名称带「充电桩」后缀（`Home.tsx:214/229/257`）
+                name = p.mapName.ifBlank { p.label },
                 category = "charger",
                 desc = p.desc,
                 badge = p.badge,

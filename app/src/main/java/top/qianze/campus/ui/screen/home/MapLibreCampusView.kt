@@ -419,12 +419,14 @@ private fun resetToOverview(
         (14f * density).toInt(),
         (safe + 36f * density).toInt(),
     )
+    // MAP-10（`KaiyuanMap.tsx:59-63`）：总览 maxZoom 西苑 16.3 / 开元 15.9
+    val fitMaxZoom = overviewFitMaxZoom(campusId)
     val fit = runCatching {
         map.getCameraForLatLngBounds(fitBoundsOf(bounds), fitPadding, cam.bearing, cam.pitch)
     }.getOrNull()
-    val xiyuan = CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN
-    val fallbackZoom = if (xiyuan) 15.7 else 15.2
-    val zoom = (fit?.zoom ?: fallbackZoom) + if (mode != HomeMapViewMode.D2) 0.12 else 0.0
+    val fallbackZoom = overviewFallbackZoom(campusId)
+    val fittedZoom = (fit?.zoom ?: fallbackZoom).coerceAtMost(fitMaxZoom)
+    val zoom = fittedZoom + if (mode != HomeMapViewMode.D2) 0.12 else 0.0
     val position = CameraPosition.Builder()
         .target(fit?.target ?: LatLng(bounds.centerLat, bounds.centerLng))
         .zoom(zoom)
@@ -438,6 +440,14 @@ private fun resetToOverview(
         map.moveCamera(CameraUpdateFactory.newCameraPosition(position))
     }
 }
+
+/** MAP-10：总览相机 maxZoom（`KaiyuanMap.tsx:59-63`）：西苑 16.3 / 开元 15.9。 */
+internal fun overviewFitMaxZoom(campusId: String): Double =
+    if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN) 16.3 else 15.9
+
+/** MAP-10：总览相机 fallback zoom：西苑 15.7 / 开元 15.2。 */
+internal fun overviewFallbackZoom(campusId: String): Double =
+    if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN) 15.7 else 15.2
 
 /** 校区 bounds → MapLibre [LatLngBounds]。 */
 private fun fitBoundsOf(b: CampusGeoBounds): LatLngBounds = LatLngBounds.Builder()

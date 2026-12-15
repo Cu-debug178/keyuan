@@ -187,6 +187,9 @@ data class HomeClass(
     val phase: HomeClassPhase = HomeClassPhase.UPCOMING,
     val teacher: String = "",
     val category: HomeClassCategory = HomeClassCategory.OTHER,
+    /** MAP-07：数字节次（`Home.tsx:1064` 的 `s.start/s.end`）。0 = 未知（不渲染节次前缀）。 */
+    val startPeriod: Int = 0,
+    val endPeriod: Int = 0,
 ) {
     /** 开始钟点，如「08:00」。参考站 `.day-time b`（`Home.tsx:1319`） */
     val start: String
@@ -196,6 +199,21 @@ data class HomeClass(
     val end: String
         get() = timeRange.substringAfter('–', missingDelimiterValue = timeRange.substringAfter('-', ""))
             .trim()
+
+    /**
+     * MAP-07：楼栋卡课程小胶囊文案（`Home.tsx:1064`）：
+     * `第 {start}{end > start ? "–" + end : ""} 节 · {name}（{room}）`。
+     * 节次未知时退化为 `{name}（{room}）`。
+     */
+    val classChipText: String
+        get() {
+            val periodText = when {
+                startPeriod <= 0 -> ""
+                endPeriod > startPeriod -> "第 $startPeriod–$endPeriod 节 · "
+                else -> "第 $startPeriod 节 · "
+            }
+            return "$periodText$name（$room）"
+        }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -388,6 +406,24 @@ data class HomeClassChip(
 // ─────────────────────────────────────────────────────────────────────────────
 // 首页总状态
 // ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * 仅 debug 预览页使用的首页初始 UI 态（不影响线上：默认 null 走正常首屏）。
+ *
+ * 目的：让「课程胶囊选中楼栋 / 澡堂 chip 展开 / dock 收起态 / 选中建筑卡」这些
+ * **同一套正式渲染路径**可以通过 intent 直接进入目标状态拍摄验收截图，而不是摆拍。
+ *
+ * @property sheetOpen 抽屉是否展开（false = 地图 + dock 可见态）
+ * @property expandedPoi 展开的 dock 分类胶囊
+ * @property selectedPlaceId 初始选中的地图地点 id（来自 [CampusMapPois.all]）
+ * @property focusClass 进入后立刻触发一次「课程胶囊点选楼栋」链路（MAP-01）
+ */
+data class HomePreviewState(
+    val sheetOpen: Boolean = true,
+    val expandedPoi: HomePoiFilter? = null,
+    val selectedPlaceId: String? = null,
+    val focusClass: Boolean = false,
+)
 
 /**
  * 首页全部状态容器 —— 供 `HomeScreen` 一处持有，避免十个 `remember` 各管一段。

@@ -57,10 +57,10 @@ class ChargerPoiBuilderTest {
     }
 
     @Test
-    fun `zero total ports yields null badge instead of 0 over 0`() {
-        // 站点离线/未接入时 totalPorts=0，不该显示「0/0」
+    fun `zero total ports still yields 0 over 0 badge per reference`() {
+        // MAP-09：参考端 `Home.tsx:218/233/261` 的 badge 恒为 `${free}/${total}`（可为 "0/0"）
         val pois = ChargerPoiBuilder.build(listOf(station("s1", "未知站", 0, 0)))
-        assertNull(pois.single().badge)
+        assertEquals("0/0", pois.single().badge)
     }
 
     @Test
@@ -81,12 +81,12 @@ class ChargerPoiBuilderTest {
     }
 
     @Test
-    fun `empty feed yields placeholders without fake numbers`() {
+    fun `empty feed yields placeholders with pending badge`() {
         val pois = ChargerPoiBuilder.build(emptyList())
-        // 参考站 Home.tsx:150-176（5f20d80）三个占位点名称带「充电桩区」后缀，
-        // 且标记 approximate = true（不参与测距排序）。
+        // 参考站 Home.tsx:150-205（5f20d80）：三个占位点名称带「充电桩区」后缀、
+        // badge 恒为「待同步」（MAP-09）、approximate = true（不参与测距排序）。
         assertEquals(ChargerPoiBuilder.PLACEHOLDER_AREAS.map { "${it}充电桩区" }, pois.map { it.label })
-        assertTrue(pois.all { it.badge == null })
+        assertTrue(pois.all { it.badge == "待同步" })
         assertTrue(pois.all { it.stationKey.isEmpty() })
         assertTrue(pois.all { it.approximate })
     }
@@ -196,7 +196,7 @@ class ChargerPoiBuilderTest {
     fun `kaiyuan empty feed still yields three placeholders`() {
         val pois = ChargerPoiBuilder.build(emptyList(), campusId = "kaiyuan")
         assertEquals(ChargerPoiBuilder.PLACEHOLDER_AREAS.map { "${it}充电桩区" }, pois.map { it.label })
-        assertTrue(pois.all { it.badge == null })
+        assertTrue(pois.all { it.badge == "待同步" })
     }
 }
 
