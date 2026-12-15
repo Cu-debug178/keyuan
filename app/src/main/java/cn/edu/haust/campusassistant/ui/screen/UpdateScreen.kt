@@ -58,9 +58,6 @@ import cn.edu.haust.campusassistant.core.design.component.CCSettingDivider
 import cn.edu.haust.campusassistant.core.design.component.CCSwitch
 import cn.edu.haust.campusassistant.core.design.component.clickableNoRipple
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
-import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
-import cn.edu.haust.campusassistant.core.design.token.CCColor
-import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
 import cn.edu.haust.campusassistant.ui.screen.campus
@@ -239,20 +236,16 @@ fun UpdateScreen(
                                 .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(CCRadius.Full)),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(88.dp)
-                                    .clip(RoundedCornerShape(22.dp))
-                                    .background(
-                                        Brush.verticalGradient(
-                                            if (LocalIsDark.current) listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
-                                            else listOf(CCColor.IrisTop, CCColor.Iris),
-                                        ),
-                                    ),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(CCIcons.Cat, contentDescription = null, tint = Color.White, modifier = Modifier.size(44.dp))
-                            }
+                            // `.pf-upd-app-icon`：82×82、圆角 22、外高光 1px + 深色投影（0 16px 36px rgba(9,12,42,.52)）
+                            KexiaomiaoAppIcon(
+                                size = AppLogoSpec.UpdateSize,
+                                radius = AppLogoSpec.UpdateRadius,
+                                shadowElevation = AppLogoSpec.UpdateShadowElevation,
+                                shadowColor = AppLogoSpec.UpdateShadowColor,
+                                ringColor = AppLogoSpec.UpdateRing,
+                                ringWidth = AppLogoSpec.UpdateRingWidth,
+                                contentDescription = null,
+                            )
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(displayVersion, color = Color(0xFFF6F7FB), fontSize = 22.sp, fontWeight = FontWeight.Bold)

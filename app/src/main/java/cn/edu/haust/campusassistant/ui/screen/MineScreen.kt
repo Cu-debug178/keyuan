@@ -200,7 +200,6 @@ fun MineScreen(
     val app = campus()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val dark = LocalIsDark.current
     val pal = pfPalette()
 
     val prefs by app.prefs.preferences.collectAsState(initial = UserPreferences())
@@ -416,20 +415,16 @@ fun MineScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                Brush.verticalGradient(
-                                    if (dark) listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
-                                    else listOf(CCColor.IrisTop, CCColor.Iris),
-                                ),
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(CCIcons.Cat, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
-                    }
+                    // `.pf-app-icon-img-wrap`：54×54、圆角 14、`--pf-field` 底 + 内高光描边 + 投影
+                    KexiaomiaoAppIcon(
+                        size = AppLogoSpec.IdentitySize,
+                        radius = AppLogoSpec.IdentityRadius,
+                        shadowElevation = AppLogoSpec.IdentityShadowElevation,
+                        shadowColor = AppLogoSpec.IdentityShadowColor,
+                        background = pal.field,
+                        ringColor = AppLogoSpec.IdentityRing,
+                        ringWidth = AppLogoSpec.IdentityRingWidth,
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text("科小喵", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(2.dp))
@@ -1249,7 +1244,6 @@ private fun PrivacySubPage(onBack: () -> Unit, pal: PfPalette) {
 
 @Composable
 private fun SupportSubPage(pal: PfPalette, onBack: () -> Unit) {
-    val dark = LocalIsDark.current
     // 本机没有 `reward-qr.jpg` / 赞赏码资源：按参考端 `REWARD_QR_IMAGE === null` 的占位分支实现
     Column(
         modifier = Modifier
@@ -1281,20 +1275,14 @@ private fun SupportSubPage(pal: PfPalette, onBack: () -> Unit) {
                     .padding(horizontal = 16.dp, vertical = 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                                Brush.verticalGradient(
-                                    if (dark) listOf(CCDarkColor.IrisTop, CCDarkColor.Iris)
-                                    else listOf(CCColor.IrisTop, CCColor.Iris),
-                                ),
-                            ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(CCIcons.Cat, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
-                }
+                // `.pf-qr-placeholder-icon`：52×52、圆角 14、投影 0 6px 16px rgba(15,23,42,.12)
+                KexiaomiaoAppIcon(
+                    size = AppLogoSpec.SupportSize,
+                    radius = AppLogoSpec.SupportRadius,
+                    shadowElevation = AppLogoSpec.SupportShadowElevation,
+                    shadowColor = AppLogoSpec.SupportShadowColor,
+                    contentDescription = "科小喵",
+                )
                 Spacer(Modifier.height(14.dp))
                 Text("微信赞赏码即将上线", color = pal.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
