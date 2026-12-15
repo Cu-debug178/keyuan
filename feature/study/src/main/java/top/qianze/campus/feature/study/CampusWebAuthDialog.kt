@@ -2,6 +2,7 @@ package top.qianze.campus.feature.study
 
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
+import top.qianze.campus.core.network.CampusWebSession
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -71,10 +72,10 @@ fun CampusWebAuthDialog(
 ) {
     var loading by remember { mutableStateOf(true) }
     var completed by remember { mutableStateOf(false) }
+    var webSession by remember { mutableStateOf<CookieManager?>(null) }
 
     fun syncCookiesFor(urls: List<String>) {
-        val cm = CookieManager.getInstance()
-        cm.flush()
+        val cm = webSession ?: return
         urls.forEach { u ->
             cookieJar.importHeader(u, cm.getCookie(u))
         }
@@ -133,16 +134,20 @@ fun CampusWebAuthDialog(
                 if (loading) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
+                val realm = if (target == CampusAuthTarget.CHAOXING) CampusWebSession.Realm.CHAOXING else CampusWebSession.Realm.SCHOOL
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    onRelease = { CampusWebSession.release(it, realm) },
                     factory = { context ->
                         WebView(context).apply {
+                            webSession = CampusWebSession.prepare(this, realm)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.userAgentString = CampusHttpClient.DESKTOP_UA
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
+                                    CampusWebSession.blockedResource(request)
+
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,
                                     request: WebResourceRequest,

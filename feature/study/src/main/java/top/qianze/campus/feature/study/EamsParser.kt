@@ -34,7 +34,7 @@ object EamsParser {
     const val COURSE_TABLE_URL = "https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/courseTableForStd!courseTable.action"
     const val EXAM_PAGE_URL = "https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/stdExamTable.action"
     const val EXAM_TABLE_URL = "https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/stdExamTable!examTable.action"
-    const val CAS_LOGIN_URL = "https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/courseTableForStd.action"
+    const val CAS_LOGIN_URL = "https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/homeExt.action"
 
     private val LOGIN_TEXT_RE = Regex("请(?:先|重新)登录|登录已(?:失效|过期)|统一身份认证")
     private val TERM_RE = Regex("20\\d\\d-20\\d\\d学年\\s*\\d\\s*学期")
@@ -195,6 +195,7 @@ object EamsParser {
                         credits = cells[3],
                         hours = hours,
                         weeks = weeks,
+                        attendees = cells[8],
                         category = cells[9],
                         examType = cells[10],
                         slots = parsedSlots,

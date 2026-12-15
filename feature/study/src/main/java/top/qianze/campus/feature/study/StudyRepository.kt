@@ -1,6 +1,9 @@
 package top.qianze.campus.feature.study
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import top.qianze.campus.core.network.RefreshQueue
+import top.qianze.campus.core.network.CampusWebSession
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -72,22 +75,29 @@ class StudyRepository(
     private val vault: Vault,
     private val prefs: AppPrefs,
 ) {
+    private val refreshes = RefreshQueue()
+    private var sessionRestored = false
     private val _state = MutableStateFlow(StudyUiState())
     val state: StateFlow<StudyUiState> = _state.asStateFlow()
 
     /** 教室查询代次：切楼栋/日期后旧请求晚到时不覆盖新结果（C6，对齐 `Classrooms.tsx:149/167` 的 reqIdRef）。 */
-    private var classroomReqSeq = 0L
+    private val classroomReqSeq = java.util.concurrent.atomic.AtomicLong()
+    private val classroomCacheLock = Any()
 
     /** 切换楼栋/日期前先清空当天列表，避免闪上一栋的教室（C6）。 */
     fun clearClassroomDay() {
-        classroomReqSeq += 1
+        classroomReqSeq.incrementAndGet()
         _state.update { it.copy(classroomDay = null, classroomBusy = false, classroomError = null) }
     }
 
-    suspend fun loadCache() = withContext(Dispatchers.IO) {
-        val savedCookies = vault.read(Vault.KEY_CAMPUS_COOKIES)
-        if (!savedCookies.isNullOrBlank()) {
-            http.cookieJar.restoreJson(savedCookies)
+    suspend fun loadCache() = refreshes.run("restore") {
+        restoreCacheOnce()
+    }
+
+    private suspend fun restoreCacheOnce() = withContext(Dispatchers.IO) {
+        if (!sessionRestored) {
+            http.cookieJar.restoreJson(vault.read(Vault.KEY_CAMPUS_COOKIES))
+            sessionRestored = true
         }
         val courses = snapshots.load(KEY_COURSES)?.let(::decodeCourses) ?: CourseTableData()
         val exams = snapshots.load(KEY_EXAMS)?.let(::decodeExams) ?: ExamTableData()
@@ -106,35 +116,80 @@ class StudyRepository(
     }
 
     suspend fun saveClassroomToken(token: String) = withContext(Dispatchers.IO) {
-        vault.write(Vault.KEY_CLASSROOM_TOKEN, token.trim())
+        if (token.isNotBlank()) {
+            vault.write(Vault.KEY_CLASSROOM_TOKEN, buildJsonObject {
+                put("token", token.trim())
+                put("at", System.currentTimeMillis())
+            }.toString())
+        }
     }
 
-    suspend fun refreshEams() = withContext(Dispatchers.IO) {
+    private suspend fun classroomToken(): String {
+        val raw = vault.read(Vault.KEY_CLASSROOM_TOKEN) ?: return ""
+        val token = runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
+        val savedAt = token?.get("at")?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+        if (!fresh(savedAt, CLASSROOM_TOKEN_MS)) {
+            vault.write(Vault.KEY_CLASSROOM_TOKEN, null)
+            return ""
+        }
+        return token?.get("token")?.jsonPrimitive?.contentOrNull.orEmpty()
+    }
+
+    private fun fresh(savedAt: Long, ttl: Long) = savedAt > 0 && System.currentTimeMillis() - savedAt in 0 until ttl
+
+    suspend fun refreshEams() = refreshes.run("eams") {
+        loadEams()
+    }
+
+    private suspend fun loadEams() = withContext(Dispatchers.IO) {
         _state.update { it.copy(eamsBusy = true, eamsError = null, eamsAuthRequired = false) }
         try {
-            val infoResp = http.get(EamsParser.COURSE_PAGE_URL)
-            if (EamsParser.isLoginUrl(infoResp.finalUrl)) {
-                _state.update { it.copy(eamsBusy = false, eamsAuthRequired = true, eamsError = "教务登录已失效，请重新登录") }
-                return@withContext
+            fun headers(url: String, referer: String) = buildMap {
+                put("Referer", referer)
+                val cookie = http.cookieJar.cookieHeaderFor(url)
+                if (cookie.isNotBlank()) put("Cookie", cookie)
             }
-            val cookieHeader = http.cookieJar.cookieHeaderFor(EamsParser.COURSE_PAGE_URL)
-            val info = EamsParser.extractPageInfo(infoResp.body, cookieHeader)
-            // 教务对连续请求有反刷（「请不要过快点击」），保留 700ms 间隔
-            delay(700)
+            fun authRequired(response: top.qianze.campus.core.network.CampusHttpResponse) =
+                response.status == 401 || response.status == 403 || EamsParser.isLoginUrl(response.finalUrl)
+
+            val saved = vault.read(Vault.KEY_EAMS_META)?.let { raw ->
+                runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
+            }
+            val cookie = http.cookieJar.cookieHeaderFor(EamsParser.COURSE_PAGE_URL)
+            val cookieSemester = EamsParser.extractPageInfo("", cookie).semesterId
+            var ids = saved?.get("ids")?.jsonPrimitive?.contentOrNull.orEmpty().filter(Char::isDigit)
+            var semester = cookieSemester.ifBlank {
+                saved?.get("semester")?.jsonPrimitive?.contentOrNull.orEmpty().filter(Char::isDigit)
+            }
+            if (ids.isBlank() || semester.isBlank() || cookie.isBlank()) {
+                val infoResp = http.get(EamsParser.COURSE_PAGE_URL, headers(EamsParser.COURSE_PAGE_URL, EamsParser.COURSE_PAGE_URL), 8_000L)
+                if (authRequired(infoResp)) {
+                    vault.write(Vault.KEY_EAMS_META, null)
+                    _state.update { it.copy(eamsBusy = false, eamsAuthRequired = true, eamsError = "教务登录已失效，请重新登录") }
+                    return@withContext
+                }
+                require(infoResp.status in 200..299) { "教务页面 HTTP " + infoResp.status }
+                val info = EamsParser.extractPageInfo(infoResp.body, http.cookieJar.cookieHeaderFor(EamsParser.COURSE_PAGE_URL))
+                ids = info.ids.ifBlank { ids }
+                semester = info.semesterId.ifBlank { semester }
+                vault.write(Vault.KEY_EAMS_META, buildJsonObject { put("ids", ids); put("semester", semester) }.toString())
+                delay(500)
+            }
 
             val courseQuery = buildList {
                 add("ignoreHead=1")
-                if (info.semesterId.isNotBlank()) add("semester.id=${enc(info.semesterId)}")
+                if (semester.isNotBlank()) add("semester.id=${enc(semester)}")
                 add("setting.kind=std")
                 add("startWeek=")
-                if (info.ids.isNotBlank()) add("ids=${enc(info.ids)}")
+                if (ids.isNotBlank()) add("ids=${enc(ids)}")
             }.joinToString("&")
-            var courseResp = http.get("${EamsParser.COURSE_TABLE_URL}?$courseQuery")
+            var courseResp = http.get("${EamsParser.COURSE_TABLE_URL}?$courseQuery", headers(EamsParser.COURSE_TABLE_URL, EamsParser.COURSE_PAGE_URL), 8_000L)
             if (courseResp.body.contains("请不要过快点击")) {
                 delay(2200)
-                courseResp = http.get("${EamsParser.COURSE_TABLE_URL}?$courseQuery")
+                courseResp = http.get("${EamsParser.COURSE_TABLE_URL}?$courseQuery", headers(EamsParser.COURSE_TABLE_URL, EamsParser.COURSE_PAGE_URL), 8_000L)
             }
-            if (EamsParser.isLoginUrl(courseResp.finalUrl)) {
+            if (authRequired(courseResp)) {
+                vault.write(Vault.KEY_EAMS_META, null)
                 _state.update { it.copy(eamsBusy = false, eamsAuthRequired = true, eamsError = "教务登录已失效，请重新登录") }
                 return@withContext
             }
@@ -162,11 +217,12 @@ class StudyRepository(
             delay(700)
             val examQuery = buildList {
                 add("ignoreHead=1")
-                if (info.semesterId.isNotBlank()) add("semester.id=${enc(info.semesterId)}")
+                if (semester.isNotBlank()) add("semester.id=${enc(semester)}")
             }.joinToString("&")
-            val examResp = http.get("${EamsParser.EXAM_TABLE_URL}?$examQuery")
+            val examResp = http.get("${EamsParser.EXAM_TABLE_URL}?$examQuery", headers(EamsParser.EXAM_TABLE_URL, EamsParser.EXAM_PAGE_URL), 8_000L)
             val parsedExams = EamsParser.parseExamTableHtml(examResp.body)
-            val examData = if (parsedExams.recognized && !parsedExams.loginRequired) {
+            val examsNeedLogin = authRequired(examResp) || parsedExams.loginRequired
+            val examData = if (parsedExams.recognized && !examsNeedLogin) {
                 ExamTableData(parsedExams.term.ifBlank { courseData.term }, parsedExams.exams, now).also {
                     snapshots.save(KEY_EXAMS, encodeExams(it))
                 }
@@ -180,10 +236,14 @@ class StudyRepository(
                     exams = examData,
                     eamsBusy = false,
                     eamsError = if (!parsedCourses.recognized) "未能识别教务课表结构，已保留上次缓存" else null,
-                    eamsAuthRequired = false,
+                    eamsAuthRequired = examsNeedLogin,
                 )
             }
         } catch (e: Exception) {
+            if (e is CancellationException) {
+                _state.update { it.copy(eamsBusy = false) }
+                throw e
+            }
             _state.update {
                 it.copy(
                     eamsBusy = false,
@@ -250,7 +310,11 @@ class StudyRepository(
      * 表格版考试列表（`EXAM_TABLE_URL`）—— 后两者用 [ChaoxingParser.mergeExams] 合并去重，
      * 只在表格页出现的考试不会再被漏掉。任一失败只标记对应分区，另一个分区照常更新。
      */
-    suspend fun refreshChaoxing() = withContext(Dispatchers.IO) {
+    suspend fun refreshChaoxing() = refreshes.run("chaoxing") {
+        loadChaoxingDashboard()
+    }
+
+    private suspend fun loadChaoxingDashboard() = withContext(Dispatchers.IO) {
         _state.update { it.copy(chaoxingBusy = true, chaoxingError = null) }
         if (isExamSafeMode()) {
             _state.update { it.copy(chaoxingBusy = false) }
@@ -355,6 +419,10 @@ class StudyRepository(
                 }
             }
         } catch (e: Exception) {
+            if (e is CancellationException) {
+                _state.update { it.copy(chaoxingBusy = false) }
+                throw e
+            }
             val cached = _state.value.chaoxing
             _state.update {
                 it.copy(
@@ -375,7 +443,11 @@ class StudyRepository(
      * 先取课程列表（15 秒内存缓存）→ 过滤忽略课程 → 并发（3 路、每批间隔 80ms）
      * 拉每门课的 `activelist`；结果缓存 60 秒（`Dashboard.tsx:65/128-132`）。
      */
-    suspend fun refreshChaoxingActivities(force: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun refreshChaoxingActivities(force: Boolean = false) = refreshes.run("activities") {
+        loadActivities(force)
+    }
+
+    private suspend fun loadActivities(force: Boolean) = withContext(Dispatchers.IO) {
         if (isExamSafeMode()) return@withContext
         val cached = _state.value.chaoxingActivities
         if (!force && cached != null && cached.fetchedAt > 0L &&
@@ -432,6 +504,10 @@ class StudyRepository(
                 )
             }
         } catch (e: Exception) {
+            if (e is CancellationException) {
+                _state.update { it.copy(chaoxingActivitiesBusy = false) }
+                throw e
+            }
             _state.update {
                 it.copy(
                     chaoxingActivitiesBusy = false,
@@ -454,7 +530,11 @@ class StudyRepository(
      * 每门课先抓 `study-data/index`；页面直接给「已完成 M / N」就用它，否则解析 `pEnc`
      * 再请求 `stat2/study-data/job`。结果缓存 10 分钟（`COURSE_CACHE_TTL_MS`）。
      */
-    suspend fun refreshChaoxingProgress(force: Boolean = false) = withContext(Dispatchers.IO) {
+    suspend fun refreshChaoxingProgress(force: Boolean = false) = refreshes.run("progress") {
+        loadProgress(force)
+    }
+
+    private suspend fun loadProgress(force: Boolean) = withContext(Dispatchers.IO) {
         if (isExamSafeMode()) return@withContext
         val cached = _state.value.chaoxingProgress
         if (!force && cached != null && cached.fetchedAt > 0L &&
@@ -521,6 +601,10 @@ class StudyRepository(
                 )
             }
         } catch (e: Exception) {
+            if (e is CancellationException) {
+                _state.update { it.copy(chaoxingProgressBusy = false) }
+                throw e
+            }
             _state.update {
                 it.copy(
                     chaoxingProgressBusy = false,
@@ -538,7 +622,11 @@ class StudyRepository(
     }
 
     /** 资料视图在没有任何课程时补拉一次课程列表（`Dashboard.tsx:551-565`）。 */
-    suspend fun loadChaoxingCourses() = withContext(Dispatchers.IO) {
+    suspend fun loadChaoxingCourses() = refreshes.run("courses") {
+        loadCourseList()
+    }
+
+    private suspend fun loadCourseList() = withContext(Dispatchers.IO) {
         _state.update { it.copy(chaoxingCoursesLoading = true) }
         val courses = runCatching { fetchChaoxingCoursesInternal(force = true) }.getOrDefault(emptyList())
         _state.update { it.copy(chaoxingExtraCourses = courses, chaoxingCoursesLoading = false) }
@@ -581,8 +669,18 @@ class StudyRepository(
         _state.update { it.copy(chaoxingDownloadHistory = emptyList()) }
     }
 
-    suspend fun loadClassroomMeta(requestedCampus: String = "") = withContext(Dispatchers.IO) {
-        val token = vault.read(Vault.KEY_CLASSROOM_TOKEN).orEmpty()
+    suspend fun loadClassroomMeta(requestedCampus: String = "") = refreshes.run("classroom-meta:" + requestedCampus) {
+        loadMeta(requestedCampus)
+    }
+
+    private suspend fun loadMeta(requestedCampus: String) = withContext(Dispatchers.IO) {
+        val key = if (requestedCampus.isBlank()) KEY_CLASSROOM_META else KEY_CLASSROOM_META + ":" + requestedCampus
+        val cached = snapshots.load(key)?.let(::decodeClassroomMeta)
+        if (cached != null) {
+            _state.update { it.copy(classroomMeta = cached, classroomBusy = false, classroomError = null) }
+            if (fresh(cached.fetchedAt, CLASSROOM_META_MS)) return@withContext
+        }
+        val token = classroomToken()
         if (token.isBlank()) {
             _state.update {
                 it.copy(classroomBusy = false, classroomAuthRequired = true, classroomError = "需先通过统一身份认证获取空闲教室令牌")
@@ -637,11 +735,18 @@ class StudyRepository(
             }
 
             val meta = ClassroomMeta(campus, campuses, buildings, weeks, System.currentTimeMillis())
-            snapshots.save(KEY_CLASSROOM_META, encodeClassroomMeta(meta))
+            val encoded = encodeClassroomMeta(meta)
+            snapshots.save(KEY_CLASSROOM_META, encoded)
+            snapshots.save(key, encoded)
+            if (campus.isNotBlank()) snapshots.save(KEY_CLASSROOM_META + ":" + campus, encoded)
             _state.update {
                 it.copy(classroomMeta = meta, classroomBusy = false, classroomError = null, classroomAuthRequired = false)
             }
         } catch (e: Exception) {
+            if (e is CancellationException) {
+                _state.update { it.copy(classroomBusy = false) }
+                throw e
+            }
             _state.update {
                 it.copy(classroomBusy = false, classroomError = "空闲教室字典获取失败：${e.message ?: "请检查网络"}")
             }
@@ -650,20 +755,23 @@ class StudyRepository(
 
     suspend fun queryFreeClassrooms(campus: String, building: String, dateIso: String, force: Boolean = false) = withContext(Dispatchers.IO) {
         val meta = _state.value.classroomMeta ?: return@withContext
-        val token = vault.read(Vault.KEY_CLASSROOM_TOKEN).orEmpty()
+        val cacheKey = "classroom:day:" + campus + "|" + building + "|" + dateIso
+        val requestId = classroomReqSeq.incrementAndGet()
+        if (!force) {
+            val cached = snapshots.load(cacheKey)?.let(::decodeClassroomDay)
+            if (cached != null && requestId == classroomReqSeq.get()) {
+                _state.update { it.copy(classroomDay = cached, classroomBusy = false, classroomError = null) }
+                if (fresh(cached.fetchedAt, CLASSROOM_DAY_MS)) return@withContext
+            }
+        }
+        val token = classroomToken()
+        if (requestId != classroomReqSeq.get()) return@withContext
         if (token.isBlank()) {
             _state.update { it.copy(classroomAuthRequired = true, classroomError = "需先通过统一身份认证获取空闲教室令牌") }
             return@withContext
         }
-        val cacheKey = "classroom:day:$campus|$building|$dateIso"
-        if (!force) {
-            snapshots.load(cacheKey)?.let(::decodeClassroomDay)?.let { cached ->
-                _state.update { it.copy(classroomDay = cached) }
-            }
-        }
         val weekTuple = ClassroomParser.findWeekForDate(meta.weeks, dateIso) ?: return@withContext
         val (weekObj, weekday, _) = weekTuple
-        val reqId = ++classroomReqSeq
         _state.update { it.copy(classroomBusy = true, classroomError = null) }
         try {
             val headers = mapOf("X-Id-Token" to token, "Accept" to "application/json")
@@ -716,15 +824,21 @@ class StudyRepository(
             }
             val merged = ClassroomParser.mergeDaySlots(slotLists, campus, building)
             val result = ClassroomDayResult(campus, building, dateIso, merged, System.currentTimeMillis())
-            snapshots.save(cacheKey, encodeClassroomDay(result))
-            if (reqId != classroomReqSeq) return@withContext
+            synchronized(classroomCacheLock) {
+                snapshots.save(cacheKey, encodeClassroomDay(result))
+                snapshots.keysStartingWith("classroom:day:").sortedByDescending { key ->
+                    snapshots.load(key)?.let(::decodeClassroomDay)?.fetchedAt ?: 0
+                }.drop(8).forEach(snapshots::remove)
+            }
+            if (requestId != classroomReqSeq.get()) return@withContext
             _state.update { it.copy(classroomDay = result, classroomBusy = false, classroomError = null) }
         } catch (_: SecurityException) {
-            if (reqId != classroomReqSeq) return@withContext
+            if (requestId != classroomReqSeq.get()) return@withContext
             vault.write(Vault.KEY_CLASSROOM_TOKEN, null)
             _state.update { it.copy(classroomBusy = false, classroomAuthRequired = true, classroomError = "空闲教室令牌已过期，请重新认证") }
         } catch (e: Exception) {
-            if (reqId != classroomReqSeq) return@withContext
+            if (e is CancellationException) throw e
+            if (requestId != classroomReqSeq.get()) return@withContext
             _state.update { it.copy(classroomBusy = false, classroomError = "空闲教室查询失败：${e.message ?: "请检查网络"}") }
         }
     }
@@ -737,7 +851,7 @@ class StudyRepository(
         snapshots.remove(KEY_COURSES)
         snapshots.remove(KEY_EXAMS)
         snapshots.remove(KEY_CHAOXING)
-        snapshots.remove(KEY_CLASSROOM_META)
+        snapshots.keysStartingWith("classroom:").forEach(snapshots::remove)
         coursesCache = emptyList()
         coursesCachedAt = 0L
         _state.update {
@@ -760,8 +874,15 @@ class StudyRepository(
      * 仅退出学习通：清除 `*.chaoxing.com` Cookie、学习通凭据与本地任务缓存，
      * 教务/电费登录态完整保留（参考端「退出学习通」语义）。
      */
-    suspend fun logoutChaoxing() = withContext(Dispatchers.IO) {
+    suspend fun logoutChaoxing() = refreshes.run("logout-cx") {
+        clearChaoxingSession()
+    }
+
+    private suspend fun clearChaoxingSession() = withContext(Dispatchers.IO) {
+        CampusWebSession.clear(CampusWebSession.Realm.CHAOXING)
         http.cookieJar.clearHostSuffix("chaoxing.com")
+        http.cookieJar.clearHostSuffix("xueyinonline.com")
+        vault.write(Vault.KEY_CAMPUS_COOKIES, http.cookieJar.exportJson())
         vault.write(Vault.KEY_CX_USER, null)
         vault.write(Vault.KEY_CX_PASS, null)
         snapshots.remove(KEY_CHAOXING)
@@ -785,9 +906,18 @@ class StudyRepository(
         }
     }
 
-    suspend fun clearAllCampusData() = withContext(Dispatchers.IO) {
+    suspend fun clearAllCampusData() = refreshes.run("logout-all") {
+        clearCampusSession()
+    }
+
+    private suspend fun clearCampusSession() = withContext(Dispatchers.IO) {
+        CampusWebSession.clear(*CampusWebSession.Realm.entries.toTypedArray())
         http.cookieJar.clear()
         vault.clearCampusCredentials()
+        sessionRestored = true
+        coursesCache = emptyList()
+        coursesCachedAt = 0L
+        chaoxingLastSuccessAt = 0L
         snapshots.removeCampus()
         prefs.clearManualDoneTodos()
         _state.value = StudyUiState()
@@ -800,6 +930,9 @@ class StudyRepository(
         private const val KEY_EXAMS = "school:exams"
         private const val KEY_CHAOXING = "chaoxing:dashboard"
         private const val KEY_CLASSROOM_META = "classroom:meta"
+        private const val CLASSROOM_TOKEN_MS = 6 * 60 * 60_000L
+        private const val CLASSROOM_META_MS = 12 * 60 * 60_000L
+        private const val CLASSROOM_DAY_MS = 15 * 60_000L
 
         /** 课程列表内存缓存 15 秒（`chaoxing.ts:1043`）。 */
         private const val COURSES_TTL_MS = 15_000L
@@ -834,6 +967,7 @@ class StudyRepository(
                                 put("credits", c.credits)
                                 put("hours", c.hours)
                                 put("weeks", c.weeks)
+                                put("attendees", c.attendees)
                                 put("category", c.category)
                                 put("examType", c.examType)
                                 put(
@@ -870,6 +1004,7 @@ class StudyRepository(
                     credits = c["credits"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     hours = c["hours"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     weeks = c["weeks"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    attendees = c["attendees"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     category = c["category"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     examType = c["examType"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                     slots = (c["slots"] as? JsonArray).orEmpty().map { se ->

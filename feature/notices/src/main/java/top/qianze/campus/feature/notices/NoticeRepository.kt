@@ -1,6 +1,8 @@
 package top.qianze.campus.feature.notices
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import top.qianze.campus.core.network.RefreshQueue
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -79,13 +81,16 @@ class NoticeRepository(
     private val http: CampusHttpClient,
     private val store: NoticeStore,
 ) {
+    private val refreshes = RefreshQueue()
     private val _state = MutableStateFlow(NoticesUiState())
     val state: StateFlow<NoticesUiState> = _state.asStateFlow()
 
     /** 清除本地通知缓存（「缓存管理」用；保留订阅学院偏好）。 */
-    suspend fun clearAllCache() = withContext(Dispatchers.IO) {
-        store.clearAll()
-        _state.value = NoticesUiState(imageFetcher = _state.value.imageFetcher)
+    suspend fun clearAllCache() = refreshes.run("clear") {
+        withContext(Dispatchers.IO) {
+            store.clearAll()
+            _state.value = NoticesUiState(imageFetcher = _state.value.imageFetcher)
+        }
     }
 
     suspend fun loadCached() = withContext(Dispatchers.IO) {
@@ -93,7 +98,22 @@ class NoticeRepository(
         _state.update { it.copy(items = list) }
     }
 
-    suspend fun refreshAll(collegeIds: Collection<String>) = withContext(Dispatchers.IO) {
+    suspend fun refreshAll(collegeIds: Collection<String>) {
+        val ids = NoticeRegistry.subscribedSources(collegeIds).map { it.id }
+        refreshes.run(ids.sorted().joinToString(",")) {
+            try {
+                fetchAll(ids)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _state.update { it.copy(error = "暂时无法刷新校园通知，请检查网络连接") }
+            } finally {
+                _state.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    private suspend fun fetchAll(collegeIds: Collection<String>) = withContext(Dispatchers.IO) {
         _state.update {
             it.copy(
                 busy = true,
@@ -191,7 +211,7 @@ class NoticeRepository(
         val cached = store.getBody(item.key)
         if (cached != null) {
             val domain = cached.toDomain()
-            if (domain.articleOk()) return@withContext NoticeBodyResult.Success(domain)
+            if (cachedBodyMatches(item, cached) && domain.articleOk()) return@withContext NoticeBodyResult.Success(domain)
         }
         val publicCollege = NoticeRegistry.getById(item.source) != null
         val directCandidate = NoticeParser.toDirectUrl(item.url)
@@ -288,21 +308,21 @@ class NoticeRepository(
                     mirrored = mirrored,
                 )
                 // 只有身份核对通过才允许落缓存（N-04）
-                store.saveBody(finalBody.toEntity(item.key))
+                store.saveBody(finalBody.toEntity(item))
                 return@withContext NoticeBodyResult.Success(finalBody)
             }
             // HTTP + Jsoup 没匹配到正文：若页面是纯前端渲染（如 i 科大 portal），尝试 WebView 兜底
             val webview = webviewBodyLoader
             if (webview != null && !mirrored) {
                 val loaded = runCatching { webview(target, item.title) }.getOrNull()
-                if (loaded != null && loaded.articleMatch) {
+                if (loaded != null && loaded.articleOk() && NoticeParser.noticeTitleMatches(item.title, loaded.title)) {
                     val finalBody = loaded.copy(
                         title = loaded.title.ifBlank { item.title },
                         date = loaded.date.ifBlank { item.date },
                         dept = loaded.dept.ifBlank { item.dept.ifBlank { item.sourceName } },
                         sourceUrl = target,
                     )
-                    store.saveBody(finalBody.toEntity(item.key))
+                    store.saveBody(finalBody.toEntity(item))
                     return@withContext NoticeBodyResult.Success(finalBody)
                 }
             }
@@ -512,8 +532,10 @@ class NoticeRepository(
         cachedAt = now,
     )
 
-    private fun NoticeBody.toEntity(key: String) = CachedNoticeBody(
-        key = key,
+    private fun NoticeBody.toEntity(item: NoticeItem) = CachedNoticeBody(
+        key = item.key,
+        expectedTitle = item.title,
+        bodyVersion = NOTICE_BODY_VERSION,
         title = title,
         date = date,
         dept = dept,
@@ -547,6 +569,15 @@ class NoticeRepository(
         return NoticeBody(title, date, dept, paras, imgs, atts, url, loginRequired = false)
     }
 }
+
+/** Stored bodies pre-dating the title/version check are fetched and validated again. */
+internal const val NOTICE_BODY_VERSION = 2
+
+internal fun cachedBodyMatches(item: NoticeItem, cached: CachedNoticeBody): Boolean =
+    cached.key == item.key && cached.bodyVersion == NOTICE_BODY_VERSION &&
+        NoticeParser.noticeTitleMatches(item.title, cached.expectedTitle) &&
+        NoticeParser.noticeTitleMatches(item.title, cached.title) &&
+        NoticeParser.noticeTitleMatches(cached.expectedTitle, cached.title)
 
 /** 共享正则（避免每个方法重复编译）。 */
 private object RegexWriter {

@@ -8,7 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.Environment
-import android.webkit.CookieManager
+import top.qianze.campus.core.network.CampusWebSession
 import android.webkit.DownloadListener
 import android.webkit.URLUtil
 import android.webkit.WebResourceRequest
@@ -126,13 +126,6 @@ fun ChaoxingWebViewDialog(
         }
         onDispose {
             runCatching { context.unregisterReceiver(receiver) }
-            // 关闭时回写 Cookie（学习通登录态可能被页面刷新过）
-            runCatching {
-                val cm = CookieManager.getInstance()
-                cm.flush()
-                val host = currentUrl.toHttpUrlOrNull() ?: return@runCatching
-                cookieJar.importHeader(currentUrl, cm.getCookie(host.newBuilder().scheme("https").build().toString()))
-            }
         }
     }
 
@@ -169,10 +162,19 @@ fun ChaoxingWebViewDialog(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                     )
                 }
+                val realm = CampusWebSession.Realm.CHAOXING
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    onRelease = {
+                        runCatching {
+                            val cookies = CampusWebSession.cookiesFor(it)
+                            cookieJar.importHeader(currentUrl, cookies.getCookie(currentUrl))
+                        }
+                        CampusWebSession.release(it, realm)
+                    },
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            val webCookies = CampusWebSession.prepare(this, realm)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.useWideViewPort = true
@@ -180,19 +182,10 @@ fun ChaoxingWebViewDialog(
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
                             settings.userAgentString = CampusHttpClient.DESKTOP_UA
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            // 注入已保存的学习通 Cookie（复用登录态）
-                            runCatching {
-                                val cm = CookieManager.getInstance()
-                                val pairs = cookieJar.cookieHeaderFor(url)
-                                if (pairs.isNotBlank()) {
-                                    pairs.split(';').map { it.trim() }.filter { '=' in it }.forEach { pair ->
-                                        cm.setCookie(url, pair)
-                                    }
-                                }
-                            }
                             webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
+                                    CampusWebSession.blockedResource(request)
+
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,
                                     request: WebResourceRequest,
@@ -242,7 +235,9 @@ fun ChaoxingWebViewDialog(
                                     }
                                 },
                             )
-                            loadUrl(url)
+                            CampusWebSession.seed(webCookies, cookieJar, url) {
+                                if (parent != null) loadUrl(url) else post { if (parent != null) loadUrl(url) }
+                            }
                         }
                     },
                 )

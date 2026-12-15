@@ -7,6 +7,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 class CampusHttpClientTest {
 
@@ -44,5 +45,57 @@ class CampusHttpClientTest {
 
         restored.clearHostSuffix("haust.edu.cn")
         assertEquals("", restored.cookieHeaderFor("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/"))
+    }
+
+    @Test
+    fun redirectsAreCheckedBeforeMakingTheNextRequest() {
+        val calls = mutableListOf<okhttp3.Request>()
+        val campus = CampusHttpClient(CampusCookieJar(), okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            calls += req
+            okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(302).message("Redirect").header("Location", "https://charge.qianze.top/")
+                .body("".toResponseBody()).build()
+        }, { error("Blocked redirect must not retry") })
+        assertThrows(IOException::class.java) {
+            campus.get("https://jwc.haust.edu.cn/info.htm", mapOf("Cookie" to "token=local"))
+        }
+        assertEquals(1, calls.size)
+        assertFalse(CampusDomainGuard.isAllowedUrl("http://cas.haust.edu.cn/cas/login".toHttpUrl()))
+    }
+
+    @Test
+    fun transientGetUsesOneRetryWithoutRepeatingFormSubmissions() {
+        var calls = 0
+        var pauses = 0
+        val campus = CampusHttpClient(CampusCookieJar(), okhttp3.OkHttpClient.Builder().addInterceptor {
+            calls++
+            throw IOException("network")
+        }, { pauses++ })
+        assertThrows(IOException::class.java) { campus.get("https://jwc.haust.edu.cn/tzgg.htm") }
+        assertEquals(2, calls)
+        assertEquals(1, pauses)
+        assertThrows(IOException::class.java) { campus.postForm("https://cas.haust.edu.cn/cas/login", emptyMap()) }
+        assertEquals(3, calls)
+        assertEquals(1, pauses)
+    }
+
+    @Test
+    fun approvedCrossOriginRedirectDropsSensitiveCallerHeaders() {
+        val calls = mutableListOf<okhttp3.Request>()
+        val campus = CampusHttpClient(CampusCookieJar(), okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            calls += chain.request()
+            okhttp3.Response.Builder().request(chain.request()).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if (calls.size == 1) 302 else 200).message("OK")
+                .header("Location", "https://cas.haust.edu.cn/cas/login")
+                .body("".toResponseBody()).build()
+        }, {})
+        val response = campus.get("https://idle-classroom.haust.edu.cn/api/idleclassroom/campus",
+            mapOf("Cookie" to "token=local", "X-Id-Token" to "private", "Authorization" to "private"))
+        assertEquals(200, response.status)
+        assertEquals(2, calls.size)
+        assertEquals(null, calls.last().header("X-Id-Token"))
+        assertEquals(null, calls.last().header("Authorization"))
+        assertEquals(null, calls.last().header("Cookie"))
     }
 }

@@ -17,6 +17,10 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import java.net.ProtocolException
+import java.io.InterruptedIOException
+import javax.net.ssl.SSLException
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -36,7 +40,7 @@ object CampusDomainGuard {
     fun isAllowedUrl(url: HttpUrl): Boolean {
         val host = url.host.lowercase()
         if (host == "charge.qianze.top" || host.endsWith(".qianze.top")) return false
-        if (url.scheme != "https" && url.scheme != "http") return false
+        if (url.scheme != "https" || url.username.isNotEmpty() || url.password.isNotEmpty()) return false
         return host == "haust.edu.cn" ||
             host.endsWith(".haust.edu.cn") ||
             host == "chaoxing.com" ||
@@ -110,7 +114,8 @@ class CampusCookieJar(
             val cookie = Cookie.Builder()
                 .name(name)
                 .value(value)
-                .domain(url.host)
+                .hostOnlyDomain(url.host)
+                .secure()
                 .path("/")
                 .expiresAt(System.currentTimeMillis() + 7L * 24 * 3600 * 1000)
                 .build()
@@ -205,26 +210,22 @@ class CampusCookieJar(
  * 校园教务 / 通知 / 学习通直连 HTTP 客户端。
  * 与 [ChargeApi] 物理隔离，使用独立 OkHttpClient 与 CookieJar，绝不附加 `cc_dev_` 令牌。
  */
-class CampusHttpClient(
-    val cookieJar: CampusCookieJar = CampusCookieJar(),
+class CampusHttpClient internal constructor(
+    val cookieJar: CampusCookieJar,
+    builder: OkHttpClient.Builder,
+    private val pauseBeforeRetry: () -> Unit,
 ) {
-    private val client = OkHttpClient.Builder()
+    constructor(cookieJar: CampusCookieJar = CampusCookieJar()) :
+        this(cookieJar, OkHttpClient.Builder(), { Thread.sleep(600L) })
+
+    private val client = builder
         .cookieJar(cookieJar)
         .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .addInterceptor { chain ->
-            val req = chain.request()
-            if (!CampusDomainGuard.isAllowedUrl(req.url)) {
-                throw IOException("安全策略已拦截非校内/学习通域名: ${req.url.host}")
-            }
-            val withUa = req.newBuilder()
-                .header("User-Agent", DESKTOP_UA)
-                .build()
-            chain.proceed(withUa)
-        }
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
         .build()
 
     fun get(
@@ -232,50 +233,18 @@ class CampusHttpClient(
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 15_000L,
     ): CampusHttpResponse {
-        val url = CampusDomainGuard.assertAllowed(rawUrl)
-        val req = Request.Builder().url(url).apply {
-            headers.forEach { (k, v) -> header(k, v) }
-        }.get().build()
-        val callClient = if (timeoutMs == 15_000L) client else {
-            client.newBuilder().readTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        }
-        return callClient.newCall(req).execute().use { resp ->
-            val map = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
-            CampusHttpResponse(
-                status = resp.code,
-                finalUrl = resp.request.url.toString(),
-                body = resp.body?.string().orEmpty(),
-                headers = map,
-            )
-        }
+        val request = request(rawUrl, headers).get().build()
+        return executeGet(request, timeoutMs) { it.metadata(it.body?.string().orEmpty()) }
     }
 
-    /**
-     * 二进制 GET（N-01 通知正文图片）：与 [get] 同一台 OkHttp 客户端与同一道域名门禁，
-     * 返回 `(响应头, 字节)`；只允许白名单域名，未做任何缓存落盘。
-     */
     fun getBytes(
         rawUrl: String,
         headers: Map<String, String> = emptyMap(),
         timeoutMs: Long = 10_000L,
     ): Pair<CampusHttpResponse, ByteArray> {
-        val url = CampusDomainGuard.assertAllowed(rawUrl)
-        val req = Request.Builder().url(url).apply {
-            headers.forEach { (k, v) -> header(k, v) }
-        }.get().build()
-        val callClient = if (timeoutMs == 15_000L) client else {
-            client.newBuilder().readTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
-        }
-        return callClient.newCall(req).execute().use { resp ->
-            val map = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
-            val meta = CampusHttpResponse(
-                status = resp.code,
-                finalUrl = resp.request.url.toString(),
-                body = "",
-                headers = map,
-            )
-            val body = resp.body?.bytes() ?: ByteArray(0)
-            meta to body
+        val request = request(rawUrl, headers).get().build()
+        return executeGet(request, timeoutMs) { response ->
+            response.metadata("") to (response.body?.bytes() ?: ByteArray(0))
         }
     }
 
@@ -284,23 +253,71 @@ class CampusHttpClient(
         fields: Map<String, String>,
         headers: Map<String, String> = emptyMap(),
     ): CampusHttpResponse {
-        val url = CampusDomainGuard.assertAllowed(rawUrl)
-        val form = FormBody.Builder().apply {
-            fields.forEach { (k, v) -> add(k, v) }
-        }.build()
-        val req = Request.Builder().url(url).apply {
-            headers.forEach { (k, v) -> header(k, v) }
-        }.post(form).build()
-        return client.newCall(req).execute().use { resp ->
-            val map = resp.headers.toMultimap().mapValues { it.value.joinToString(", ") }
-            CampusHttpResponse(
-                status = resp.code,
-                finalUrl = resp.request.url.toString(),
-                body = resp.body?.string().orEmpty(),
-                headers = map,
-            )
-        }
+        val form = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
+        val request = request(rawUrl, headers).post(form).build()
+        return follow(request, client).use { it.metadata(it.body?.string().orEmpty()) }
     }
+
+    private fun request(rawUrl: String, headers: Map<String, String>) =
+        Request.Builder().url(CampusDomainGuard.assertAllowed(rawUrl)).apply {
+            header("User-Agent", DESKTOP_UA)
+            headers.forEach { (name, value) -> header(name, value) }
+        }
+
+    private fun <T> executeGet(request: Request, timeoutMs: Long, decode: (Response) -> T): T {
+        val timedClient = if (timeoutMs == 15_000L) client else
+            client.newBuilder().readTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
+        try {
+            return follow(request, timedClient).use(decode)
+        } catch (e: IOException) {
+            if (e is BlockedCampusRedirect || e is SSLException || e is ProtocolException ||
+                (e is InterruptedIOException && e !is java.net.SocketTimeoutException) ||
+                e.message.equals("Canceled", ignoreCase = true)
+            ) throw e
+        }
+        pauseBeforeRetry()
+        return follow(request, timedClient).use(decode)
+    }
+
+    private fun follow(first: Request, timedClient: OkHttpClient): Response {
+        var current = first
+        for (hop in 0..5) {
+            val response = timedClient.newCall(current).execute()
+            val location = response.header("Location")
+            if (!response.isRedirect || location == null) return response
+            val responseCode = response.code
+            response.close()
+            val destination = current.url.resolve(location)
+                ?: throw ProtocolException("校园服务返回无效重定向")
+            if (!CampusDomainGuard.isAllowedUrl(destination)) {
+                throw BlockedCampusRedirect()
+            }
+            val sameOrigin = current.url.host == destination.host && current.url.port == destination.port &&
+                current.url.scheme == destination.scheme
+            val preserveMethod = responseCode == 307 || responseCode == 308
+            if (preserveMethod && current.body != null && !sameOrigin) {
+                throw BlockedCampusRedirect()
+            }
+            val next = if (sameOrigin) current.newBuilder() else Request.Builder()
+                .header("User-Agent", DESKTOP_UA)
+                .also { builder -> current.header("Accept")?.let { builder.header("Accept", it) } }
+            next.url(destination).removeHeader("Referer")
+            if (!preserveMethod && current.method !in setOf("GET", "HEAD")) {
+                next.get().removeHeader("Content-Type").removeHeader("Content-Length")
+            }
+            current = next.build()
+        }
+        throw ProtocolException("校园服务重定向次数过多")
+    }
+
+    private fun Response.metadata(text: String) = CampusHttpResponse(
+        status = code,
+        finalUrl = request.url.toString(),
+        body = text,
+        headers = headers.toMultimap().mapValues { it.value.joinToString(", ") },
+    )
+
+    private class BlockedCampusRedirect : IOException("安全策略已拦截不受信任的校园服务跳转")
 
     companion object {
         const val DESKTOP_UA =

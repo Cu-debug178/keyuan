@@ -23,6 +23,7 @@ android {
 }
 
 dependencies {
+    implementation(libs.androidx.webkit)
     api(libs.kotlinx.coroutines.android)
     api(libs.okhttp)
     api(libs.kotlinx.serialization.json)

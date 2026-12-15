@@ -1,7 +1,7 @@
 package top.qianze.campus.ui.screen
 
 import android.annotation.SuppressLint
-import android.webkit.CookieManager
+import top.qianze.campus.core.network.CampusWebSession
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -20,7 +20,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,21 +56,6 @@ fun CampusInAppWebDialog(
     var loading by remember { mutableStateOf(true) }
     var currentUrl by remember { mutableStateOf(url) }
 
-    DisposableEffect(Unit) {
-        onDispose {
-            // 关闭时把 WebView 中可能刷新过的 Cookie 回写本机加密存储
-            runCatching {
-                val cm = CookieManager.getInstance()
-                cm.flush()
-                val host = currentUrl.toHttpUrlOrNull() ?: return@runCatching
-                cookieJar.importHeader(
-                    currentUrl,
-                    cm.getCookie(host.newBuilder().scheme("https").build().toString()),
-                )
-            }
-        }
-    }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -101,10 +85,19 @@ fun CampusInAppWebDialog(
                     TextButton(onClick = onDismiss) { Text("关闭") }
                 }
                 if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                val realm = CampusWebSession.realm(url)
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
+                    onRelease = {
+                        runCatching {
+                            val cookies = CampusWebSession.cookiesFor(it)
+                            cookieJar.importHeader(currentUrl, cookies.getCookie(currentUrl))
+                        }
+                        CampusWebSession.release(it, realm)
+                    },
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            val webCookies = CampusWebSession.prepare(this, realm)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.useWideViewPort = true
@@ -112,19 +105,10 @@ fun CampusInAppWebDialog(
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
                             settings.userAgentString = CampusHttpClient.DESKTOP_UA
-                            CookieManager.getInstance().setAcceptCookie(true)
-                            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                            // 注入本机保存的同域 Cookie（复用统一身份认证登录态）
-                            runCatching {
-                                val cm = CookieManager.getInstance()
-                                val pairs = cookieJar.cookieHeaderFor(url)
-                                if (pairs.isNotBlank()) {
-                                    pairs.split(';').map { it.trim() }.filter { '=' in it }.forEach { pair ->
-                                        cm.setCookie(url, pair)
-                                    }
-                                }
-                            }
                             webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
+                                    CampusWebSession.blockedResource(request)
+
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,
                                     request: WebResourceRequest,
@@ -141,7 +125,9 @@ fun CampusInAppWebDialog(
                                     currentUrl = url
                                 }
                             }
-                            loadUrl(url)
+                            CampusWebSession.seed(webCookies, cookieJar, url) {
+                                if (parent != null) loadUrl(url) else post { if (parent != null) loadUrl(url) }
+                            }
                         }
                     },
                 )

@@ -7,6 +7,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import top.qianze.campus.core.capability.AndroidPlatformProbe
 import top.qianze.campus.core.capability.DeviceCapabilityManager
 import top.qianze.campus.core.capability.HapticPlayer
@@ -68,7 +69,7 @@ class Campus : Application() {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val vault by lazy { Vault(this) }
-    val prefs by lazy { AppPrefs(this) }
+    val prefs by lazy { AppPrefs(this, top.qianze.campus.feature.notices.NoticeRegistry.COLLEGES.map { it.id }.toSet()) }
     val db by lazy { openSnapshots(this) }
     val noticeStore by lazy { openNoticeStore(this) }
 
@@ -123,9 +124,12 @@ class Campus : Application() {
     /** N-02：校园卡余额（i 科大首页卡片，只读，不发起任何支付）。 */
     val card by lazy { CardRepository(campusHttp, db) }
 
-    val campusCookies by lazy {
-        CampusCookieJar { serialized ->
-            appScope.launch { vault.write(Vault.KEY_CAMPUS_COOKIES, serialized) }
+    private val cookieWriteLock = kotlinx.coroutines.sync.Mutex()
+    val campusCookies: CampusCookieJar by lazy {
+        CampusCookieJar {
+            appScope.launch {
+                cookieWriteLock.withLock { vault.write(Vault.KEY_CAMPUS_COOKIES, campusCookies.exportJson()) }
+            }
         }
     }
 

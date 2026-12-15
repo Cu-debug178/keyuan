@@ -30,6 +30,7 @@ data class CourseItem(
     val category: String = "",
     val examType: String = "",
     val slots: List<CourseSlot> = emptyList(),
+    val attendees: String = "",
 )
 
 data class CourseTableData(

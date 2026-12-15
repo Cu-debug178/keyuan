@@ -1,6 +1,9 @@
 package top.qianze.campus.core.database
 
 import android.content.Context
+import androidx.room.ColumnInfo
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -43,6 +46,8 @@ data class NoticeBodyEntity(
     val attachmentsJson: String,
     val url: String,
     val fetchedAt: Long,
+    @ColumnInfo(defaultValue = "''") val expectedTitle: String,
+    @ColumnInfo(defaultValue = "0") val bodyVersion: Int,
 )
 
 @Dao
@@ -58,6 +63,9 @@ interface Records {
 
     @Query("DELETE FROM snapshots WHERE id LIKE 'school:%' OR id LIKE 'chaoxing:%' OR id LIKE 'classroom:%'")
     fun clearCampus()
+
+    @Query("SELECT id FROM snapshots WHERE substr(id,1,length(:prefix)) = :prefix")
+    fun keysStartingWith(prefix: String): List<String>
 }
 
 @Dao
@@ -105,7 +113,7 @@ interface NoticeDao {
 
 @Database(
     entities = [Snapshot::class, NoticeEntity::class, NoticeBodyEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class CampusDB : RoomDatabase() {
@@ -113,6 +121,12 @@ abstract class CampusDB : RoomDatabase() {
     abstract fun notices(): NoticeDao
 
     companion object {
+        private val noticeIdentityMigration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notice_bodies ADD COLUMN expectedTitle TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE notice_bodies ADD COLUMN bodyVersion INTEGER NOT NULL DEFAULT 0")
+            }
+        }
         @Volatile
         private var instance: CampusDB? = null
 
@@ -123,6 +137,7 @@ abstract class CampusDB : RoomDatabase() {
                     CampusDB::class.java,
                     "campus.db",
                 )
+                    .addMigrations(noticeIdentityMigration)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { instance = it }
@@ -137,6 +152,7 @@ internal fun openDatabase(context: Context): Snapshots {
         override fun save(key: String, data: String) = records.save(Snapshot(key, data))
         override fun remove(key: String) = records.delete(key)
         override fun removeCampus() = records.clearCampus()
+        override fun keysStartingWith(prefix: String) = records.keysStartingWith(prefix)
     }
 }
 
@@ -192,6 +208,8 @@ internal fun openNoticeDatabase(context: Context): NoticeStore {
                 attachmentsJson = it.attachmentsJson,
                 url = it.url,
                 fetchedAt = it.fetchedAt,
+                expectedTitle = it.expectedTitle,
+                bodyVersion = it.bodyVersion,
             )
         }
 
@@ -207,6 +225,8 @@ internal fun openNoticeDatabase(context: Context): NoticeStore {
                     attachmentsJson = body.attachmentsJson,
                     url = body.url,
                     fetchedAt = if (body.fetchedAt > 0L) body.fetchedAt else System.currentTimeMillis(),
+                    expectedTitle = body.expectedTitle,
+                    bodyVersion = body.bodyVersion,
                 ),
             )
         }

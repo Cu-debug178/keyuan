@@ -33,6 +33,7 @@ class Vault(context: Context) {
                     ALIAS,
                     KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
                 )
+                    .setKeySize(256)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .build(),
@@ -78,6 +79,7 @@ class Vault(context: Context) {
                 KEY_CX_PASS,
                 KEY_CAMPUS_COOKIES,
                 KEY_CLASSROOM_TOKEN,
+                KEY_EAMS_META,
             ).forEach { prefs.remove(stringPreferencesKey(it)) }
         }
     }
@@ -105,5 +107,6 @@ class Vault(context: Context) {
         const val KEY_CX_PASS = "cx_pass"
         const val KEY_CAMPUS_COOKIES = "campus_cookies"
         const val KEY_CLASSROOM_TOKEN = "classroom_token"
+        const val KEY_EAMS_META = "eams_meta"
     }
 }

@@ -7,6 +7,7 @@ interface Snapshots {
     fun save(key: String, data: String)
     fun remove(key: String)
     fun removeCampus()
+    fun keysStartingWith(prefix: String): List<String>
 }
 
 data class CachedNotice(
@@ -32,6 +33,8 @@ data class CachedNoticeBody(
     val attachmentsJson: String,
     val url: String,
     val fetchedAt: Long = 0L,
+    val expectedTitle: String = "",
+    val bodyVersion: Int = 0,
 )
 
 interface NoticeStore {

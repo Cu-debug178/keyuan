@@ -86,7 +86,7 @@ data class UserPreferences(
 /**
  * 非敏感用户偏好（DataStore Preferences），与 Keystore 加密的 [Vault] 隔离存储。
  */
-class AppPrefs(context: Context) {
+class AppPrefs(context: Context, private val validCollegeIds: Set<String> = emptySet()) {
     private val store = context.applicationContext.appPrefsStore
 
     val preferences: Flow<UserPreferences> = store.data.map { p ->
@@ -96,9 +96,7 @@ class AppPrefs(context: Context) {
             ?.map { it.trim() }
             ?.filter { it.isNotEmpty() }
             .orEmpty()
-        val colleges = (ordered.ifEmpty { legacyColleges })
-            .distinct()
-            .take(5)
+        val colleges = normalizeColleges(ordered.ifEmpty { legacyColleges })
         val manualDone = p[K_DONE_TODOS_JSON]?.let { decodeChaoxingManualDone(it) }
             ?: migrateLegacyChaoxingManualDone(p[K_DONE_TODOS_LEGACY].orEmpty())
         UserPreferences(
@@ -145,12 +143,15 @@ class AppPrefs(context: Context) {
 
     /** 保存已订阅学院（保序、去重、最多 5 个；重复项保留首次出现的位置）。 */
     suspend fun setSubscribedColleges(ids: Collection<String>) {
-        val clean = ids.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(5)
+        val clean = normalizeColleges(ids)
         store.edit {
             it[K_COLLEGES_ORDERED] = clean.joinToString(",")
             it.remove(K_COLLEGES)
         }
     }
+
+    private fun normalizeColleges(ids: Collection<String>) =
+        ids.map(String::trim).filter { it in validCollegeIds }.distinct().take(5)
 
     suspend fun markNoticeRead(key: String) {
         store.edit { prefs ->
