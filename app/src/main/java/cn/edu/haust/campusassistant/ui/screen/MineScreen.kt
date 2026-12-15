@@ -1094,8 +1094,8 @@ private fun AboutSubPage(
     val week = if (prefs.weekAnchorWeek > 0) currentWeek else 1
     val term = ""
     val credits = listOf(
-        Triple("React + TypeScript", "前端界面与状态架构", CCIcons.Grid),
-        Triple("Capacitor Android", "原生 WebView 与系统桥接", CCIcons.Bolt),
+        Triple("Kotlin + Jetpack Compose", "原生 Android 界面与状态架构", CCIcons.Grid),
+        Triple("MapLibre + Material 3", "原生 3D 校园地图与系统组件", CCIcons.Bolt),
         Triple("SleepDown-Schedule", "界面动效与 ColorOS / iOS 质感参考", CCIcons.Github),
     )
 
