@@ -98,6 +98,37 @@ class ChargeCoreTest {
     }
 
     @Test
+    fun `parse charging since keeps offset clock`() {
+        // 参考端 formatClock(Date.parse(chargingSince))：按原字符串时区取 HH:mm，不转 UTC
+        val millis = ChargeCore.parseChargingSinceMillis("2026-12-14T08:00:00+08:00")
+        assertEquals(1_797_206_400_000L, millis)   // 2026-12-14T00:00:00Z
+        assertEquals("08:00", ChargeCore.chargingSinceClock("2026-12-14T08:00:00+08:00"))
+        // 带毫秒与 Z 的 ISO 同样可解析
+        assertEquals("23:59", ChargeCore.chargingSinceClock("2026-12-13T23:59:59.123Z"))
+        // 空串 / 非法串不编造起充时刻
+        assertNull(ChargeCore.parseChargingSinceMillis(null))
+        assertNull(ChargeCore.parseChargingSinceMillis(""))
+        assertNull(ChargeCore.parseChargingSinceMillis("not-a-time"))
+        assertEquals("", ChargeCore.chargingSinceClock("not-a-time"))
+    }
+
+    @Test
+    fun `device longest charging falls back to charging since`() {
+        val now = 1_797_206_400_000L
+        // elapsedMinutes 缺失时用 chargingSince 推算（参考端 charge-core.ts:241）
+        val connectors = listOf(
+            ChargeCore.ConnectorRef(
+                "S1", "1", "CHARGING", null, null,
+                chargingSince = "2026-12-14T06:00:00+08:00",   // 2 小时前
+            ),
+            ChargeCore.ConnectorRef("S1", "2", "CHARGING", 30, null),
+        )
+        val d = ChargeCore.deviceLongestCharging(connectors, nowMillis = now)!!
+        assertEquals(120, d.minutes)
+        assertEquals("2 小时", d.elapsed)
+    }
+
+    @Test
     fun `cap progress clamps to twelve hours`() {
         assertEquals(0f, ChargeCore.capProgress(null), 0.01f)
         assertEquals(0f, ChargeCore.capProgress(-5), 0.01f)

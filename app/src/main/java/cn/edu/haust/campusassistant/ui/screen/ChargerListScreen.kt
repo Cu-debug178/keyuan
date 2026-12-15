@@ -1552,7 +1552,7 @@ private fun PortDetailScreenV2(
                     // ── cc-port-cta：全宽主按钮（仅 jumpAppId 存在）+ 全宽次按钮 ──
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (hasWxAppId) {
-                            ChargePrimaryCta("⚡ 打开「$jumpName」去扫码") {
+                            ChargePrimaryCta("打开「$jumpName」去扫码") {
                                 val appId = row.jumpAppId.orEmpty()
                                 openMiniProgram(context, appId, jumpName, toast)
                             }
@@ -1620,21 +1620,32 @@ private fun KvDivider(color: Color) {
     Box(Modifier.fillMaxWidth().height(1.dp).background(color))
 }
 
-/** 全宽紫渐变主 CTA（`.primary` + `.cc-port-primary`；50dp 高）。 */
+/** 全宽紫渐变主 CTA（`.primary` + `.cc-port-primary`；48dp 高，左侧 16dp 白色闪电图标）。 */
 @Composable
 private fun ChargePrimaryCta(text: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(CCRadius.Full)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(50.dp)
-            .shadow(8.dp, shape, ambientColor = CCShadow.IrisColor, spotColor = CCShadow.IrisColor)
+            .height(48.dp)
+            .shadow(
+                6.dp,
+                shape,
+                ambientColor = CCColor.Iris.copy(alpha = 0.26f),
+                spotColor = CCColor.Iris.copy(alpha = 0.26f),
+            )
             .clip(shape)
             .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
             .clickableNoRipple(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(CCIcons.Bolt, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
+            Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight(650))
+        }
     }
 }
 
