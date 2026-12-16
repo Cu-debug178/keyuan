@@ -56,6 +56,9 @@ internal fun ChargeHeader(
     )
 }
 
+/** GlassTabs 在静止时使用白色或 neutral-700，拖动时才显示折射层。 */
+internal fun chargeSegmentHighlight(dark: Boolean): Color = if (dark) Color(0xFF404040) else Color.White
+
 @Composable
 internal fun ChargeChip(
     label: String,

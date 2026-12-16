@@ -60,7 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -874,6 +873,7 @@ internal fun ChargerListContent(
                             onSelect = onSortChange,
                             modifier = Modifier.weight(1f),
                             size = CCSegmentSize.Sm,
+                            stationaryHighlight = chargeSegmentHighlight(dark),
                         )
                         if (onLocate != null) {
                             ChargeChip(
@@ -1319,6 +1319,7 @@ internal fun StationDetailScreenV2(
                             onSelect = { zoneTab = it },
                             modifier = Modifier.fillMaxWidth(),
                             size = CCSegmentSize.Sm,
+                            stationaryHighlight = chargeSegmentHighlight(dark),
                         )
                     }
                 }
@@ -1956,18 +1957,14 @@ private fun KvDivider(color: Color) {
     Box(Modifier.fillMaxWidth().height(1.dp).background(color))
 }
 
-/** 全宽紫渐变主 CTA（`.primary` + `.cc-port-primary`；48dp 高，左侧 16dp 白色闪电图标）。 */
+/** 使用参考端 .cc-port-primary 的品牌底色，保留宽胶囊和闪电图标。 */
 @Composable
 private fun ChargePrimaryCta(text: String, onClick: () -> Unit) {
     val dark = LocalIsDark.current
     val haptics = LocalHaptics.current
     val shape = RoundedCornerShape(CCRadius.Full)
     val fg = if (dark) CCDarkColor.BrandInk else Color.White
-    val brush = if (dark) {
-        Brush.verticalGradient(listOf(CCDarkColor.IrisTop, CCDarkColor.Iris))
-    } else {
-        Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris))
-    }
+    val brand = if (dark) CCDarkColor.Iris else CCColor.Iris
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1975,11 +1972,11 @@ private fun ChargePrimaryCta(text: String, onClick: () -> Unit) {
             .shadow(
                 6.dp,
                 shape,
-                ambientColor = CCColor.Iris.copy(alpha = 0.26f),
-                spotColor = CCColor.Iris.copy(alpha = 0.26f),
+                ambientColor = brand.copy(alpha = 0.26f),
+                spotColor = brand.copy(alpha = 0.26f),
             )
             .clip(shape)
-            .background(brush)
+            .background(brand)
             .clickablePressable(targetScale = 0.968f) {
                 haptics.light()
                 onClick()

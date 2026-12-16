@@ -397,6 +397,7 @@ fun <T> CCSegmented(
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
     size: CCSegmentSize = CCSegmentSize.Md,
+    stationaryHighlight: Color? = null,
 ) {
     val dark = LocalIsDark.current
     val glassMode = LocalGlassMode.current
@@ -470,6 +471,7 @@ fun <T> CCSegmented(
         }
 
         val lensActive = refraction && !reduced && (dragging || traveling)
+        val drawLens = refraction && (stationaryHighlight == null || lensActive)
         val swellX by animateFloatAsState(
             targetValue = if (lensActive) 1.08f else 1f,
             animationSpec = tween(CCMotion.duration(150, reduced)),
@@ -524,7 +526,7 @@ fun <T> CCSegmented(
 
         Box(modifier = Modifier.fillMaxWidth().then(dragModifier)) {
             if (index in options.indices) {
-                if (refraction) {
+                if (drawLens) {
                     Box(
                         modifier = Modifier
                             .graphicsLayer {
@@ -556,7 +558,7 @@ fun <T> CCSegmented(
                         .width(slotWidth)
                         .height(buttonHeight)
                         .then(
-                            if (refraction) {
+                            if (drawLens) {
                                 Modifier
                                     .shadow(
                                         elevation = 3.dp,
@@ -587,14 +589,14 @@ fun <T> CCSegmented(
                                         spotColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
                                     )
                                     .clip(trackShape)
-                                    .background(activeBg)
+                                    .background(stationaryHighlight ?: activeBg)
                             },
                         ),
                 )
             }
 
             // 折射档顶部内高光（refraction 专属，lite 不画；深色降透明以免刺眼）
-            if (GlassVisuals.drawsInnerHighlight(glassMode)) {
+            if (GlassVisuals.drawsInnerHighlight(glassMode) && drawLens) {
                 val segHighlight = if (dark) Color(0x2EFFFFFF) else CCGlass.InnerHighlight
                 Box(
                     modifier = Modifier

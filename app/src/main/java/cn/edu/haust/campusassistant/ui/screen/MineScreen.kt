@@ -1634,10 +1634,7 @@ private fun PrivacySubPage(
             title = "隐私许可",
             subtitle = null,
             onBack = onBack,
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(horizontal = CCSpace.Side, vertical = 6.dp),
+            modifier = Modifier.align(Alignment.TopCenter),
         )
     }
 }

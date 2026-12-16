@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowInsetsControllerCompat
 import cn.edu.haust.campusassistant.Feed
 import cn.edu.haust.campusassistant.core.datastore.ChaoxingDownloadRecord
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
@@ -103,6 +104,10 @@ class PreviewActivity : ComponentActivity() {
         val initialView = intent.getStringExtra("view").orEmpty().ifBlank { "day" }
         val initialPanel = intent.getStringExtra("panel").orEmpty()
         val initialDark = intent.getBooleanExtra("dark", false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !initialDark
+            isAppearanceLightNavigationBars = !initialDark
+        }
         setContent {
             CampusChargeTheme(darkTheme = initialDark) {
                 PreviewContent(initialMode, initialView, initialPanel)
@@ -381,7 +386,9 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
         }
         mode.startsWith("statistics-privacy") -> {
             var enabled by remember(mode) { mutableStateOf(mode != "statistics-privacy-off") }
-            cn.edu.haust.campusassistant.ui.screen.StatisticsPrivacyContent(enabled, { enabled = it }, {})
+            Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                cn.edu.haust.campusassistant.ui.screen.StatisticsPrivacyContent(enabled, { enabled = it }, {})
+            }
         }
         mode == "support-sponsors" || mode == "feedback-qr" -> {
             val (canvasTop, canvasRest) = cn.edu.haust.campusassistant.core.design.theme.GlassVisuals.canvasGradient(dark)
@@ -572,7 +579,7 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ScreenHeader(title = "学习", subtitle = chaoxingSubtitle(state, prefs, now), modifier = Modifier.weight(1f))
+                        ScreenHeader(title = "学习通", subtitle = chaoxingSubtitle(state, prefs, now), modifier = Modifier.weight(1f))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -597,7 +604,7 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
                                 color = CCColor.IrisTint,
                             ) {
                                 Text(
-                                    text = "学习通",
+                                    text = "打开 App",
                                     fontSize = 13.sp,
                                     fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                                     color = CCColor.Iris,
@@ -1338,7 +1345,7 @@ private fun PreviewDarkWorkspace() {
     val dark = LocalIsDark.current
     Column(Modifier.fillMaxSize()) {
         cn.edu.haust.campusassistant.core.design.component.CCPageHeader(
-            title = "学习",
+            title = "学习通",
             subtitle = "深色模式 · 2026-2027 学年 1 学期",
             subAbove = false,
             onRefresh = {},
