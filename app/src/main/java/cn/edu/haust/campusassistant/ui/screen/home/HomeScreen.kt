@@ -131,6 +131,8 @@ fun HomeScreen(
     state: HomeUiState,
     refresh: () -> Unit,
     study: () -> Unit,
+    /** 首页左上「学习通待办」胶囊 → 切到学习通看板（`Home.tsx:957-972` / `App.tsx:2670`）。 */
+    onOpenDashboard: () -> Unit = study,
     /**
      * D13：首页两个考试入口（左上考试胶囊 `Home.tsx:915-932` + 考试倒计时卡 `Home.tsx:1440-1462`）
      * 都进入考试页（`App.tsx:2756` 的 `onExam={() => setSub('exam')}`）。
@@ -691,7 +693,7 @@ fun HomeScreen(
                 },
                 onFocusClass = { focusClassOnMap() },
                 onOpenNotices = notices,
-                onOpenDashboard = study,
+                onOpenDashboard = onOpenDashboard,
                 exam = state.exam,
                 onOpenExam = onOpenExam,
                 // 参考站 `Home.tsx:821-847` 右上角工具列三颗圆钮

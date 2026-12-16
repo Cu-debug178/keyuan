@@ -115,6 +115,7 @@ fun CampusWebAuthDialog(
     onAuthenticated: (classroomToken: String?) -> Unit,
     memory: CampusLoginMemory? = null,
     silentRecovery: Boolean = false,
+    silentRecoveryBlocked: Boolean = false,
 ) {
     val cx = target == CampusAuthTarget.CHAOXING
     val realm = if (cx) CampusWebSession.Realm.CHAOXING else CampusWebSession.Realm.SCHOOL
@@ -145,9 +146,13 @@ fun CampusWebAuthDialog(
     var qrOpened by remember(target, attempt) { mutableStateOf(false) }
     var morphState by remember(target) { mutableStateOf<AuthMorphState?>(null) }
 
-    LaunchedEffect(target, silentRecovery) {
+    LaunchedEffect(target, silentRecovery, silentRecoveryBlocked) {
         if (target == CampusAuthTarget.CLASSROOM) return@LaunchedEffect
         if (silentRecovery) {
+            if (silentRecoveryBlocked) {
+                onDismiss()
+                return@LaunchedEffect
+            }
             credentials = memory?.reserveRecovery(accountRealm)
             if (credentials == null) {
                 onDismiss()

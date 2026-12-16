@@ -647,11 +647,18 @@ data class ChaoxingProgressResult(
     val error: String? = null, // "network" | "parse"
 )
 
+/** 学习通恢复状态提示（`types.ts:138-142` 的 `ChaoxingRecoveryInfo`）。 */
+data class ChaoxingRecoveryInfo(
+    /** `retryable` | `no_credential` | `risk_required` | `manual_required` */
+    val state: String,
+    val message: String = "",
+)
+
 /**
  * 学习通待办总览（`types.ts:144-155` 的 `ChaoxingDashboard`）。
  *
- * `error` / `failedSection` / `stale` / `cachedSectionAt` 用于 D1 的错误横幅：
- * 只失败一半时保留另一半的真实数据，并把失败部分换成上次缓存。
+ * `error` / `failedSection` / `stale` / `cachedSectionAt` / `recovery` 用于 D1 的错误横幅：
+ * 只失败一半时保留另一半的真实数据，并把失败部分换成上次缓存；双路失败时保留全量缓存并标 `stale=true`。
  */
 data class ChaoxingDashboardData(
     val loggedIn: Boolean = false,
@@ -666,4 +673,5 @@ data class ChaoxingDashboardData(
     val failedSection: String = "",
     val stale: Boolean = false,
     val cachedSectionAt: Long = 0L,
+    val recovery: ChaoxingRecoveryInfo? = null,
 )

@@ -19,7 +19,7 @@ SCAN_ROOTS = [
     os.path.join(ROOT, "core"),
 ]
 
-PATTERN = re.compile(r"Build\.VERSION\.SDK_INT|SDK_INT\s*>=\s*\d+|VERSION_CODES\.")
+PATTERN = re.compile(r"Build\.VERSION\.SDK_INT|(?i:\bsdk_?int\s*(?:>=|>|<=|<|==)\s*\d+)|VERSION_CODES\.")
 
 hits = []
 for base in SCAN_ROOTS:

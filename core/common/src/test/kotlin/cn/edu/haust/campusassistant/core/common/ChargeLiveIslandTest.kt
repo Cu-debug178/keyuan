@@ -203,19 +203,23 @@ class ChargeLiveIslandTest {
 
     @Test
     fun `permission guide checks notif then promoted`() {
-        val noNotif = ChargeLiveIsland.Status(supported = true, sdkInt = 36)
+        val noNotif = ChargeLiveIsland.Status(supported = true, sdkInt = 36, supportsPromotedCapsule = true)
         assertEquals(
             ChargeLiveIsland.Guide.LIVE_PERMISSION,
             ChargeLiveIsland.resolvePermissionGuide(noNotif),
         )
         val noPromoted = ChargeLiveIsland.Status(
-            supported = true, sdkInt = 36, notificationsEnabled = true, permissionGranted = true,
+            supported = true,
+            sdkInt = 36,
+            supportsPromotedCapsule = true,
+            notificationsEnabled = true,
+            permissionGranted = true,
         )
         assertEquals(
             ChargeLiveIsland.Guide.LIVE_PROMOTED,
             ChargeLiveIsland.resolvePermissionGuide(noPromoted),
         )
-        val api35 = noPromoted.copy(sdkInt = 35)
+        val api35 = noPromoted.copy(sdkInt = 35, supportsPromotedCapsule = false)
         assertNull(ChargeLiveIsland.resolvePermissionGuide(api35))
         assertNull(ChargeLiveIsland.resolvePermissionGuide(noPromoted.copy(promotedAllowed = true)))
         assertNull(ChargeLiveIsland.resolvePermissionGuide(ChargeLiveIsland.Status.UNSUPPORTED))
@@ -253,7 +257,11 @@ class ChargeLiveIslandTest {
         )
 
         val needPromoted = ChargeLiveIsland.Status(
-            supported = true, sdkInt = 36, notificationsEnabled = true, permissionGranted = true,
+            supported = true,
+            sdkInt = 36,
+            supportsPromotedCapsule = true,
+            notificationsEnabled = true,
+            permissionGranted = true,
         )
         assertEquals(
             "支持 Android 16 实况胶囊，开启后可前往系统授权状态栏显示",
@@ -264,7 +272,7 @@ class ChargeLiveIslandTest {
             ChargeLiveIsland.liveHint(needPromoted, true),
         )
 
-        val legacy = needPromoted.copy(sdkInt = 34)
+        val legacy = needPromoted.copy(sdkInt = 34, supportsPromotedCapsule = false)
         assertEquals(
             "在系统通知栏常驻跟踪当前插口时长，变空闲后自动提醒",
             ChargeLiveIsland.liveHint(legacy, false),

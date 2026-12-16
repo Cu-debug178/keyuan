@@ -801,4 +801,84 @@ class ChaoxingDashboardTest {
         assertTrue(ChaoxingParser.parseCourseListJson("").isEmpty())
         assertTrue(ChaoxingParser.parseCourseListJson("{not-json").isEmpty())
     }
+
+    @Test
+    fun resolveDashboardOutcomePreservesCacheOnDualFailureAndClassifiesErrors() {
+        val cached = ChaoxingDashboardData(
+            loggedIn = true,
+            works = listOf(ChaoxingWork("缓存作业", "100", "w1", "300", "", "待提交", true, false, "操作系统", "剩余2小时")),
+            exams = listOf(ChaoxingExam("缓存考试", "100", "e1", "300", "", "未开始", false, false, "操作系统", "2026-12-20 09:00~11:00")),
+            courses = listOf(course),
+            fetchedAt = 1_000L,
+        )
+        // P0-4：双路网络失败 → 严禁覆盖持久化快照，保留旧待办并标 stale + network + retryable
+        val dualNet = ChaoxingParser.resolveDashboardOutcome(
+            works = emptyList(),
+            exams = emptyList(),
+            courses = emptyList(),
+            workOk = false,
+            workHttpOk = false,
+            workRecognized = false,
+            examsOk = false,
+            examAnyHttpOk = false,
+            examAnyUnrecognized = false,
+            cached = cached,
+            now = 2_000L,
+        )
+        assertFalse(dualNet.shouldPersist)
+        assertTrue(dualNet.data.stale)
+        assertEquals("network", dualNet.data.error)
+        assertEquals("retryable", dualNet.data.recovery?.state)
+        assertEquals(1, dualNet.data.works.size)
+        assertEquals(1, dualNet.data.exams.size)
+        assertEquals(1, dualNet.data.courses.size)
+
+        // 单路网络失败（仅考试成功，作业 HTTP 异常）→ error="network" 并用缓存补回 works 与 courses
+        val partialNet = ChaoxingParser.resolveDashboardOutcome(
+            works = emptyList(),
+            exams = cached.exams,
+            courses = emptyList(),
+            workOk = false,
+            workHttpOk = false,
+            workRecognized = false,
+            examsOk = true,
+            examAnyHttpOk = true,
+            examAnyUnrecognized = false,
+            cached = cached,
+            now = 3_000L,
+        )
+        assertTrue(partialNet.shouldPersist)
+        assertTrue(partialNet.data.stale)
+        assertEquals("network", partialNet.data.error)
+        assertEquals("works", partialNet.data.failedSection)
+        assertEquals(1, partialNet.data.works.size)
+        assertEquals(1, partialNet.data.courses.size)
+    }
+
+    @Test
+    fun shouldBlockChaoxingSilentReloginDetectsExamSafeActiveExamAndManualDone() {
+        val start = java.time.LocalDateTime.of(2026, 12, 20, 9, 0)
+            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val activeExam = ChaoxingExam("期末考", "100", "e1", "300", "", "进行中", false, false, "操作系统", "2026-12-20 09:00~11:00")
+        val dash = ChaoxingDashboardData(loggedIn = true, exams = listOf(activeExam), fetchedAt = start)
+
+        assertEquals(
+            ChaoxingRules.ExamReloginBlock.EXAM_SAFE,
+            ChaoxingRules.shouldBlockChaoxingSilentRelogin(examSafeMode = true, dash = dash, now = start + 60_000L),
+        )
+        assertEquals(
+            ChaoxingRules.ExamReloginBlock.ACTIVE_EXAM,
+            ChaoxingRules.shouldBlockChaoxingSilentRelogin(examSafeMode = false, dash = dash, now = start + 60_000L),
+        )
+        // 已手动标记完成的考试不再触发进行中考试阻断
+        val doneKey = ChaoxingParser.examKey(activeExam)
+        assertNull(
+            ChaoxingRules.shouldBlockChaoxingSilentRelogin(
+                examSafeMode = false,
+                dash = dash,
+                now = start + 60_000L,
+                manualDone = mapOf(doneKey to start),
+            ),
+        )
+    }
 }

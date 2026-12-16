@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-        权限清单刻意保持最小化：不申请 SYSTEM_ALERT_WINDOW、不申请精确定时闹钟。
+        权限清单保持最小化：不申请 SYSTEM_ALERT_WINDOW；仅在开启课前/考试提醒时使用 SCHEDULE_EXACT_ALARM。
         充电空闲提醒需要常驻前台服务（灵动岛实况），因此声明
         FOREGROUND_SERVICE / SPECIAL_USE 与 Android 16 的实况通知权限。
     -->
@@ -14,6 +14,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />

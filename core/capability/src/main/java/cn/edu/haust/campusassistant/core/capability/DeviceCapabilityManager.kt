@@ -156,6 +156,9 @@ class DeviceCapabilityManager(private val probe: PlatformProbe) {
         available = probe.sdkInt >= API_PROGRESS_STYLE,
     )
 
+    /** 系统版本是否具备 Android 16 实况胶囊能力（能力收口在本类，供 UI / 引导展示用）。 */
+    fun supportsPromotedCapsule(): Boolean = probe.sdkInt >= API_LIVE_UPDATES
+
     /** 动态取色（Material You，API 31）。降级为契约的固定中性色。 */
     fun dynamicColor(): Capability = Capability(
         id = "dynamicColor",

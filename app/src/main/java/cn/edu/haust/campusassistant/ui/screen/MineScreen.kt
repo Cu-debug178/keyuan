@@ -1032,7 +1032,7 @@ fun MineScreen(
     if (showLiveGuide) {
         val snapshot = liveStatusSnapshot ?: ChargeLiveIsland.Status()
         val notifOk = snapshot.notificationsEnabled && snapshot.permissionGranted
-        val isApi36 = snapshot.sdkInt >= 36
+        val isApi36 = snapshot.supportsPromotedCapsule
         val promotedOk = snapshot.promotedAllowed
         CCModal(
             title = "充电灵动岛开启引导",

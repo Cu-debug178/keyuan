@@ -104,9 +104,10 @@ object Routes {
     const val CHARGERS = "chargers"
     const val MINE = "mine"
 
-    // 二级（课表 / 空教室 / 通知子页 / 地图 / 校园卡 / 充电站点）
+    // 二级（课表 / 空教室 / 考试 / 通知子页 / 地图 / 校园卡 / 充电站点）
     const val TIMETABLE = "timetable"
     const val CLASSROOM = "classroom"
+    const val EXAM = "exam"
     const val NOTICES = "notices"
     const val MAP = "map"
     const val CARD = "card"
@@ -200,7 +201,7 @@ fun CampusChargeApp() {
         }
     }
 
-    var studyInitialTab by remember { mutableStateOf(StudyTab.SCHEDULE) }
+    var studyInitialTab by remember { mutableStateOf(StudyTab.CHAOXING) }
     var classroomInitCampus by remember { mutableStateOf("") }
     var classroomInitBuilding by remember { mutableStateOf("") }
     /** C4：教室行点「定位」后要在首页地图选中并飞到该楼栋（`App.tsx:2611-2617` 的 mapFocusRoom）。 */
@@ -378,14 +379,38 @@ fun CampusChargeApp() {
         }
     }
 
-    LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen,
-        studyState.eamsAuthRequired, studyState.chaoxingAuthRequired, userPrefs.chaoxingExamSafeMode, userPrefs.demoMode) {
+    val chaoxingReloginBlock = remember(
+        userPrefs.chaoxingExamSafeMode,
+        studyState.chaoxing.exams,
+        userPrefs.manualDoneTodos,
+        studyState.chaoxingAuthRequired,
+    ) {
+        cn.edu.haust.campusassistant.feature.study.ChaoxingRules.shouldBlockChaoxingSilentRelogin(
+            examSafeMode = userPrefs.chaoxingExamSafeMode,
+            dash = studyState.chaoxing,
+            manualDone = userPrefs.manualDoneTodos,
+        )
+    }
+
+    LaunchedEffect(
+        isForeground,
+        networkAvailable,
+        onboardingInitialized,
+        onboardingOpen,
+        studyState.eamsAuthRequired,
+        studyState.chaoxingAuthRequired,
+        chaoxingReloginBlock,
+        userPrefs.demoMode,
+    ) {
         if (!isForeground || !networkAvailable || !onboardingInitialized || onboardingOpen || globalAuthTarget != null || userPrefs.demoMode) return@LaunchedEffect
         val account = cn.edu.haust.campusassistant.core.datastore.CampusAccount.SCHOOL
         val chaoxing = cn.edu.haust.campusassistant.core.datastore.CampusAccount.CHAOXING
+        if (studyState.chaoxingAuthRequired && chaoxingReloginBlock != null && !studyState.eamsAuthRequired) {
+            studyRepo.recordSilentReloginBlocked(chaoxingReloginBlock)
+        }
         val target = when {
             studyState.eamsAuthRequired && application.campusLogin.canRecover(account) -> CampusAuthTarget.EAMS
-            !userPrefs.chaoxingExamSafeMode && studyState.chaoxingAuthRequired &&
+            chaoxingReloginBlock == null && studyState.chaoxingAuthRequired &&
                 application.campusLogin.canRecover(chaoxing) -> CampusAuthTarget.CHAOXING
             else -> null
         }
@@ -516,14 +541,10 @@ fun CampusChargeApp() {
         application.pendingPushRoute.value = null
         when (route) {
             cn.edu.haust.campusassistant.feature.study.PushSchedule.ROUTE_SCHEDULE -> {
-                studyInitialTab = StudyTab.SCHEDULE
-                studyTabRequestKey += 1
-                switchTab(Routes.STUDY)
+                nav.navigate(Routes.TIMETABLE)
             }
             cn.edu.haust.campusassistant.feature.study.PushSchedule.ROUTE_EXAM -> {
-                studyInitialTab = StudyTab.EXAMS
-                studyTabRequestKey += 1
-                switchTab(Routes.STUDY)
+                nav.navigate(Routes.EXAM)
             }
             cn.edu.haust.campusassistant.feature.study.PushSchedule.ROUTE_DASHBOARD -> {
                 studyInitialTab = StudyTab.CHAOXING
@@ -561,6 +582,7 @@ fun CampusChargeApp() {
             Routes.MINE -> AppEventName.TAB_PROFILE
             Routes.TIMETABLE -> AppEventName.OPEN_SCHEDULE
             Routes.CLASSROOM -> AppEventName.OPEN_CLASSROOMS
+            Routes.EXAM -> AppEventName.OPEN_EXAM
             Routes.NOTICES -> AppEventName.OPEN_NOTICES
             Routes.CARD -> AppEventName.OPEN_CARD
             else -> null
@@ -576,8 +598,8 @@ fun CampusChargeApp() {
     BackHandler(enabled = currentRoute == Routes.NOTICES) { closeNoticesSub() }
 
     fun mainTab(target: String) {
-        if (target == Routes.STUDY && (studyInitialTab != StudyTab.SCHEDULE || currentRoute != Routes.STUDY)) {
-            studyInitialTab = StudyTab.SCHEDULE
+        if (target == Routes.STUDY && studyInitialTab != StudyTab.CHAOXING) {
+            studyInitialTab = StudyTab.CHAOXING
             studyTabRequestKey += 1
         }
         switchTab(target)
@@ -764,12 +786,13 @@ fun CampusChargeApp() {
                         }
                     },
                     study = { nav.navigate(Routes.TIMETABLE) },
-                    // D13：首页考试胶囊与考试倒计时卡都到「考试」列表（`App.tsx:2756`）
-                    onOpenExam = {
-                        studyInitialTab = StudyTab.EXAMS
+                    onOpenDashboard = {
+                        studyInitialTab = StudyTab.CHAOXING
                         studyTabRequestKey += 1
                         switchTab(Routes.STUDY)
                     },
+                    // D13：首页考试胶囊与考试倒计时卡都到「考试」列表（`App.tsx:2756`）
+                    onOpenExam = { nav.navigate(Routes.EXAM) },
                     onOpenClassrooms = { name, campus ->
                         classroomInitCampus = when (campus) {
                             "xiyuan" -> "西苑"
@@ -833,12 +856,13 @@ fun CampusChargeApp() {
                             onOpenSection = { section ->
                                 when (section) {
                                     StudyTab.SCHEDULE -> nav.navigate(Routes.TIMETABLE)
+                                    StudyTab.EXAMS -> nav.navigate(Routes.EXAM)
                                     StudyTab.CLASSROOMS -> {
                                         classroomInitCampus = ""
                                         classroomInitBuilding = ""
                                         nav.navigate(Routes.CLASSROOM)
                                     }
-                                    else -> { studyInitialTab = section; studyTabRequestKey += 1 }
+                                    StudyTab.CHAOXING -> { studyInitialTab = section; studyTabRequestKey += 1 }
                                 }
                             },
                             // C4：教室行 → 回首页 3D 地图定位楼栋（`App.tsx:2611-2617`）
@@ -846,7 +870,7 @@ fun CampusChargeApp() {
                                 classroomInitBuilding = ""
                                 classroomInitCampus = ""
                                 mapFocusRoom = roomOrBuilding
-                                studyInitialTab = StudyTab.SCHEDULE
+                                studyInitialTab = StudyTab.CHAOXING
                                 studyTabRequestKey += 1
                                 switchTab(Routes.HOME)
                             },
@@ -856,9 +880,32 @@ fun CampusChargeApp() {
             }
             composable(Routes.TIMETABLE) {
                 Box(subContentPadding) {
-                    StudyScreen(studyRepo, application.campusCookies, prefs,
-                        initialTab = StudyTab.SCHEDULE, onBack = { nav.popBackStack() }, demoState = demo?.study,
-                        onDemoLogin = { globalAuthTarget = it })
+                    StudyScreen(
+                        repository = studyRepo,
+                        cookieJar = application.campusCookies,
+                        prefs = prefs,
+                        initialTab = StudyTab.SCHEDULE,
+                        onBack = { nav.popBackStack() },
+                        demoState = demo?.study,
+                        onDemoLogin = { globalAuthTarget = it },
+                        onLocateBuilding = { room ->
+                            mapFocusRoom = room
+                            switchTab(Routes.HOME)
+                        },
+                    )
+                }
+            }
+            composable(Routes.EXAM) {
+                Box(subContentPadding) {
+                    StudyScreen(
+                        repository = studyRepo,
+                        cookieJar = application.campusCookies,
+                        prefs = prefs,
+                        initialTab = StudyTab.EXAMS,
+                        onBack = { nav.popBackStack() },
+                        demoState = demo?.study,
+                        onDemoLogin = { globalAuthTarget = it },
+                    )
                 }
             }
             composable(Routes.CLASSROOM) {
@@ -1113,6 +1160,7 @@ fun CampusChargeApp() {
             cookieJar = application.campusCookies,
             memory = application.campusLogin,
             silentRecovery = silentCampusRecovery,
+            silentRecoveryBlocked = target == CampusAuthTarget.CHAOXING && chaoxingReloginBlock != null,
             onDismiss = { globalAuthTarget = null; silentCampusRecovery = false },
             onAuthenticated = { classroomToken ->
                 globalAuthTarget = null

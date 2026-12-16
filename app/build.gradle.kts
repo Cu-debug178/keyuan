@@ -40,8 +40,25 @@ android {
         }
     }
 
+    signingConfigs {
+        val keystoreFile = rootProject.file("keystore.properties")
+        if (keystoreFile.isFile) {
+            val props = Properties().apply { keystoreFile.inputStream().use(::load) }
+            val storePath = props.getProperty("storeFile")?.trim().orEmpty()
+            if (storePath.isNotEmpty()) {
+                create("release") {
+                    storeFile = rootProject.file(storePath)
+                    storePassword = props.getProperty("storePassword").orEmpty()
+                    keyAlias = props.getProperty("keyAlias").orEmpty()
+                    keyPassword = props.getProperty("keyPassword").orEmpty()
+                }
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

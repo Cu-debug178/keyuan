@@ -1919,7 +1919,7 @@ private fun CourseDetailDialog(
     val haptics = LocalHaptics.current
     CCModal(
         title = if (isLab) "实验详情" else "课程详情",
-        subtitle = (if (isLab) "实验课 · " else "") + "第 $week 周 · ${WEEKDAY_LABELS[sess.weekday - 1]}",
+        subtitle = null,
         onClose = onDismiss,
     ) { requestDismiss ->
         Surface(color = pal.bg, shape = RoundedCornerShape(CCRadius.Full)) {
@@ -2016,6 +2016,7 @@ private fun CourseDetailDialog(
             if (sess.room.isNotBlank() && onLocateRoom != null) {
                 CCSecondaryButton(
                     text = "在 3D 校园地图中定位楼栋",
+                    leadingIcon = CCIcons.Pin,
                     onClick = {
                         haptics.light()
                         onLocateRoom()

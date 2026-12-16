@@ -297,10 +297,39 @@ class StudyRepository(
         }
     }
 
+    suspend fun silentReloginBlock(now: Long = System.currentTimeMillis()): ChaoxingRules.ExamReloginBlock? =
+        withContext(Dispatchers.IO) {
+            val p = prefs.preferences.first()
+            examSafeModeCache = p.chaoxingExamSafeMode
+            ChaoxingRules.shouldBlockChaoxingSilentRelogin(
+                examSafeMode = p.chaoxingExamSafeMode,
+                dash = _state.value.chaoxing,
+                now = now,
+                manualDone = p.manualDoneTodos,
+            )
+        }
+
+    fun recordSilentReloginBlocked(block: ChaoxingRules.ExamReloginBlock) {
+        val msg = when (block) {
+            ChaoxingRules.ExamReloginBlock.EXAM_SAFE -> "考试安全模式已开启，已暂停学习通无感续登"
+            ChaoxingRules.ExamReloginBlock.ACTIVE_EXAM -> "检测到进行中考试，已自动暂停学习通无感续登以防多端异常"
+        }
+        _state.update {
+            it.copy(
+                chaoxing = it.chaoxing.copy(
+                    recovery = ChaoxingRecoveryInfo(state = "manual_required", message = msg),
+                ),
+            )
+        }
+    }
+
     /** 切回前台 / 联网恢复时的静默刷新（`App.tsx:1414-1457`：前台 300ms、联网 1200ms 防抖）。 */
     suspend fun refreshChaoxingOnResume(fromOnline: Boolean) = withContext(Dispatchers.IO) {
         delay(if (fromOnline) 1200L else 300L)
-        if (isExamSafeMode()) return@withContext
+        silentReloginBlock()?.let {
+            recordSilentReloginBlocked(it)
+            return@withContext
+        }
         refreshChaoxingIfStale(force = fromOnline)
     }
 
@@ -309,7 +338,9 @@ class StudyRepository(
      *
      * 并发拉取的三路：作业列表（`WORK_URL`）、手机版考试列表（`EXAM_URL`）、
      * 表格版考试列表（`EXAM_TABLE_URL`）—— 后两者用 [ChaoxingParser.mergeExams] 合并去重，
-     * 只在表格页出现的考试不会再被漏掉。任一失败只标记对应分区，另一个分区照常更新。
+     * 只在表格页出现的考试不会再被漏掉。
+     * - 仅单路失败：按 `network`/`parse` 分类，并用上次缓存补回失败分区（`mergeDashboardCache`）；
+     * - 双路均失败（P0-4 修复）：严禁写空缓存覆盖磁盘，保留原缓存并标 `stale=true` + `recovery`。
      */
     suspend fun refreshChaoxing() = refreshes.run("chaoxing") {
         loadChaoxingDashboard()
@@ -329,14 +360,27 @@ class StudyRepository(
                 Triple(work.await(), exam.await(), table.await())
             }
 
+            val cached = _state.value.chaoxing
+            val hasCache = cached.fetchedAt > 0L || cached.works.isNotEmpty() || cached.exams.isNotEmpty() || cached.courses.isNotEmpty()
+
             val workResp = workOutcome.getOrNull()
             val workPage = workResp?.let { ChaoxingParser.parseWorkListHtml(it.body, it.finalUrl) }
             if (workPage?.loginRequired == true || (workResp != null && ChaoxingParser.isLoginUrl(workResp.finalUrl))) {
+                val recoveryMsg = if (ChaoxingRules.hasActiveChaoxingExam(cached)) {
+                    "检测到进行中考试，已自动暂停学习通无感续登以防多端异常"
+                } else {
+                    "学习通登录已过期，请重新登录"
+                }
                 _state.update {
                     it.copy(
                         chaoxingBusy = false,
                         chaoxingAuthRequired = true,
-                        chaoxing = it.chaoxing.copy(authRequired = true, loggedIn = false),
+                        chaoxing = cached.copy(
+                            authRequired = true,
+                            loggedIn = false,
+                            stale = hasCache,
+                            recovery = ChaoxingRecoveryInfo(state = "manual_required", message = recoveryMsg),
+                        ),
                         chaoxingError = "学习通登录已过期，请重新登录",
                     )
                 }
@@ -350,18 +394,42 @@ class StudyRepository(
             if (primaryExams?.loginRequired == true && secondaryExams?.loginRequired != false &&
                 ChaoxingParser.isLoginUrl(examResp?.finalUrl.orEmpty())
             ) {
+                val recoveryMsg = if (ChaoxingRules.hasActiveChaoxingExam(cached)) {
+                    "检测到进行中考试，已自动暂停学习通无感续登以防多端异常"
+                } else {
+                    "学习通登录已过期，请重新登录"
+                }
                 _state.update {
                     it.copy(
                         chaoxingBusy = false,
                         chaoxingAuthRequired = true,
-                        chaoxing = it.chaoxing.copy(authRequired = true, loggedIn = false),
+                        chaoxing = cached.copy(
+                            authRequired = true,
+                            loggedIn = false,
+                            stale = hasCache,
+                            recovery = ChaoxingRecoveryInfo(state = "manual_required", message = recoveryMsg),
+                        ),
                         chaoxingError = "学习通登录已过期，请重新登录",
                     )
                 }
                 return@withContext
             }
 
-            val courses = runCatching { fetchChaoxingCoursesInternal() }.getOrDefault(emptyList())
+            val workHttpOk = workResp != null && workResp.status in 200..299
+            val examPrimaryOk = examResp != null && examResp.status in 200..299
+            val examTableOk = tableResp != null && tableResp.status in 200..299
+            val workRecognized = workPage?.recognized == true
+            val workOk = workHttpOk && workRecognized
+            val primaryRecognized = primaryExams?.recognized == true
+            val secondaryRecognized = secondaryExams?.recognized == true
+            val examsOk = (examPrimaryOk && primaryRecognized) || (examTableOk && secondaryRecognized)
+            val examAnyUnrecognized = (examPrimaryOk && !primaryRecognized) || (examTableOk && !secondaryRecognized)
+
+            val courses = if (!workOk && !examsOk) {
+                cached.courses
+            } else {
+                runCatching { fetchChaoxingCoursesInternal() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: cached.courses
+            }
             val courseNameById = courses.associate { it.courseId to it.courseName }
             fun enrichCourse(name: String, courseId: String): String {
                 if (name.isNotBlank() && !name.endsWith("...") && !name.endsWith("…")) return name
@@ -374,48 +442,44 @@ class StudyRepository(
                 secondaryExams?.items.orEmpty(),
             ).map { e -> e.copy(course = enrichCourse(e.course, e.courseId)) }
 
-            val workOk = workOutcome.isSuccess && workPage?.recognized == true
-            val examsOk = (examOutcome.isSuccess && primaryExams?.recognized == true) ||
-                (tableOutcome.isSuccess && secondaryExams?.recognized == true)
-            val failedSection = when {
-                !workOk && examsOk -> "works"
-                workOk && !examsOk -> "exams"
-                else -> ""
-            }
-            val now = System.currentTimeMillis()
-            val fresh = ChaoxingDashboardData(
-                loggedIn = true,
+            val outcome = ChaoxingParser.resolveDashboardOutcome(
                 works = works,
                 exams = exams,
                 courses = courses,
-                fetchedAt = now,
-                error = if (failedSection.isNotEmpty()) "parse" else null,
-                failedSection = failedSection,
+                workOk = workOk,
+                workHttpOk = workHttpOk,
+                workRecognized = workRecognized,
+                examsOk = examsOk,
+                examAnyHttpOk = examPrimaryOk || examTableOk,
+                examAnyUnrecognized = examAnyUnrecognized,
+                cached = cached,
+                now = System.currentTimeMillis(),
             )
-            val merged = ChaoxingParser.mergeDashboardCache(fresh, _state.value.chaoxing)
-            snapshots.save(KEY_CHAOXING, encodeChaoxing(merged))
+            if (outcome.shouldPersist) {
+                snapshots.save(KEY_CHAOXING, encodeChaoxing(outcome.data))
+            }
             // 同步刷新活动数据里的课程列表（activelist 请求需要 courseId/clazzId/cpi）
-            if (courses.isNotEmpty()) {
+            if (outcome.shouldPersist && courses.isNotEmpty()) {
                 _state.update {
                     val act = it.chaoxingActivities
                     val prog = it.chaoxingProgress
                     it.copy(
-                        chaoxing = merged,
+                        chaoxing = outcome.data,
                         chaoxingActivities = act?.copy(courses = courses) ?: act,
                         chaoxingProgress = prog?.copy(courses = courses) ?: prog,
                         chaoxingExtraCourses = if (it.chaoxingExtraCourses.isEmpty()) courses else it.chaoxingExtraCourses,
                         chaoxingBusy = false,
                         chaoxingAuthRequired = false,
-                        chaoxingError = if (failedSection.isNotEmpty()) "部分待办未能更新，已显示上次缓存" else null,
+                        chaoxingError = outcome.userErrorMessage,
                     )
                 }
             } else {
                 _state.update {
                     it.copy(
-                        chaoxing = merged,
+                        chaoxing = outcome.data,
                         chaoxingBusy = false,
                         chaoxingAuthRequired = false,
-                        chaoxingError = if (failedSection.isNotEmpty()) "部分待办未能更新，已显示上次缓存" else null,
+                        chaoxingError = outcome.userErrorMessage,
                     )
                 }
             }
@@ -425,13 +489,27 @@ class StudyRepository(
                 throw e
             }
             val cached = _state.value.chaoxing
+            val hasCache = cached.fetchedAt > 0L || cached.works.isNotEmpty() || cached.exams.isNotEmpty() || cached.courses.isNotEmpty()
+            val errKind = if (e is ChaoxingParseException) "parse" else "network"
+            val recovery = if (errKind == "network") {
+                ChaoxingRecoveryInfo(state = "retryable", message = "学习通网络请求失败，当前显示上次缓存")
+            } else {
+                null
+            }
             _state.update {
                 it.copy(
                     chaoxingBusy = false,
-                    chaoxing = cached.copy(
-                        error = "network",
-                        stale = cached.works.isNotEmpty() || cached.exams.isNotEmpty(),
-                    ),
+                    chaoxing = if (hasCache) {
+                        cached.copy(
+                            failedSection = "",
+                            cachedSectionAt = 0L,
+                            error = errKind,
+                            stale = true,
+                            recovery = recovery,
+                        )
+                    } else {
+                        ChaoxingDashboardData(error = errKind, recovery = recovery)
+                    },
                     chaoxingError = "学习通同步失败：${e.message ?: "请检查网络"}",
                 )
             }

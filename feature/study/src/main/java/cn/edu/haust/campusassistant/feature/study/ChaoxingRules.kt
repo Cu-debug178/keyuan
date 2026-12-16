@@ -157,6 +157,35 @@ object ChaoxingRules {
         return false
     }
 
+    /** 暂停学习通无感续登的命中原因（`chaoxing.ts:389-398`）。 */
+    enum class ExamReloginBlock { EXAM_SAFE, ACTIVE_EXAM }
+
+    /** 是否存在正在进行或距开考不足 30 分钟且未手动勾选完成的考试（`chaoxing.ts:378-387`）。 */
+    fun hasActiveChaoxingExam(
+        dash: ChaoxingDashboardData?,
+        now: Long = System.currentTimeMillis(),
+        manualDone: Map<String, Long> = emptyMap(),
+    ): Boolean {
+        val exams = dash?.exams.orEmpty()
+        if (exams.isEmpty()) return false
+        return exams.any { exam ->
+            if (manualDone.containsKey(ChaoxingParser.examKey(exam))) return@any false
+            isExamInProgress(exam, now)
+        }
+    }
+
+    /** 检查是否应阻止学习通无感续登（`chaoxing.ts:389-398` 的 `shouldBlockChaoxingSilentRelogin`）。 */
+    fun shouldBlockChaoxingSilentRelogin(
+        examSafeMode: Boolean,
+        dash: ChaoxingDashboardData?,
+        now: Long = System.currentTimeMillis(),
+        manualDone: Map<String, Long> = emptyMap(),
+    ): ExamReloginBlock? = when {
+        examSafeMode -> ExamReloginBlock.EXAM_SAFE
+        hasActiveChaoxingExam(dash, now, manualDone) -> ExamReloginBlock.ACTIVE_EXAM
+        else -> null
+    }
+
     // ── 课堂活动 → 待办 ──────────────────────────────────────────────────────
 
     /**

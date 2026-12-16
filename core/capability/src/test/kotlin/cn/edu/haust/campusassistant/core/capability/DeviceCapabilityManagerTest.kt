@@ -58,6 +58,8 @@ class DeviceCapabilityManagerTest {
         assertTrue(allowed.available)
         val denied = DeviceCapabilityManager(FakeProbe(36, promotedAllowed = false)).liveUpdates()
         assertFalse(denied.available)
+        assertTrue(mgr(36).supportsPromotedCapsule())
+        assertFalse(mgr(35).supportsPromotedCapsule())
     }
 
     @Test

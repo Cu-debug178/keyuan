@@ -722,10 +722,12 @@ fun CCSecondaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     fullWidth: Boolean = true,
+    leadingIcon: ImageVector? = null,
 ) {
     val dark = LocalIsDark.current
     val shape = RoundedCornerShape(CCRadius.Full)
     val base = if (fullWidth) modifier.fillMaxWidth() else modifier
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     Box(
         modifier = base
             .height(44.dp)
@@ -743,12 +745,25 @@ fun CCSecondaryButton(
             .clickablePressable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            color = if (dark) CCDarkColor.Ink else CCColor.Ink,
-            fontSize = 16.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = ink,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = text,
+                color = ink,
+                fontSize = 16.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            )
+        }
     }
 }
 

@@ -418,6 +418,83 @@ object ChaoxingParser {
         return map.values.toList()
     }
 
+    /** P0-4：汇总三路同步结果，单路失败用缓存补全，双路失败禁止覆盖本地缓存（`chaoxing.ts:632-648` / `api.ts:1925-1948`）。 */
+    data class DashboardResolution(
+        val data: ChaoxingDashboardData,
+        val shouldPersist: Boolean,
+        val userErrorMessage: String?,
+    )
+
+    fun resolveDashboardOutcome(
+        works: List<ChaoxingWork>,
+        exams: List<ChaoxingExam>,
+        courses: List<ChaoxingCourse>,
+        workOk: Boolean,
+        workHttpOk: Boolean,
+        workRecognized: Boolean,
+        examsOk: Boolean,
+        examAnyHttpOk: Boolean,
+        examAnyUnrecognized: Boolean,
+        cached: ChaoxingDashboardData,
+        now: Long = System.currentTimeMillis(),
+    ): DashboardResolution {
+        val hasCache = cached.fetchedAt > 0L || cached.works.isNotEmpty() || cached.exams.isNotEmpty() || cached.courses.isNotEmpty()
+        if (!workOk && !examsOk) {
+            val parseFailure = (workHttpOk && !workRecognized) || examAnyUnrecognized
+            val errKind = if (parseFailure) "parse" else "network"
+            val recovery = if (errKind == "network") {
+                ChaoxingRecoveryInfo(state = "retryable", message = "学习通网络请求失败，当前显示上次缓存")
+            } else {
+                null
+            }
+            val data = if (hasCache) {
+                cached.copy(
+                    failedSection = "",
+                    cachedSectionAt = 0L,
+                    loggedIn = true,
+                    stale = true,
+                    authRequired = false,
+                    error = errKind,
+                    recovery = recovery,
+                )
+            } else {
+                ChaoxingDashboardData(
+                    loggedIn = false,
+                    authRequired = false,
+                    error = errKind,
+                    recovery = recovery,
+                )
+            }
+            val msg = if (errKind == "network") "学习通网络请求失败，请稍后重试" else "未能识别学习通页面结构"
+            return DashboardResolution(data = data, shouldPersist = false, userErrorMessage = msg)
+        }
+        val failedSection = when {
+            !workOk -> "works"
+            !examsOk -> "exams"
+            else -> ""
+        }
+        val partialError = when (failedSection) {
+            "works" -> if (workHttpOk && !workRecognized) "parse" else "network"
+            "exams" -> if (examAnyHttpOk && examAnyUnrecognized) "parse" else "network"
+            else -> null
+        }
+        val fresh = ChaoxingDashboardData(
+            loggedIn = true,
+            works = works,
+            exams = exams,
+            courses = courses.ifEmpty { cached.courses },
+            fetchedAt = now,
+            error = partialError,
+            failedSection = failedSection,
+            recovery = null,
+        )
+        return DashboardResolution(
+            data = mergeDashboardCache(fresh, cached),
+            shouldPersist = true,
+            userErrorMessage = if (failedSection.isNotEmpty()) "部分待办未能更新，已显示上次缓存" else null,
+        )
+    }
+
     /** 失败分区沿用上次缓存（`chaoxing.ts:652-658` 的 `mergeDashboardCache`）。 */
     fun mergeDashboardCache(result: ChaoxingDashboardData, cached: ChaoxingDashboardData?): ChaoxingDashboardData {
         val failed = result.failedSection

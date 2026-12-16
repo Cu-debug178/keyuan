@@ -7,11 +7,14 @@ build/
 
 # 本机 SDK 路径与密钥配置（每台机器不同，不能提交）
 local.properties
+keystore.properties
+**/keystore.properties
 .env
 .env.*
 *.jks
 *.keystore
 *.p12
+*.idsig
 
 # IDE 与系统文件
 .idea/

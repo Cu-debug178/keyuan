@@ -125,8 +125,8 @@ class ChargeLiveController(private val app: Campus) {
         app.chargeLiveTarget = target
         return ChargeLiveIsland.Status(
             supported = true,
-            // 由能力层注入 API level，UI 层只比较数值（契约 §10 允许的形态）
             sdkInt = app.sdkInt(),
+            supportsPromotedCapsule = caps.supportsPromotedCapsule(),
             notificationsEnabled = enabled,
             permissionGranted = notifications.available,
             promotedAllowed = live.available,

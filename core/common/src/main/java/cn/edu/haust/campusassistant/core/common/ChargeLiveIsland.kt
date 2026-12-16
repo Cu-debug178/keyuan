@@ -21,8 +21,10 @@ object ChargeLiveIsland {
     /** 原生侧上报的能力状态（对应 `ChargeLiveIslandStatus`）。 */
     data class Status(
         val supported: Boolean = false,
-        /** 由原生注入的 API level；本层只比较数值，不访问 Build 常量 */
+        /** 由原生注入的 API level；仅作诊断传递，禁止据此写版本号分支 */
         val sdkInt: Int = 0,
+        /** 是否具备 Android 16 实况胶囊能力（由 `:core:capability` 注入，不以版本号判断）。 */
+        val supportsPromotedCapsule: Boolean = false,
         val notificationsEnabled: Boolean = false,
         val permissionGranted: Boolean = false,
         /** Android 16 实况通知（promoted ongoing）是否已允许 */
@@ -188,7 +190,7 @@ object ChargeLiveIsland {
     fun resolvePermissionGuide(status: Status?): Guide? {
         if (status == null || !status.supported) return null
         if (!status.notificationsEnabled || !status.permissionGranted) return Guide.LIVE_PERMISSION
-        if (status.sdkInt >= 36 && !status.promotedAllowed) return Guide.LIVE_PROMOTED
+        if (status.supportsPromotedCapsule && !status.promotedAllowed) return Guide.LIVE_PROMOTED
         return null
     }
 
@@ -217,7 +219,7 @@ object ChargeLiveIsland {
     fun liveHint(status: Status?, isLiveTarget: Boolean): String {
         if (status == null || !status.supported) return "当前设备不支持充电灵动岛"
         val needNotif = !status.notificationsEnabled || !status.permissionGranted
-        val needPromoted = status.sdkInt >= 36 && !status.promotedAllowed
+        val needPromoted = status.supportsPromotedCapsule && !status.promotedAllowed
         return when {
             isLiveTarget && needPromoted ->
                 "通知栏实时跟踪中 · 可开启实况胶囊权限在状态栏常驻"

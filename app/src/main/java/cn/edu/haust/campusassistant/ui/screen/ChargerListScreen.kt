@@ -1626,7 +1626,7 @@ internal fun PortDetailScreenV2(
         appTarget(deviceId, connector.connectorId, row),
     )
     val liveSupported = liveStatus.supported
-    val needPromoted = liveSupported && liveStatus.sdkInt >= 36 && !liveStatus.promotedAllowed
+    val needPromoted = liveSupported && liveStatus.supportsPromotedCapsule && !liveStatus.promotedAllowed
     val statusLabel = ChargeCore.STATUS_LABELS[status] ?: "未知"
     val statusColor = when (status) {
         "AVAILABLE" -> CCColor.Available
@@ -2367,7 +2367,7 @@ private fun GuideDialog(
                     )
                     GuideList(
                         listOf(
-                            "实况展示" to if (liveStatus.sdkInt >= 36) "Android 16 实况胶囊 + 进度条" else "通知栏常驻进度条",
+                            "实况展示" to if (liveStatus.supportsPromotedCapsule) "Android 16 实况胶囊 + 进度条" else "通知栏常驻进度条",
                             "检测频率" to "每 5 分钟查一次，空闲后自动提醒并关闭",
                         ),
                     )
