@@ -80,9 +80,10 @@ fun Modifier.clickablePressable(
     durationMs: Int = CCMotion.FAST_MS,
     easing: Easing = CCMotion.PressEasing,
     role: Role? = Role.Button,
+    interactionSource: MutableInteractionSource? = null,
     onClick: () -> Unit,
 ): Modifier {
-    val interaction = remember { MutableInteractionSource() }
+    val interaction = interactionSource ?: remember { MutableInteractionSource() }
     return this
         .pressScale(
             interaction = interaction,

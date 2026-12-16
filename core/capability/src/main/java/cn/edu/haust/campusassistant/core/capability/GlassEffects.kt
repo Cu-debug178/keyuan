@@ -7,7 +7,9 @@ import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.RenderEffect
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import kotlin.math.min
 
@@ -19,6 +21,54 @@ import kotlin.math.min
  * - API < 31：返回 `null`，调用方自然走半透明玻璃降级渲染
  */
 object GlassEffects {
+
+    private const val SURFACE_LIGHT_AGSL = """
+        uniform float2 bounds;
+        uniform float cornerRadius;
+        uniform float pixelsPerDp;
+        uniform float dark;
+        uniform float thickness;
+        uniform float3 press;
+
+        half4 main(float2 point) {
+            float2 halfSize = bounds * 0.5;
+            float maxRadius = min(halfSize.x, halfSize.y);
+            float radius = cornerRadius < 0.0
+                ? maxRadius
+                : clamp(cornerRadius, 0.0, maxRadius);
+            radius = max(radius, 0.5);
+            float2 p = point - halfSize;
+            float2 rounded = p - clamp(p, -halfSize + radius, halfSize - radius);
+            float distance = length(rounded);
+            float depth = radius - distance;
+            if (depth <= 0.0) return half4(0.0);
+
+            float2 normal = rounded / max(distance, 0.001);
+            float upper = clamp(-p.y / halfSize.y, 0.0, 1.0);
+            float lower = clamp(p.y / halfSize.y, 0.0, 1.0);
+            float left = clamp(-normal.x, 0.0, 1.0);
+            float right = clamp(normal.x, 0.0, 1.0);
+            float rimHeight = clamp(normal.y, 0.0, 1.0);
+            float innerDistance = (depth / radius - 0.25) / 0.24;
+            float innerShade = exp(-innerDistance * innerDistance);
+            float shade = 0.145 + 0.106 * upper + 0.085 * left * innerShade - 0.109 * lower;
+            shade += innerShade * (0.08 + 0.053 * right) * (1.0 - 0.7 * lower);
+            shade = clamp(shade * thickness, 0.0, 0.45);
+
+            float edge = abs(depth - 0.95 * pixelsPerDp);
+            float rim = 1.0 - smoothstep(0.15 * pixelsPerDp, 1.65 * pixelsPerDp, edge);
+            float reflection = rim * (0.14 + 0.43 * rimHeight + 0.23 * right + 0.20 * left);
+            float reach = clamp(max(bounds.x, bounds.y) * 0.9, 36.0 * pixelsPerDp, 180.0 * pixelsPerDp);
+            float touchDistance = length(point - press.xy) / reach;
+            float touch = (1.0 - smoothstep(0.0, 1.0, touchDistance)) * press.z;
+            float light = clamp(reflection * mix(1.0, 0.43, dark) * thickness +
+                touch * mix(0.32, 0.22, dark), 0.0, 0.94);
+
+            float3 pigment = mix(float3(0.34, 0.36, 0.44), float3(0.02, 0.025, 0.045), dark);
+            return half4(pigment * shade * (1.0 - light) + float3(light),
+                shade * (1.0 - light) + light);
+        }
+    """
 
     private const val LIQUID_GLASS_AGSL = """
         uniform shader composable;
@@ -65,6 +115,37 @@ object GlassEffects {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         return runCatching {
             createBlurAndroidEffect(radiusPx, saturate).asComposeRenderEffect()
+        }.getOrNull()
+    }
+
+    /**
+     * 只绘制材质的内阴影、圆边反光与触点亮斑，可叠加在任意现有背景上。
+     * 在地图或同一绘制层内部也能使用，无需采样按钮所在的画面。
+     */
+    fun createSurfaceLight(
+        widthPx: Float,
+        heightPx: Float,
+        density: Float,
+        dark: Boolean,
+        strength: Float,
+        cornerRadiusPx: Float = -1f,
+    ): ((Float, Float, Float) -> Brush)? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || widthPx < 2f || heightPx < 2f) return null
+        return runCatching {
+            val shader = RuntimeShader(SURFACE_LIGHT_AGSL).apply {
+                setFloatUniform("bounds", widthPx, heightPx)
+                setFloatUniform("cornerRadius", cornerRadiusPx)
+                setFloatUniform("pixelsPerDp", density)
+                setFloatUniform("dark", if (dark) 1f else 0f)
+                setFloatUniform("thickness", strength)
+                setFloatUniform("press", 0f, 0f, 0f)
+            }
+            val brush = ShaderBrush(shader)
+            val light: (Float, Float, Float) -> Brush = { x, y, amount ->
+                shader.setFloatUniform("press", x, y, amount)
+                brush
+            }
+            light
         }.getOrNull()
     }
 

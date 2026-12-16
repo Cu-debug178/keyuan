@@ -73,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import cn.edu.haust.campusassistant.core.design.component.CCIconButton
+import cn.edu.haust.campusassistant.core.design.component.ccGlassTouchFeedback
 import cn.edu.haust.campusassistant.core.design.component.clickableNoRipple
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
@@ -245,6 +246,12 @@ private fun HomeDatePill(
             )
             .clip(RoundedCornerShape(CCRadius.Full))
             .background(if (dark) CCDarkColor.TopBarDatePillBg else CCColor.TopBarDateBg)
+            .ccGlassTouchFeedback(
+                shape = RoundedCornerShape(CCRadius.Full),
+                dark = dark,
+                strength = 0.72f,
+                enabled = !hidden,
+            )
             // 源码只挂 onClick，无 :active 缩放规则
             .clickableNoRipple(enabled = !hidden, onClick = onClick)
             .padding(horizontal = DatePillPadX),
@@ -392,6 +399,11 @@ private fun HomeMorphSearch(
                 )
                 .clip(RoundedCornerShape(CCRadius.Full))
                 .background(if (dark) CCDarkColor.TopBarPillBg else CCColor.TopBarPillBg)
+                .ccGlassTouchFeedback(
+                    shape = RoundedCornerShape(CCRadius.Full),
+                    dark = dark,
+                    strength = 0.78f,
+                )
                 // 关闭态整个圆钮可点；打开态交给输入框
                 .then(if (open) Modifier else Modifier.clickableNoRipple(onClick = onOpen)),
             verticalAlignment = Alignment.CenterVertically,
@@ -691,6 +703,7 @@ private fun HomeFocusPill(focus: HomeFocus, onClick: () -> Unit) {
             )
             .clip(RoundedCornerShape(LeftPillClassRadius))
             .background(if (dark) CCDarkColor.TopBarPillBg else CCColor.TopBarPillBg)
+            .ccGlassTouchFeedback(shape = RoundedCornerShape(LeftPillClassRadius), dark = dark, strength = 0.74f)
             .border(
                 width = 1.dp,
                 color = when {
@@ -773,6 +786,7 @@ private fun HomeExamPill(exam: HomeExam, onClick: () -> Unit) {
             )
             .clip(RoundedCornerShape(CCRadius.Full))
             .background(if (dark) CCDarkColor.TopBarPillBg else CCColor.TopBarPillBg)
+            .ccGlassTouchFeedback(shape = RoundedCornerShape(CCRadius.Full), dark = dark, strength = 0.74f)
             .border(
                 width = 1.dp,
                 color = if (dark) CCDarkColor.TopBarPillBorder else CCColor.TopBarPillBorder,
@@ -843,6 +857,7 @@ private fun HomeCountPill(
             )
             .clip(RoundedCornerShape(CCRadius.Full))
             .background(if (dark) CCDarkColor.TopBarPillBg else CCColor.TopBarPillBg)
+            .ccGlassTouchFeedback(shape = RoundedCornerShape(CCRadius.Full), dark = dark, strength = 0.74f)
             .border(
                 width = 1.dp,
                 color = if (dark) CCDarkColor.TopBarPillBorder else CCColor.TopBarPillBorder,
@@ -956,6 +971,7 @@ private fun HomeMapActions(
                     icon = CCIcons.Bell,
                     contentDescription = if (noticeUnread > 0) "校园通知，$noticeUnread 条未读" else "校园通知",
                     onClick = onOpenNotices,
+                    glassFeedback = true,
                 )
                 if (noticeUnread > 0) {
                     Box(
@@ -993,6 +1009,7 @@ private fun HomeMapActions(
                 contentDescription = if (refreshing) "正在刷新" else "刷新校园数据",
                 onClick = onRefresh,
                 enabled = !refreshing,
+                glassFeedback = true,
                 // `.spin svg { animation: rotate .8s linear infinite }`
                 iconModifier = if (refreshing) Modifier.rotate(angle) else Modifier,
             )
@@ -1013,6 +1030,7 @@ private fun HomeMapActions(
                     )
                     .clip(CircleShape)
                     .background(if (dark) CCDarkColor.Card else CCColor.Card)
+                    .ccGlassTouchFeedback(shape = CircleShape, dark = dark, strength = 0.75f)
                     .semantics {
                         val next = if (campusLabel == "开元") "西苑" else "开元"
                         contentDescription = "当前" + campusLabel + "校区，点击切换至" + next + "校区"
@@ -1039,6 +1057,7 @@ private fun HomeMapActions(
                 // `aria-label={locating ? '正在定位' : '定位我的当前位置'}`（Home.tsx:842）
                 contentDescription = if (locating) "正在定位" else "定位我的当前位置",
                 onClick = onLocate,
+                glassFeedback = true,
                 // `.iconbtn.is-locating svg { color:#2563eb }`
                 tintOverride = if (locating) CCColor.LocateTint else null,
                 iconModifier = if (locating) Modifier.alpha(pulseAlpha) else Modifier,
@@ -1075,6 +1094,7 @@ private fun HomeViewModeButton(label: String, onClick: () -> Unit) {
             )
             .clip(CircleShape)
             .background(if (dark) CCDarkColor.Card else CCColor.Card)
+            .ccGlassTouchFeedback(shape = CircleShape, dark = dark, strength = 0.75f)
             // `.iconbtn:active { scale(.93) }`
             .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE, onClick = onClick),
         contentAlignment = Alignment.Center,

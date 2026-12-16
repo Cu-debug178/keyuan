@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.GlassLens
 import cn.edu.haust.campusassistant.core.design.theme.GlassMode
 import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
 import cn.edu.haust.campusassistant.core.design.theme.LocalGlassMode
@@ -73,6 +75,7 @@ import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
 import cn.edu.haust.campusassistant.core.design.token.CCTouch
+import kotlinx.coroutines.delay
 
 /* ==========================================================================
  *  基础组件库 —— 逐条翻译 kexiaomiao 的 `components/ui.tsx` + `app.css`
@@ -171,6 +174,8 @@ fun CCIconButton(
     showDot: Boolean = false,
     tintOverride: Color? = null,
     iconModifier: Modifier = Modifier,
+    /** 是否叠加液态玻璃圆边反光与触点反馈（仅 refraction 档生效，lite 自动跳过）。 */
+    glassFeedback: Boolean = false,
 ) {
     val dark = LocalIsDark.current
     val reduced = LocalReducedMotion.current
@@ -236,6 +241,16 @@ fun CCIconButton(
                 .then(shadowModifier)
                 .clip(pillShape)
                 .then(fillModifier)
+                .then(
+                    if (glassFeedback) {
+                        Modifier.ccGlassTouchFeedback(
+                            shape = pillShape,
+                            dark = dark,
+                            strength = if (iris) 0.8f else 0.75f,
+                            enabled = enabled,
+                        )
+                    } else Modifier,
+                )
                 .then(
                     if (iris) Modifier.border(
                         width = 1.dp,
@@ -445,43 +460,73 @@ fun <T> CCSegmented(
         var dragHoverIndex by remember { mutableIntStateOf(index) }
         var indicatorInitialized by remember { mutableStateOf(false) }
         var traveling by remember { mutableStateOf(false) }
+        val pressedSources = remember(count) { List(count) { MutableInteractionSource() } }
+        val pressedFlags = pressedSources.map { it.collectIsPressedAsState() }
+        val activePressedIndex = pressedFlags.indexOfFirst { it.value }.takeIf { it >= 0 }
+        var holdLensIndex by remember { mutableStateOf<Int?>(null) }
 
-        val targetPx = stepPx * index
+        LaunchedEffect(activePressedIndex) {
+            if (activePressedIndex == null) {
+                holdLensIndex = null
+                return@LaunchedEffect
+            }
+            if (refraction && !reduced && activePressedIndex != index) {
+                delay(GlassLens.HOLD_MS)
+                // 长按另一项：透镜在按点张开（对应 glass-lens.tsx HOLD=100ms）。
+                if (activePressedIndex != index) holdLensIndex = activePressedIndex
+            }
+        }
+
+        val holdPx = holdLensIndex?.let { stepPx * it } ?: 0f
+        val targetPx = if (dragging) dragX else if (holdLensIndex != null) holdPx else stepPx * index
         val indicatorX = remember { Animatable(targetPx) }
 
-        LaunchedEffect(targetPx, dragging, dragX, reduced) {
+        LaunchedEffect(targetPx, dragging, reduced, refraction) {
             if (dragging) {
                 indicatorX.snapTo(dragX)
                 indicatorInitialized = true
-            } else if (!indicatorInitialized || reduced) {
+                traveling = false
+            } else if (!indicatorInitialized || reduced || !refraction) {
                 indicatorX.snapTo(targetPx)
                 indicatorInitialized = true
+                traveling = false
+            } else if (holdLensIndex != null) {
+                indicatorX.snapTo(holdPx)
+                indicatorInitialized = true
+                traveling = false
             } else {
-                traveling = kotlin.math.abs(indicatorX.value - targetPx) > 1f
+                traveling = GlassLens.isTraveling(
+                    distancePx = kotlin.math.abs(indicatorX.value - targetPx),
+                    slotWidthPx = slotWidthPx,
+                )
                 indicatorX.animateTo(
                     targetValue = targetPx,
-                    animationSpec = if (refraction) {
-                        spring(dampingRatio = 0.75f, stiffness = 240f)
-                    } else {
-                        tween(durationMillis = GlassVisuals.segmentedAnimationMs(glassMode))
-                    },
+                    animationSpec = spring(
+                        dampingRatio = GlassLens.SLIDE_ZETA,
+                        stiffness = GlassLens.SLIDE_OMEGA * GlassLens.SLIDE_OMEGA,
+                    ),
                 )
                 traveling = false
             }
         }
 
-        val lensActive = refraction && !reduced && (dragging || traveling)
-        val drawLens = refraction && (stationaryHighlight == null || lensActive)
-        val swellX by animateFloatAsState(
-            targetValue = if (lensActive) 1.08f else 1f,
-            animationSpec = tween(CCMotion.duration(150, reduced)),
-            label = "seg-swell-x",
+        val lensOpen = refraction && !reduced && (dragging || traveling || holdLensIndex != null)
+        val drawLens = refraction && (stationaryHighlight == null || lensOpen)
+        val lensAmount by animateFloatAsState(
+            targetValue = if (lensOpen) 1f else 0f,
+            animationSpec = if (refraction && !reduced) {
+                spring(
+                    dampingRatio = GlassLens.PRESS_ZETA,
+                    stiffness = GlassLens.PRESS_OMEGA * GlassLens.PRESS_OMEGA,
+                )
+            } else {
+                snap()
+            },
+            label = "seg-lens-swell",
         )
-        val swellY by animateFloatAsState(
-            targetValue = if (lensActive) 1.18f else 1f,
-            animationSpec = tween(CCMotion.duration(150, reduced)),
-            label = "seg-swell-y",
-        )
+        val lensScale = GlassLens.swell(if (refraction && !reduced) lensAmount else 0f)
+        val swellX = lensScale.first
+        val swellY = lensScale.second
 
         val dragModifier = if (count > 1) {
             Modifier.pointerInput(count, stepPx, maxOffsetPx) {
@@ -575,6 +620,15 @@ fun <T> CCSegmented(
                                             ),
                                         ),
                                     )
+                                    .then(
+                                        if (refraction && !reduced) {
+                                            Modifier.ccGlassLighting(
+                                                shape = trackShape,
+                                                dark = dark,
+                                                strength = 0.7f + 0.3f * lensAmount,
+                                            )
+                                        } else Modifier,
+                                    )
                                     .border(
                                         1.dp,
                                         if (dark) CCDarkColor.TabPillBorder else CCColor.TabPillBorder,
@@ -629,12 +683,15 @@ fun <T> CCSegmented(
                             .weight(1f)
                             .height(buttonHeight)
                             .clip(trackShape)
-                            .clickablePressable(onClick = {
-                                if (value != selected) {
-                                    haptics.light()
-                                    onSelect(value)
-                                }
-                            }),
+                            .clickablePressable(
+                                interactionSource = pressedSources[idx],
+                                onClick = {
+                                    if (value != selected) {
+                                        haptics.light()
+                                        onSelect(value)
+                                    }
+                                },
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(

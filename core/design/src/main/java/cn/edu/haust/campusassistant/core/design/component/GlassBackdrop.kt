@@ -8,12 +8,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -22,8 +27,10 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cn.edu.haust.campusassistant.core.capability.GlassEffects
 import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropLayer
@@ -31,6 +38,71 @@ import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropOrigin
 import cn.edu.haust.campusassistant.core.design.theme.LocalInsideBackdropSource
 import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCGlass
+
+/** 从 Shape 解析实际绘制的圆角半径（px）；胶囊/椭圆返回 `-1f` 让着色器取最大圆角。 */
+private fun Shape.resolveCornerRadiusPx(size: Size, layoutDirection: LayoutDirection, density: Density): Float =
+    when (val outline = createOutline(size, layoutDirection, density)) {
+        is Outline.Rounded -> outline.roundRect.topLeftCornerRadius.x
+        is Outline.Rectangle -> 0f
+        else -> -1f
+    }
+
+/**
+ * 圆边材质（内阴影 + 圆边反光 + 触点亮斑），可叠加在任意现有背景上。
+ * 独立于屏幕采样，因此在地图（MapLibre 原生 View）上方、弹窗、卡片内都可安全使用。
+ *
+ * - API 33+：AGSL `RuntimeShader`，圆角按传入 [Shape] 的真实圆角计算（不再假设是正圆/全胶囊）；
+ * - API < 33：同形状的渐变 + 描边 + 径向亮斑回退；
+ * - `pressAmount` 为 0 时只绘制静止态材质；共鸣 `LocalReducedMotion` 由调用方控制。
+ */
+fun Modifier.ccGlassLighting(
+    shape: Shape,
+    dark: Boolean,
+    strength: Float = 1f,
+    pressPosition: () -> Offset = { Offset.Unspecified },
+    pressAmount: () -> Float = { 0f },
+): Modifier = drawWithCache {
+    val cornerPx = shape.resolveCornerRadiusPx(size, layoutDirection, this)
+    val light = GlassEffects.createSurfaceLight(
+        widthPx = size.width,
+        heightPx = size.height,
+        density = density,
+        dark = dark,
+        strength = strength,
+        cornerRadiusPx = cornerPx,
+    )
+    val outline = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
+    val shade = if (dark) Color.Black else Color(0xFF575C70)
+    val finish = Brush.verticalGradient(
+        0f to shade.copy(alpha = 0.26f * strength),
+        0.52f to shade.copy(alpha = 0.17f * strength),
+        1f to Color.Transparent,
+    )
+    val rim = Brush.verticalGradient(
+        listOf(Color.White.copy(alpha = 0.18f * strength), Color.White.copy(alpha = 0.76f * strength)),
+    )
+    onDrawBehind {
+        val spot = pressPosition().takeIf { it != Offset.Unspecified } ?: center
+        val amount = pressAmount()
+        if (light != null) {
+            drawRect(light(spot.x, spot.y, amount))
+        } else {
+            clipPath(outline) {
+                drawPath(outline, finish)
+                drawPath(outline, rim, style = Stroke(2.dp.toPx()))
+                if (amount > 0f) {
+                    drawRect(
+                        Brush.radialGradient(
+                            listOf(Color.White.copy(alpha = (if (dark) 0.22f else 0.32f) * amount), Color.Transparent),
+                            center = spot,
+                            radius = (size.maxDimension * 0.9f).coerceIn(36.dp.toPx(), 180.dp.toPx()),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
 
 /**
  * 记录根画布内容到 [layer]，并同时绘制到当前节点。

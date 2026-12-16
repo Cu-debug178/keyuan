@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.haust.campusassistant.core.common.ChargeCore
 import cn.edu.haust.campusassistant.core.design.component.CCIconButton
+import cn.edu.haust.campusassistant.core.design.component.ccGlassTouchFeedback
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
 import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
@@ -399,6 +400,7 @@ private fun SimplePoiCapsule(
                 )
                 .clip(shape)
                 .background(if (dark) CCDarkColor.DockCapsuleBg else CCColor.DockCapsuleBg)
+                .ccGlassTouchFeedback(shape = shape, dark = dark, strength = 0.78f)
                 .border(
                     width = 1.dp,
                     color = if (dark) CCDarkColor.DockCapsuleBorder else Color(0x140F172A),
@@ -614,6 +616,7 @@ private fun SelectedPlaceCard(
                     icon = CCIcons.Close,
                     contentDescription = "关闭选中",
                     onClick = onClose,
+                    glassFeedback = true,
                 )
             }
 
@@ -854,6 +857,7 @@ private fun PoiCapsule(
                 )
                 .clip(shape)
                 .background(if (dark) CCDarkColor.DockCapsuleBg else CCColor.DockCapsuleBg)
+                .ccGlassTouchFeedback(shape = shape, dark = dark, strength = 0.78f)
                 .border(
                     width = 1.dp,
                     color = if (dark) CCDarkColor.DockCapsuleBorder else Color(0x140F172A),

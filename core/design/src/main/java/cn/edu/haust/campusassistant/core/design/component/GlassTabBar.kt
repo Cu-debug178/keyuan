@@ -2,7 +2,6 @@ package cn.edu.haust.campusassistant.core.design.component
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -27,9 +26,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,12 +45,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.edu.haust.campusassistant.core.design.theme.GlassLens
 import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
 import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropOrigin
 import cn.edu.haust.campusassistant.core.design.theme.LocalGlassMode
@@ -61,9 +64,20 @@ import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCGlass
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
- * 玻璃胶囊底栏 —— 1:1 移植 kexiaomiao 的 `.mobile-nav`（`app.css:1233-1350`）。
+ * 玻璃胶囊底栏 —— 1:1 移植 kexiaomiao 的 `.mobile-nav`（`app.css:1233-1350`）+
+ * 选中透镜 `glass-lens.tsx`（`TRAVEL_W=0.12` / `TRAVEL_H=0.35` / `HOLD=100ms`）。
+ *
+ * 四态：
+ * - 静止：选中滑块为扁平渐变胶囊，底栏带 `ccLiquidBackdrop` 实时折射 + `ccGlassLighting` 圆边反光；
+ * - 按下：按在另一项上 holding `HOLD=100ms` 后透镜在按点张开；
+ * - 拖动：滑块以 `drag` 弹簧（omega=40, zeta=0.999）跟手，同时宽度 +12%、高度 +35% 膨胀；
+ * - 松手：以 `slide` 弹簧（omega=14, zeta=0.75）落位，膨胀按 press 弹簧回落到 0。
+ *
+ * `lite` 模式与 `LocalReducedMotion` 下：无折射、无膨胀、无透镜动画，滑块直接落位。
  */
 @Composable
 fun GlassTabBar(
@@ -77,6 +91,7 @@ fun GlassTabBar(
     val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
     val shape = RoundedCornerShape(CCRadius.Full)
+    val scope = rememberCoroutineScope()
 
     val screenWidth = LocalConfiguration.current.screenWidthDp.dp
     val barWidth = minOf(screenWidth - CCGlass.SideMargin * 2, CCGlass.MaxWidth)
@@ -88,47 +103,80 @@ fun GlassTabBar(
     val densityVal = density.density
     val barWidthDpFloat = barWidth.value
     val slotWidthPx = with(density) { slotWidth.toPx() }
+    val padPx = with(density) { CCGlass.Padding.toPx() }
 
     val latestSelected by rememberUpdatedState(selectedIndex)
     val latestOnSelect by rememberUpdatedState(onSelect)
 
+    val refraction = GlassVisuals.drawsGlow(glassMode)
+    val animateLens = refraction && !reduced
+
     var dragPos by remember { mutableStateOf<Float?>(null) }
+    var holdLensPos by remember { mutableStateOf<Float?>(null) }
+    var pressedSlot by remember { mutableStateOf<Int?>(null) }
+    val latestForDerived by rememberUpdatedState(
+        Triple(selectedIndex, dragPos, holdLensPos),
+    )
 
     val targetOffsetPx = slotWidthPx * (dragPos ?: selectedIndex.toFloat())
     val indicatorX = remember { Animatable(targetOffsetPx) }
     var offsetInitialized by remember { mutableStateOf(false) }
 
-    LaunchedEffect(targetOffsetPx, dragPos != null, reduced) {
-        if (!offsetInitialized || dragPos != null || reduced) {
+    // 松手/切栏落位：slide 弹簧 omega=14, zeta=0.75（参考 SPRINGS.slide）。
+    LaunchedEffect(targetOffsetPx, dragPos != null, holdLensPos, reduced, refraction) {
+        if (!offsetInitialized || dragPos != null || reduced || !refraction) {
             indicatorX.snapTo(targetOffsetPx)
             offsetInitialized = true
+        } else if (holdLensPos != null) {
+            indicatorX.snapTo(holdLensPos!!)
         } else {
             indicatorX.animateTo(
                 targetValue = targetOffsetPx,
                 animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = Spring.StiffnessMediumLow,
+                    dampingRatio = GlassLens.SLIDE_ZETA,
+                    stiffness = GlassLens.SLIDE_OMEGA * GlassLens.SLIDE_OMEGA,
                 ),
             )
         }
     }
 
     val isDragging = dragPos != null
-    val stretchX by animateFloatAsState(
-        targetValue = if (isDragging && !reduced) 1.06f else 1f,
-        animationSpec = tween(CCMotion.duration(160, reduced)),
-        label = "pill-stretch-x",
+    // derivedStateOf 闭包只创建一次，必须用 rememberUpdatedState 读取最新选中项，不能捕获旧值。
+    val latestSlotWidthPx by rememberUpdatedState(slotWidthPx)
+    // 「旅途中」= 不在拖动、不在按住，但滑块离目标仍超过槽宽 6%（glass-lens.tsx:300）。
+    val traveling by remember {
+        derivedStateOf {
+            val (sel, drag, hold) = latestForDerived
+            val target = latestSlotWidthPx * (drag ?: sel.toFloat())
+            drag == null &&
+                hold == null &&
+                GlassLens.isTraveling(
+                    distancePx = kotlin.math.abs(indicatorX.value - target),
+                    slotWidthPx = latestSlotWidthPx,
+                )
+        }
+    }
+    val lensOpen = isDragging || holdLensPos != null || traveling
+    // 透镜开合度：按下/拖动/移动途中张开到 1；松手后按 press 弹簧（omega=16, zeta=0.6）回落。
+    val lensSwell by animateFloatAsState(
+        targetValue = if (lensOpen) 1f else 0f,
+        animationSpec = if (animateLens) {
+            spring(
+                dampingRatio = GlassLens.PRESS_ZETA,
+                stiffness = GlassLens.PRESS_OMEGA * GlassLens.PRESS_OMEGA,
+            )
+        } else {
+            snap()
+        },
+        label = "nav-lens-swell",
     )
-    val stretchY by animateFloatAsState(
-        targetValue = if (isDragging && !reduced) 0.95f else 1f,
-        animationSpec = tween(CCMotion.duration(160, reduced)),
-        label = "pill-stretch-y",
-    )
+    val swellScale = GlassLens.swell(if (animateLens) lensSwell else 0f)
+    val lensScaleX = swellScale.first
+    val lensScaleY = swellScale.second
 
     val bg = GlassVisuals.tabBarBackground(glassMode, dark)
     val borderColor = GlassVisuals.tabBarBorder(glassMode, dark)
     val shadowColor = if (dark) CCDarkColor.BackdropNavShadow else CCGlass.ShadowColor
-    val refraction = GlassVisuals.drawsGlow(glassMode)
     val activeIndex = dragPos?.let { Math.round(it) } ?: selectedIndex
     val topBarHighlight = if (dark) Color(0x33FFFFFF) else CCGlass.InnerHighlight
 
@@ -141,7 +189,7 @@ fun GlassTabBar(
                 ambientColor = shadowColor,
                 spotColor = shadowColor,
             )
-            .clip(shape)
+            // 不裁剪外层：选中透镜膨胀（+12% / +35%）允许略微溢出底栏，与参考 glass-lens 一致。
             .ccLiquidBackdrop(
                 shape = shape,
                 tint = bg,
@@ -152,21 +200,46 @@ fun GlassTabBar(
                 saturate = CCGlass.Saturate,
                 sourceWindowOrigin = LocalBackdropOrigin.current,
             )
+            .then(
+                if (refraction) {
+                    Modifier.ccGlassLighting(
+                        shape = shape,
+                        dark = dark,
+                        strength = if (dark) 0.85f else 0.9f,
+                    )
+                } else Modifier,
+            )
             .border(width = 1.dp, color = borderColor, shape = shape)
-            .pointerInput(count, barWidthDpFloat, densityVal) {
+            .pointerInput(count, barWidthDpFloat, densityVal, padPx, slotWidthPx, reduced) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startIndex = latestSelected
+                    val pointerSlot = ((down.position.x - padPx) / slotWidthPx)
+                        .toInt()
+                        .coerceIn(0, count - 1)
+                    if (animateLens && pointerSlot != startIndex) {
+                        pressedSlot = pointerSlot
+                        // HOLD=100ms：按在另一项上未移动时，透镜在按点张开（glass-lens.tsx:480-498）。
+                        scope.launch {
+                            delay(GlassLens.HOLD_MS)
+                            if (pressedSlot == pointerSlot && dragPos == null) {
+                                val pos = pointerSlot.toFloat()
+                                holdLensPos = pos * slotWidthPx
+                                indicatorX.snapTo(pos * slotWidthPx)
+                            }
+                        }
+                    }
                     var lastPos: Float? = null
                     try {
                         while (true) {
-                            val event = awaitPointerEvent()
+                            val event = awaitPointerEvent(PointerEventPass.Main)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (change.isConsumed || event.changes.count { it.pressed } > 1) break
                             val delta = (change.position - down.position) / densityVal
                             if (!change.pressed) {
                                 lastPos?.let { pos ->
                                     change.consume()
+                                    holdLensPos = null
                                     val target = GlassVisuals.dragTargetIndex(pos, startIndex, delta.x, count)
                                     if (target != startIndex) {
                                         haptics.light()
@@ -176,6 +249,7 @@ fun GlassTabBar(
                                 break
                             }
                             if (lastPos == null && !GlassVisuals.dragStarted(delta.x, delta.y)) continue
+                            holdLensPos = null
                             change.consume()
                             lastPos = GlassVisuals.dragPosition(
                                 pointerX = change.position.x / densityVal,
@@ -187,12 +261,14 @@ fun GlassTabBar(
                         }
                     } finally {
                         dragPos = null
+                        holdLensPos = null
+                        pressedSlot = null
                     }
                 }
             }
             .padding(CCGlass.Padding),
     ) {
-        // ---- 选中滑块（在按钮下层）----
+        // ---- 选中透镜（在按钮下层）----
         val indicatorBrush = when {
             !GlassVisuals.tabIndicatorIsGradient(glassMode) ->
                 SolidColor(if (dark) CCDarkColor.TabPillTop else Color(0xFFF8F9FE))
@@ -206,12 +282,13 @@ fun GlassTabBar(
         val pillShadowColor = if (dark) Color(0x5C000000) else Color(0x1F4F46E5)
 
         if (refraction) {
+            // 透镜底层柔光（膨胀时跟着变大）；lite 档不绘制。
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        translationX = indicatorX.value
-                        scaleX = stretchX
-                        scaleY = stretchY
+                        translationX = holdLensPos ?: indicatorX.value
+                        scaleX = lensScaleX
+                        scaleY = lensScaleY
                     }
                     .width(slotWidth)
                     .height(CCGlass.ButtonHeight)
@@ -224,9 +301,9 @@ fun GlassTabBar(
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    translationX = indicatorX.value
-                    scaleX = stretchX
-                    scaleY = stretchY
+                    translationX = holdLensPos ?: indicatorX.value
+                    scaleX = lensScaleX
+                    scaleY = lensScaleY
                 }
                 .width(slotWidth)
                 .height(CCGlass.ButtonHeight)
@@ -238,6 +315,15 @@ fun GlassTabBar(
                 )
                 .clip(shape)
                 .background(indicatorBrush)
+                .then(
+                    if (refraction) {
+                        Modifier.ccGlassLighting(
+                            shape = shape,
+                            dark = dark,
+                            strength = 0.75f + 0.25f * (if (animateLens) lensSwell else 0f),
+                        )
+                    } else Modifier,
+                )
                 .border(
                     width = 1.dp,
                     color = if (dark) CCDarkColor.TabPillBorder else CCColor.TabPillBorder,
