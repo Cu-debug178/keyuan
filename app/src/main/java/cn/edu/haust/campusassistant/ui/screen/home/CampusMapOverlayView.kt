@@ -59,8 +59,11 @@ class CampusMapOverlayView(context: Context) : View(context) {
     /** 离线中文路名（`cm-road-label`）：放大到 15.1 / 16.0 后显示，不拦截点击。 */
     private var roadLabels: List<RoadLabelAnchor> = emptyList()
 
-    /** 标签命中后按 id 找回地点。 */
+    /** 标签命中后按 id 找回地点（当前可见集）。 */
     private val byId: MutableMap<String, MapPlace> = HashMap()
+
+    /** 全量地点/建筑索引（3D 建筑点击与跨筛选选中针不因筛选丢失）。 */
+    private val lookupById: MutableMap<String, MapPlace> = HashMap()
 
     // ── 尺寸（dp = CSS px → px）──────────────────────────────────────────
     private val d = resources.displayMetrics.density
@@ -142,6 +145,7 @@ class CampusMapOverlayView(context: Context) : View(context) {
         alwaysVisible: Boolean,
         showBadges: Boolean,
         dark: Boolean,
+        lookupPlaces: List<MapPlace> = places,
     ) {
         // 参考站 `ordered = [...places].sort((a,b) => priorityOf(b) - priorityOf(a))`
         this.places = places.sortedByDescending { CampusMapLabels.priorityOf(it.name, it.id == selectedId) }
@@ -151,6 +155,9 @@ class CampusMapOverlayView(context: Context) : View(context) {
         this.dark = dark
         byId.clear()
         this.places.forEach { byId[it.id] = it }
+        lookupById.clear()
+        lookupPlaces.forEach { lookupById[it.id] = it }
+        this.places.forEach { lookupById[it.id] = it }
         restartPinIfSelectionChanged(selectedId)
         invalidate()
     }
@@ -211,7 +218,7 @@ class CampusMapOverlayView(context: Context) : View(context) {
     }
 
     /** 供 MapLibre 点击命中使用：按 id 找回地点（建筑 / roofs 的 parentId 都走这里）。 */
-    fun findPlace(id: String): MapPlace? = byId[id]
+    fun findPlace(id: String): MapPlace? = lookupById[id] ?: byId[id]
 
     fun onCameraChanged() {
         if (!paused) postInvalidateOnAnimation()
@@ -434,7 +441,7 @@ class CampusMapOverlayView(context: Context) : View(context) {
 
         // 5. 选中针（浮在标签之上，对应 km-focus-pin z-index）
         selectedId?.let { id ->
-            val p = byId[id]
+            val p = lookupById[id] ?: byId[id]
             if (p != null) {
                 val pt = runCatching {
                     projection.toScreenLocation(LatLng(p.center.second, p.center.first))

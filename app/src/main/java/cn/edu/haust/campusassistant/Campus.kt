@@ -191,7 +191,9 @@ class Campus : Application() {
 
     /** N-02：校园卡余额（i 科大首页卡片，只读，不发起任何支付）。 */
     val card by lazy { CardRepository(campusHttp, db) }
-    val dormPower by lazy { DormPowerRepository(campusHttp, vault, db) }
+    val casTokenAuth by lazy { CasTokenAuth(vault, campusLogin) }
+    val aircon by lazy { AirconElectricityRepository(casTokenAuth, vault, db) }
+    val dormPower by lazy { DormPowerRepository(campusHttp, vault, db, casTokenAuth) }
     internal val homeRefresh by lazy { HomeRefresh(this) }
     /** v0.3.5 河科汇资料库仓库（独立 OkHttp，不带校园 / 充电凭据；缓存落 Room Snapshots）。 */
     val hekehui: cn.edu.haust.campusassistant.feature.hekehui.HekehuiRepository by lazy {

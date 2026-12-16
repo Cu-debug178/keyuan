@@ -766,6 +766,7 @@ object CampusMapPois {
             center = place.center,
             approximate = place.approximate,
             chargerKey = place.stationKey,
+            categoryLabel = CampusMapData.categoryLabel(place.category),
         )
     }
 

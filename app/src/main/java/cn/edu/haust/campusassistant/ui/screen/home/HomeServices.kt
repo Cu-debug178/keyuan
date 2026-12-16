@@ -122,6 +122,8 @@ fun HomeServices(
     modifier: Modifier = Modifier,
     dormRoomLabel: String? = null,
     dormPowerHint: String? = null,
+    airconRoomLabel: String? = null,
+    airconPowerHint: String? = null,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         CCSectionRow(title = "校园服务")
@@ -136,6 +138,8 @@ fun HomeServices(
             dorm = dorm,
             dormRoomLabel = dormRoomLabel,
             dormPowerHint = dormPowerHint,
+            airconRoomLabel = airconRoomLabel,
+            airconPowerHint = airconPowerHint,
             onBind = { if (powerTab == HomePowerTab.DORM) onBindDormRoom() else onBindRoom() },
         )
 
@@ -222,6 +226,8 @@ private fun PowerCard(
     dorm: HomePowerReading?,
     dormRoomLabel: String?,
     dormPowerHint: String?,
+    airconRoomLabel: String?,
+    airconPowerHint: String?,
     onBind: () -> Unit,
 ) {
     val dark = LocalIsDark.current
@@ -339,7 +345,7 @@ private fun PowerCard(
                 }
                 Spacer(Modifier.weight(1f))
                 Text(
-                    text = reading?.room ?: (if (isDorm) dormRoomLabel else null) ?: "未绑定宿舍",
+                    text = reading?.room ?: (if (isDorm) dormRoomLabel else airconRoomLabel) ?: "未绑定宿舍",
                     color = grey,
                     fontSize = 13.sp,
                     maxLines = 1,
@@ -352,7 +358,8 @@ private fun PowerCard(
             }
 
             // ── .power-body-btn（整卡主体可点）──────────────────────────
-            val boundDorm = isDorm && dormRoomLabel != null
+            val boundPower = if (isDorm) dormRoomLabel != null else airconRoomLabel != null
+            val activeHint = if (isDorm) dormPowerHint else airconPowerHint
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -437,7 +444,7 @@ private fun PowerCard(
                             PowerDots(isDorm = isDorm, ink = ink, faint = faint)
                         }
                     }
-                } else if (boundDorm) {
+                } else if (boundPower) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Bottom,
@@ -448,7 +455,7 @@ private fun PowerCard(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = dormPowerHint ?: "暂无读数",
+                                text = activeHint ?: "暂无读数",
                                 color = ink,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -460,7 +467,7 @@ private fun PowerCard(
                             )
                         }
                         if (hasDormSupport) {
-                            PowerDots(isDorm = true, ink = ink, faint = faint)
+                            PowerDots(isDorm = isDorm, ink = ink, faint = faint)
                         }
                     }
                 } else {
@@ -473,7 +480,7 @@ private fun PowerCard(
                     ) {
                         Text(
                             text = if (isDorm) "绑定宿舍（乾园/西苑/嘉园/菁园），查看照明电费"
-                            else "在「我i科大」查看空调电量",
+                            else "绑定宿舍，随时查看剩余空调电量",
                             color = ink,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,

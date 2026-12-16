@@ -189,6 +189,8 @@ fun HomeScreen(
     onPowerSettings: ((HomePowerTab) -> Unit)? = null,
     dormRoomLabel: String? = null,
     dormPowerHint: String? = null,
+    airconRoomLabel: String? = null,
+    airconPowerHint: String? = null,
     onToast: ((String) -> Unit)? = null,
     onDismissDemoTip: () -> Unit = {},
 ) {
@@ -211,11 +213,14 @@ fun HomeScreen(
     val prefs by (prefsFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(cn.edu.haust.campusassistant.core.datastore.UserPreferences()) })
         .collectAsState(initial = cn.edu.haust.campusassistant.core.datastore.UserPreferences())
     val savedCampus = prefs.mapCampus.takeIf { it.isNotBlank() }
-    val autoCampus = remember(state.classes, savedCampus) {
+    val autoCampus = remember(state.classes, dormRoomLabel, savedCampus) {
         if (savedCampus != null) {
             savedCampus
         } else {
-            CampusMapPois.detectDefaultCampus(rooms = state.classes.map { it.room })
+            CampusMapPois.detectDefaultCampus(
+                rooms = state.classes.map { it.room },
+                dormRoom = dormRoomLabel.orEmpty(),
+            )
         }
     }
     // 手动固定后写回 DataStore；自动探测只影响当前会话
@@ -228,6 +233,14 @@ fun HomeScreen(
 
     // ── 地图数据（IO 线程加载，避免首帧卡顿；校区切换时重载）──────────────
     var campus by remember { mutableStateOf<CampusMapData.Campus?>(null) }
+    var kaiyuanBuildings by remember { mutableStateOf<List<CampusMapData.Building>>(emptyList()) }
+    var xiyuanBuildings by remember { mutableStateOf<List<CampusMapData.Building>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            kaiyuanBuildings = JsonCampusSource.load(context, CampusLayers.CAMPUS_KAIYUAN)?.buildings.orEmpty()
+            xiyuanBuildings = JsonCampusSource.load(context, CampusLayers.CAMPUS_XIYUAN)?.buildings.orEmpty()
+        }
+    }
     LaunchedEffect(campusId) {
         campus = withContext(Dispatchers.IO) { JsonCampusSource.load(context, campusId) }
     }
@@ -237,11 +250,17 @@ fun HomeScreen(
     // 与 2D Canvas 用的强类型 `campus` 是两条出口，读同一份 asset。
     // 在 IO 线程生成 style JSON（开元约 274KB 数据 + 27 个图层），主线程做会掉帧。
     var mapStyleJson by remember { mutableStateOf<String?>(null) }
+    var mapLoadFailed by remember { mutableStateOf(false) }
     var roadLabels by remember { mutableStateOf<List<RoadLabelAnchor>>(emptyList()) }
     LaunchedEffect(dark, campusId) {
         mapStyleJson = null
+        mapLoadFailed = false
         withContext(Dispatchers.IO) {
-            val source = JsonCampusSource.loadSource(context, campusId) ?: return@withContext
+            val source = JsonCampusSource.loadSource(context, campusId)
+            if (source == null) {
+                mapLoadFailed = true
+                return@withContext
+            }
             val details = CampusMapDetailBuilder.build(campusId, source.rawGeo())
             roadLabels = details.roadLabels
             mapStyleJson = CampusMapStyle.build(
@@ -279,6 +298,16 @@ fun HomeScreen(
     val chargeFeed by chargeFlow.collectAsState()
     val chargeSites = chargeFeed.sites
     val buildings = remember(campus) { campus?.buildings.orEmpty() }
+    val resolvedKaiyuanBuildings = remember(kaiyuanBuildings, buildings, campusId) {
+        kaiyuanBuildings.ifEmpty {
+            if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_KAIYUAN) buildings else emptyList()
+        }
+    }
+    val resolvedXiyuanBuildings = remember(xiyuanBuildings, buildings, campusId) {
+        xiyuanBuildings.ifEmpty {
+            if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN) buildings else emptyList()
+        }
+    }
     val chargerPois = remember(chargeSites, buildings, campusId, userLocation) {
         // 5f20d80（`Home.tsx:410-423`）：有用户位置时按「非 0 空闲 → 近似点最后 → 距离」排序
         ChargerPoiBuilder.build(chargeSites, buildings, campusId, userLocation)
@@ -295,7 +324,7 @@ fun HomeScreen(
     }
 
     // ── 两态与实时指尖跟随拖拽 ────────────────────────────────────────────
-    var sheetOpen by remember { mutableStateOf(previewState?.sheetOpen ?: true) }
+    var sheetOpen by remember { mutableStateOf(previewState?.sheetOpen ?: false) }
     LaunchedEffect(sheetOpen) { onSheetExpandedChange(sheetOpen) }
     var containerHeightPx by remember { mutableFloatStateOf(0f) }
     val sheetY = remember { Animatable(0f) }
@@ -398,8 +427,8 @@ fun HomeScreen(
         val matched = CampusMapPois.matchRoomToCampusBuilding(
             roomText = roomText,
             preferredCampus = campusId,
-            kaiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_KAIYUAN) buildings else emptyList(),
-            xiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN) buildings else emptyList(),
+            kaiyuanBuildings = resolvedKaiyuanBuildings,
+            xiyuanBuildings = resolvedXiyuanBuildings,
         )
         if (matched == null) {
             study()
@@ -430,23 +459,19 @@ fun HomeScreen(
 
     // ── C4：消费「定位楼栋」请求（`Home.tsx:381-398` 的 focusRoom 副作用）─────
     // 从空闲教室点教室行回来后：识别校区 → 必要时切校区 → 选中匹配楼栋 → 收起抽屉。
-    LaunchedEffect(focusRoom, campusId, campus) {
+    LaunchedEffect(focusRoom, campusId, resolvedKaiyuanBuildings, resolvedXiyuanBuildings) {
         val room = focusRoom ?: return@LaunchedEffect
-        // 需要另一校区的建筑表才能匹配，这时先切校区，等 buildings 更新后本效果会再跑一次
-        val detected = CampusMapPois.detectCampusFromText(room)
-        if (detected != null && detected != CampusLayers.normalize(campusId)) {
-            switchCampus(detected)
-            return@LaunchedEffect
-        }
-        // 离线建筑表还没加载完（冷启动瞬间进来）：等 campus 就绪后再匹配，不能提前消费掉请求
-        val loadedCampus = campus ?: return@LaunchedEffect
+        if (resolvedKaiyuanBuildings.isEmpty() && resolvedXiyuanBuildings.isEmpty()) return@LaunchedEffect
         val matched = CampusMapPois.matchRoomToCampusBuilding(
             roomText = room,
             preferredCampus = campusId,
-            kaiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_KAIYUAN) loadedCampus.buildings else emptyList(),
-            xiyuanBuildings = if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_XIYUAN) loadedCampus.buildings else emptyList(),
+            kaiyuanBuildings = resolvedKaiyuanBuildings,
+            xiyuanBuildings = resolvedXiyuanBuildings,
         )
         if (matched != null) {
+            if (matched.campusId != CampusLayers.normalize(campusId)) {
+                switchCampus(matched.campusId, savePref = false)
+            }
             selectedPlace = CampusMapPois.toHomeMapPlace(matched.place)
             expandedPoi = null
             searchOpen = false
@@ -529,15 +554,21 @@ fun HomeScreen(
     // 从课表定位教室（`focusRoom`）：跨校区自动切换。
     // 当前 App 的课表页尚未向首页回传 focusRoom，这里保留统一入口：
     // 选中某栋楼时用 `matchRoomToCampusBuilding` 的同一套口径算「今日在这栋楼的课」。
-    val selectedTodayClasses = remember(selectedPlace, state.classes, campusId, buildings) {
+    val selectedTodayClasses = remember(
+        selectedPlace,
+        state.classes,
+        campusId,
+        resolvedKaiyuanBuildings,
+        resolvedXiyuanBuildings,
+    ) {
         val sel = selectedPlace ?: return@remember emptyList()
         // MAP-07 / Home.tsx:458-463：c.room 为空时回退 c.name；只按匹配楼栋 id 判断
         state.classes.filter { c ->
             CampusMapPois.matchRoomToCampusBuilding(
                 roomText = c.room.ifBlank { c.name },
                 preferredCampus = campusId,
-                kaiyuanBuildings = if (campusId == CampusLayers.CAMPUS_KAIYUAN) buildings else emptyList(),
-                xiyuanBuildings = if (campusId == CampusLayers.CAMPUS_XIYUAN) buildings else emptyList(),
+                kaiyuanBuildings = resolvedKaiyuanBuildings,
+                xiyuanBuildings = resolvedXiyuanBuildings,
             )?.place?.id == sel.id
         }
     }
@@ -596,6 +627,7 @@ fun HomeScreen(
                 campusId = campusId,
                 bounds = campusBounds,
                 roadLabels = roadLabels,
+                allPlaces = allPlaces,
                 modifier = Modifier
                     .fillMaxSize()
                     // ⚠️ 地图层**不加任何 transform**：参考站 `.home-map-backdrop`
@@ -622,6 +654,41 @@ fun HomeScreen(
                         mapQuery = ""
                     }
                 },
+            )
+        } else if (mapLoadFailed) {
+            CampusMapView(
+                campus = campus,
+                selectedId = selectedPlace?.id,
+                viewMode = viewMode,
+                dark = dark,
+                onSelect = { b ->
+                    selectedPlace = CampusMapPois.find(allPlaces, b.id)?.let(CampusMapPois::toHomeMapPlace)
+                        ?: HomeMapPlace(
+                            id = b.id,
+                            name = b.name,
+                            category = HomeMapAdapter.categoryOf(b.category),
+                            desc = b.desc,
+                            badge = b.badge.orEmpty().ifBlank { CampusMapData.categoryLabel(b.category) },
+                            center = b.center,
+                            categoryLabel = CampusMapData.categoryLabel(b.category),
+                        )
+                    expandedPoi = null
+                    focusHint = ""
+                    searchOpen = false
+                    mapQuery = ""
+                },
+                onTapEmpty = {
+                    if (selectedPlace != null) selectedPlace = null
+                    if (expandedPoi != null) expandedPoi = null
+                    if (focusHint.isNotEmpty()) focusHint = ""
+                    if (searchOpen) {
+                        searchOpen = false
+                        mapQuery = ""
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+                resetSeq = resetSeq,
+                user = mapUserLocation,
             )
         } else {
             val loadingCampus = if (campusId == CampusLayers.CAMPUS_XIYUAN) "西苑" else "开元"
@@ -697,7 +764,7 @@ fun HomeScreen(
                 exam = state.exam,
                 onOpenExam = onOpenExam,
                 // 参考站 `Home.tsx:821-847` 右上角工具列三颗圆钮
-                refreshing = chargeFeed.busy,
+                refreshing = chargeFeed.busy || state.refreshingSchedule,
                 onRefresh = refresh,
                 viewModeLabel = viewMode.label,
                 onCycleViewMode = {
@@ -1069,6 +1136,8 @@ fun HomeScreen(
                     onBindDormRoom = { onPowerSettings?.invoke(HomePowerTab.DORM) },
                     dormRoomLabel = dormRoomLabel,
                     dormPowerHint = dormPowerHint,
+                    airconRoomLabel = airconRoomLabel,
+                    airconPowerHint = airconPowerHint,
                     chargerFree = state.chargerFree,
                     chargerTotal = state.chargerTotal,
                     chargerStale = state.chargerStale,

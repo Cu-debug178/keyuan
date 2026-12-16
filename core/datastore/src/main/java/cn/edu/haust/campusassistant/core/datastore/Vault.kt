@@ -80,6 +80,9 @@ class Vault(context: Context) {
                 KEY_CAMPUS_COOKIES,
                 KEY_CLASSROOM_TOKEN,
                 KEY_EAMS_META,
+                KEY_AIRCON_JWT,
+                KEY_AIRCON_SESSION,
+                KEY_AIRCON_FAIL_AT,
             ).forEach { prefs.remove(stringPreferencesKey(it)) }
             CampusAccount.entries.forEach { realm ->
                 prefs.remove(stringPreferencesKey(realm.nameKey))
@@ -112,5 +115,10 @@ class Vault(context: Context) {
         const val KEY_CAMPUS_COOKIES = "campus_cookies"
         const val KEY_CLASSROOM_TOKEN = "classroom_token"
         const val KEY_EAMS_META = "eams_meta"
+        const val KEY_AIRCON_DEVICE_ID = "aircon_device_id"
+        const val KEY_AIRCON_JWT = "aircon_jwt"
+        const val KEY_AIRCON_SESSION = "aircon_session"
+        const val KEY_AIRCON_FAIL_AT = "aircon_fail_at"
+        const val KEY_AIRCON_BINDING = "aircon_room"
     }
 }

@@ -152,6 +152,8 @@ fun CampusChargeApp() {
     val cardRepo = application.card
     val dormPower = application.dormPower
     val dormState by dormPower.state.collectAsState()
+    val aircon = application.aircon
+    val airconState by aircon.state.collectAsState()
     var powerPanel by remember { mutableStateOf<cn.edu.haust.campusassistant.ui.screen.home.HomePowerTab?>(null) }
     var powerLoginEpoch by remember { mutableIntStateOf(0) }
     val prefs = application.prefs
@@ -176,8 +178,9 @@ fun CampusChargeApp() {
         readNoticeKeys = demoReadKeys, subscribedColleges = demoColleges,
     )
 
-    LaunchedEffect(dormState.reading?.syncedAt, userPrefs.pushPrefs) {
+    LaunchedEffect(dormState.reading?.syncedAt, airconState.reading?.syncedAt, userPrefs.pushPrefs) {
         cn.edu.haust.campusassistant.CampusDailyPush.checkPower(application, dormState, userPrefs.pushPrefs)
+        cn.edu.haust.campusassistant.CampusDailyPush.checkAirconPower(application, airconState, userPrefs.pushPrefs)
     }
 
     var onboardingOpen by remember { mutableStateOf(false) }
@@ -211,6 +214,8 @@ fun CampusChargeApp() {
     var chargerOpenKey by remember { mutableStateOf<String?>(null) }
     /** N-09：首页单条通知点击后要在通知页直开的 key（`NoticeItem.key`）。 */
     var noticeOpenKey by remember { mutableStateOf<String?>(null) }
+    /** N-09 / Home.tsx:1580-1594：首页单条通知点击后原地弹出正文弹窗（不切走路由）。 */
+    var homeDetailNotice by remember { mutableStateOf<cn.edu.haust.campusassistant.feature.notices.NoticeItem?>(null) }
     /** N-06：应用内浏览器请求（原文 / 附件）。 */
     var inAppBrowser by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -398,6 +403,8 @@ fun CampusChargeApp() {
         onboardingInitialized,
         onboardingOpen,
         studyState.eamsAuthRequired,
+        dormState.authNeeded,
+        airconState.authNeeded,
         studyState.chaoxingAuthRequired,
         chaoxingReloginBlock,
         userPrefs.demoMode,
@@ -409,7 +416,8 @@ fun CampusChargeApp() {
             studyRepo.recordSilentReloginBlocked(chaoxingReloginBlock)
         }
         val target = when {
-            studyState.eamsAuthRequired && application.campusLogin.canRecover(account) -> CampusAuthTarget.EAMS
+            (studyState.eamsAuthRequired || dormState.authNeeded || airconState.authNeeded) &&
+                application.campusLogin.canRecover(account) -> CampusAuthTarget.EAMS
             chaoxingReloginBlock == null && studyState.chaoxingAuthRequired &&
                 application.campusLogin.canRecover(chaoxing) -> CampusAuthTarget.CHAOXING
             else -> null
@@ -764,6 +772,13 @@ fun CampusChargeApp() {
                             cn.edu.haust.campusassistant.ui.screen.home.HomePowerReading(
                                 "空调电量", "示例房间", 42.6, "度", "示例读数", balanceYuan = 23.4,
                             )
+                        } ?: airconState.reading?.let { value ->
+                            val stamp = java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(value.syncedAt))
+                            cn.edu.haust.campusassistant.ui.screen.home.HomePowerReading(
+                                "空调电量", value.room.label, value.remainingKwh, value.quantityUnit,
+                                if (airconState.error == null) "更新于 " + stamp else "上次读数 · " + stamp,
+                                balanceYuan = value.balanceYuan,
+                            )
                         },
                         dorm = dormState.reading?.takeUnless { demo != null }?.let { value ->
                         val stamp = java.text.SimpleDateFormat("MM/dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(value.syncedAt))
@@ -776,6 +791,8 @@ fun CampusChargeApp() {
                     onPowerSettings = { if (demo != null) globalAuthTarget = CampusAuthTarget.EAMS else powerPanel = it },
                     dormRoomLabel = dormState.room?.label,
                     dormPowerHint = if (dormState.refreshing) "正在查询电量…" else dormState.error,
+                    airconRoomLabel = airconState.room?.label,
+                    airconPowerHint = if (airconState.refreshing) "正在查询电量…" else airconState.error,
                     refresh = {
                         scope.launch {
                             if (demo == null) application.homeRefresh.refresh(userPrefs, force = true)
@@ -804,10 +821,24 @@ fun CampusChargeApp() {
                         nav.navigate(Routes.CLASSROOM)
                     },
                     notices = { nav.navigate(Routes.NOTICES) },
-                    // N-09：首页单条通知点击 → 通知页直达正文（先标已读）
+                    // N-09 / Home.tsx:1580-1594：首页单条通知点击 → 立即标已读并原地弹出正文弹窗
                     onOpenNotice = { notice ->
-                        noticeOpenKey = notice.id
-                        nav.navigate(Routes.NOTICES)
+                        if (demo != null) {
+                            demoReadKeys = demoReadKeys + notice.id
+                        } else {
+                            scope.launch { prefs.markNoticeRead(notice.id) }
+                        }
+                        val sourceNotices = demo?.notices ?: noticesState
+                        homeDetailNotice = sourceNotices.items.firstOrNull { it.key == notice.id }
+                            ?: cn.edu.haust.campusassistant.feature.notices.NoticeItem(
+                                source = notice.id.substringBefore(':', ""),
+                                sourceName = notice.source,
+                                id = notice.id.substringAfter(':', notice.id),
+                                title = notice.title,
+                                date = notice.dateText,
+                                dept = "",
+                                url = "",
+                            )
                     },
                     // N-02：校园卡 tile → 校园卡页
                     onOpenCard = { nav.navigate(Routes.CARD) },
@@ -1144,7 +1175,11 @@ fun CampusChargeApp() {
 
     when (powerPanel) {
         cn.edu.haust.campusassistant.ui.screen.home.HomePowerTab.AIRCON ->
-            cn.edu.haust.campusassistant.ui.screen.AirconServiceDialog { powerPanel = null }
+            cn.edu.haust.campusassistant.ui.screen.AirconBindingDialog(
+                aircon, powerLoginEpoch,
+                onLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
+                onDismiss = { powerPanel = null },
+            )
         cn.edu.haust.campusassistant.ui.screen.home.HomePowerTab.DORM ->
             cn.edu.haust.campusassistant.ui.screen.DormBindingDialog(
                 dormPower, powerLoginEpoch,
@@ -1152,6 +1187,23 @@ fun CampusChargeApp() {
                 onDismiss = { powerPanel = null },
             )
         null -> Unit
+    }
+
+    homeDetailNotice?.let { item ->
+        cn.edu.haust.campusassistant.feature.notices.NoticeDetailDialog(
+            item = item,
+            loadBody = { n ->
+                if (demo != null) demo.body(n) else noticeRepo.loadBodyDetailed(n)
+            },
+            loadImage = { imgUrl, referer ->
+                if (demo != null) null else noticeRepo.fetchNoticeImage(imgUrl, referer)
+            },
+            onRequestSchoolLogin = {
+                homeDetailNotice = null
+                globalAuthTarget = CampusAuthTarget.EAMS
+            },
+            onDismiss = { homeDetailNotice = null },
+        )
     }
 
     globalAuthTarget?.let { target ->
@@ -1171,9 +1223,12 @@ fun CampusChargeApp() {
                     }
                     when (target) {
                         CampusAuthTarget.EAMS -> {
+                            powerLoginEpoch += 1
                             launch { studyRepo.refreshEams() }
                             launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
                             launch { cardRepo.refresh() }
+                            launch { dormPower.refresh() }
+                            launch { aircon.refresh() }
                         }
                         CampusAuthTarget.CLASSROOM -> {
                             if (!classroomToken.isNullOrBlank()) studyRepo.saveClassroomToken(classroomToken)
@@ -1182,6 +1237,7 @@ fun CampusChargeApp() {
                         CampusAuthTarget.CHAOXING -> studyRepo.refreshChaoxing()
                         CampusAuthTarget.DORM_POWER -> {
                             dormPower.sessionChanged()
+                            aircon.clearSession()
                             powerLoginEpoch += 1
                         }
                     }

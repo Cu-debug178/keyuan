@@ -94,6 +94,8 @@ fun MapLibreCampusView(
     bounds: CampusGeoBounds = CampusGeoBounds.kaiyuan,
     /** 离线中文路名锚点（放大到 15.1 / 16.0 后显示，不拦截点击） */
     roadLabels: List<RoadLabelAnchor> = emptyList(),
+    /** 完整地点集合（跨筛选 3D 点击反查与搜索 flyTo / 选中针定位） */
+    allPlaces: List<MapPlace> = places,
     onSelect: (MapPlace) -> Unit = {},
     onTapEmpty: () -> Unit = {},
     /** 「地图找桩」页的充电站点图钉（首页不传） */
@@ -121,6 +123,7 @@ fun MapLibreCampusView(
     val latestTapEmpty by rememberUpdatedState(onTapEmpty)
     val latestPin by rememberUpdatedState(onPin)
     val latestPlaces by rememberUpdatedState(places)
+    val latestAllPlaces by rememberUpdatedState(allPlaces)
     val latestSelectedId by rememberUpdatedState(selectedId)
 
     AndroidView(
@@ -226,8 +229,8 @@ fun MapLibreCampusView(
     }
 
     // 数据 → 覆盖层
-    LaunchedEffect(places, selectedId, alwaysShowLabels, showBadges, dark, paused, host) {
-        host?.overlay?.setData(places, selectedId, alwaysShowLabels, showBadges, dark)
+    LaunchedEffect(places, allPlaces, selectedId, alwaysShowLabels, showBadges, dark, paused, host) {
+        host?.overlay?.setData(places, selectedId, alwaysShowLabels, showBadges, dark, lookupPlaces = allPlaces)
         host?.overlay?.setPaused(paused)
     }
     LaunchedEffect(bottomInsetDp, host) {
@@ -257,12 +260,14 @@ fun MapLibreCampusView(
     val currentMode by rememberUpdatedState(viewMode)
     var lastMode by remember { mutableStateOf<HomeMapViewMode?>(null) }
     var lastCampus by remember { mutableStateOf<String?>(null) }
+    var lastResetSeq by remember { mutableIntStateOf(0) }
     LaunchedEffect(styleLoaded, currentMode, readySeq) {
         if (!styleLoaded) return@LaunchedEffect
         val m = map ?: return@LaunchedEffect
         if (lastMode == null) {
             lastMode = currentMode
             lastCampus = campusId
+            lastResetSeq = resetSeq
             resetToOverview(m, currentMode, bottomInsetDp, density, campusId, bounds, animated = false)
             return@LaunchedEffect
         }
@@ -277,12 +282,6 @@ fun MapLibreCampusView(
                     .zoom(pos.zoom)
                     .tilt(cam.pitch)
                     .bearing(cam.bearing)
-                    .padding(
-                        0.0,
-                        44.0 * density,
-                        0.0,
-                        safePadBottom(bottomInsetDp * density, m, 0.62f) + 24.0 * density,
-                    )
                     .build(),
             ),
             400,
@@ -296,8 +295,11 @@ fun MapLibreCampusView(
     LaunchedEffect(styleLoaded, resetSeq, campusId, readySeq) {
         if (!styleLoaded) return@LaunchedEffect
         val m = map ?: return@LaunchedEffect
-        if (resetSeq == 0 && lastCampus == campusId) return@LaunchedEffect
-        val animated = resetSeq != 0
+        val resetChanged = resetSeq != lastResetSeq
+        val campusChanged = lastCampus != campusId
+        if (!resetChanged && !campusChanged) return@LaunchedEffect
+        val animated = resetChanged && !campusChanged
+        lastResetSeq = resetSeq
         lastCampus = campusId
         resetToOverview(m, currentMode, bottomInsetDp, density, campusId, bounds, animated)
     }
@@ -306,7 +308,7 @@ fun MapLibreCampusView(
     LaunchedEffect(styleLoaded, selectedId, readySeq) {
         if (!styleLoaded) return@LaunchedEffect
         val m = map ?: return@LaunchedEffect
-        val place = latestPlaces.firstOrNull { it.id == selectedId } ?: return@LaunchedEffect
+        val place = latestAllPlaces.firstOrNull { it.id == selectedId } ?: return@LaunchedEffect
         val h = m.height.toFloat().takeIf { it > 0f } ?: 720f * density
         val safe = min(max(0f, bottomInsetDp * density), floor(h * 0.65f))
         val mode = currentMode

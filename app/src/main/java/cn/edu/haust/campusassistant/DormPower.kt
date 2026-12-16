@@ -1,5 +1,6 @@
 package cn.edu.haust.campusassistant
 
+import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,7 +59,7 @@ internal object DormPowerFormat {
 
     fun options(body: String): List<RoomOption> {
         val response = decode(body).jsonObject
-        if (response.str("RetCode") == "N") throw PowerLoginRequired()
+        if (response.str("RetCode") == "N" || response.str("code") == "2000") throw PowerLoginRequired()
         check(response["IsSuccess"]?.jsonPrimitive?.booleanOrNull == true) { "宿舍选项读取失败，请重试" }
         return response.array("Content").mapNotNull {
             val id = it.str("value").ifBlank { it.str("id") }
@@ -69,7 +70,7 @@ internal object DormPowerFormat {
 
     fun reading(body: String, room: PowerRoom, now: Long): DormPowerReading {
         val response = decode(body).jsonObject
-        if (response.str("RetCode") == "N") throw PowerLoginRequired()
+        if (response.str("RetCode") == "N" || response.str("code") == "2000") throw PowerLoginRequired()
         check(response.str("RetCode") == "T") { "宿舍电费查询失败，请重试" }
         val content = response["Content"] as? JsonObject
         check(content != null && content["Succ"]?.jsonPrimitive?.booleanOrNull != false) { "暂未查询到该房间的电量" }
@@ -83,6 +84,7 @@ class DormPowerRepository(
     private val http: CampusHttpClient,
     private val vault: Vault,
     private val snapshots: Snapshots,
+    private val casTokenAuth: CasTokenAuth? = null,
 ) {
     private val refreshes = RefreshQueue()
     private val transport = Mutex()
@@ -130,6 +132,18 @@ class DormPowerRepository(
 
     suspend fun sessionChanged() { transport.withLock { csrf = "" }; refresh() }
 
+    suspend fun clearCache() = withContext(Dispatchers.IO) {
+        transport.withLock { csrf = "" }
+        snapshots.remove(DORM_READING_CACHE)
+        val room = _state.value.room
+        _state.value = if (room != null) DormPowerState(room = room) else DormPowerState()
+    }
+
+    suspend fun clearAll() = withContext(Dispatchers.IO) {
+        transport.withLock { csrf = "" }
+        unlink()
+    }
+
     suspend fun refresh() = withContext(Dispatchers.IO) {
         val room = _state.value.room ?: return@withContext
         refreshes.run(room.key) {
@@ -164,6 +178,14 @@ class DormPowerRepository(
     }
 
     private suspend fun post(path: String, body: JsonObject): String = transport.withLock {
+        fun isCwpayReady(response: CampusHttpResponse): Boolean {
+            val url = response.finalUrl.toHttpUrlOrNull() ?: return false
+            return url.host == "cwpay.haust.edu.cn" &&
+                response.status in 200..299 &&
+                !url.encodedPath.contains("CasLogin", true) &&
+                !url.encodedPath.contains("login", true) &&
+                !(response.body.trimStart().startsWith("<") && response.body.contains("统一身份认证"))
+        }
         fun requireSession(response: CampusHttpResponse) {
             val url = response.finalUrl.toHttpUrlOrNull()
             if (url?.host != "cwpay.haust.edu.cn" || response.status in setOf(401, 403) ||
@@ -183,14 +205,25 @@ class DormPowerRepository(
             val response = http.postJson(DORM_ORIGIN + path, body.toString(), mapOf("Referer" to DORM_REFERER, "x-csrfToken" to csrf))
             requireSession(response)
             val portal = runCatching { DormPowerFormat.decode(response.body) as? JsonObject }.getOrNull()
-            if (portal?.str("RetCode") == "N") throw PowerLoginRequired()
+            if (portal?.str("RetCode") == "N" || portal?.str("code") == "2000") throw PowerLoginRequired()
             return response.body
+        }
+        suspend fun ensureCwpaySession(): Boolean {
+            val direct = runCatching { http.get(DORM_REFERER) }.getOrNull()
+            if (direct != null && isCwpayReady(direct)) return true
+            val tok = casTokenAuth?.fetchIdToken() as? CasTokenResult.Success ?: return false
+            val serviceUrl = URLEncoder.encode("$DORM_ORIGIN/xysf/CasLogin.aspx", "UTF-8")
+            val ssoUrl = "https://cas.haust.edu.cn/cas/login?service=$serviceUrl"
+            val ssoResp = runCatching { http.get(ssoUrl, mapOf("X-Id-Token" to tok.token), timeoutMs = 15_000L) }.getOrNull()
+            if (ssoResp != null && isCwpayReady(ssoResp)) return true
+            val verify = runCatching { http.get(DORM_REFERER) }.getOrNull()
+            return verify != null && isCwpayReady(verify)
         }
         try {
             callOnce()
         } catch (_: PowerLoginRequired) {
             csrf = ""
-            requireSession(http.get(DORM_REFERER))
+            if (!ensureCwpaySession()) throw PowerLoginRequired()
             callOnce()
         }
     }

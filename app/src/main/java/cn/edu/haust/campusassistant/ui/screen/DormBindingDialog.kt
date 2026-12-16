@@ -27,6 +27,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.edu.haust.campusassistant.AirconAuthRequired
+import cn.edu.haust.campusassistant.AirconElectricityRepository
+import cn.edu.haust.campusassistant.AirconRoom
 import cn.edu.haust.campusassistant.DormPowerRepository
 import cn.edu.haust.campusassistant.PowerLoginRequired
 import cn.edu.haust.campusassistant.PowerRoom
@@ -46,6 +49,194 @@ internal fun openCampusCompanion(context: Context) {
     val open = context.packageManager.getLaunchIntentForPackage("com.lantu.MobileCampus.haust")
     if (open == null) Toast.makeText(context, "未检测到「我i科大」，请先安装后重试", Toast.LENGTH_SHORT).show()
     else runCatching { context.startActivity(open) }
+}
+
+@Composable
+internal fun AirconBindingDialog(
+    repository: AirconElectricityRepository,
+    loginEpoch: Int,
+    onLogin: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val dark = LocalIsDark.current
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val scope = rememberCoroutineScope()
+    val current by repository.state.collectAsState()
+    val area = remember(current.room) { RoomOption(current.room?.areaId ?: "1", current.room?.campus ?: "河南科技大学") }
+    var building by remember(current.room) {
+        mutableStateOf(
+            current.room?.takeIf { it.buildId.isNotBlank() }?.let { RoomOption(it.buildId, it.buildName) },
+        )
+    }
+    var level by remember(current.room) {
+        mutableStateOf(
+            current.room?.takeIf { it.levelId.isNotBlank() }?.let { RoomOption(it.levelId, it.levelId) },
+        )
+    }
+    var room by remember(current.room) {
+        mutableStateOf(
+            current.room?.takeIf { it.roomVerify.isNotBlank() }?.let { RoomOption(it.roomVerify, it.roomName) },
+        )
+    }
+    var revision by remember { mutableIntStateOf(0) }
+    var saving by remember { mutableStateOf(false) }
+    var saveIssue by remember { mutableStateOf("") }
+
+    suspend fun fetch(stage: String, bId: String = "", lId: String = ""): BindingOptions =
+        try { BindingOptions(repository.listRooms(stage, area.id, bId, lId), busy = false) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (e: Exception) { BindingOptions(busy = false, auth = e is AirconAuthRequired, error = e.message) }
+
+    val buildings by produceState(BindingOptions(), revision, loginEpoch) { value = fetch("buildings") }
+    val selectedBuilding = buildings.items.firstOrNull { it.id == building?.id }
+    val levels by produceState(BindingOptions(), Triple(revision, loginEpoch, selectedBuilding?.id)) {
+        val b = selectedBuilding
+        value = if (b == null) BindingOptions(busy = false) else fetch("levels", bId = b.id)
+    }
+    val selectedLevel = levels.items.firstOrNull { it.id == level?.id }
+        ?: levels.items.singleOrNull()
+    val rooms by produceState(BindingOptions(), listOf(revision, loginEpoch, selectedBuilding?.id, selectedLevel?.id)) {
+        val b = selectedBuilding
+        val l = selectedLevel
+        value = if (b == null || l == null) BindingOptions(busy = false) else fetch("rooms", bId = b.id, lId = l.id)
+    }
+    val selectedRoom = rooms.items.firstOrNull { it.id == room?.id }
+    val problem = listOf(buildings, levels, rooms).firstOrNull { it.error != null }
+    val auth = problem?.auth == true || current.authNeeded
+
+    CCModal(
+        title = if (current.room == null) "绑定宿舍" else "更改绑定宿舍",
+        subtitle = "仅用于查询空调剩余电量；绑定后可在首页查看",
+        onClose = onDismiss,
+    ) { requestDismiss ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            RoomPicker(
+                label = "校区／园区",
+                options = BindingOptions(listOf(area), busy = false),
+                picked = area,
+                enabled = false,
+                select = {},
+            )
+            RoomPicker("楼栋", buildings, selectedBuilding) { building = it; level = null; room = null }
+            RoomPicker(
+                label = "楼层",
+                options = levels,
+                picked = selectedLevel,
+                enabled = !saving && levels.items.size > 1,
+            ) { level = it; room = null }
+            RoomPicker("房间", rooms, selectedRoom) { room = it }
+            problem?.error?.let {
+                Text(it, color = CCColor.HueRose, fontSize = 12.5.sp)
+            }
+            if (auth) {
+                CCGlassButton(
+                    onClick = { onLogin() },
+                    variant = CCGlassVariant.Secondary,
+                    size = CCGlassSize.Sm,
+                    text = "登录教务并保存密码",
+                    block = true,
+                )
+            } else if (problem != null) {
+                CCGlassButton(
+                    onClick = { revision++ },
+                    variant = CCGlassVariant.Secondary,
+                    size = CCGlassSize.Sm,
+                    text = "重新加载",
+                    block = true,
+                )
+            }
+            if (saveIssue.isNotBlank()) {
+                Text(saveIssue, color = CCColor.HueRose, fontSize = 12.5.sp)
+            }
+            current.room?.let { bound ->
+                Text("当前绑定：${bound.roomName.ifBlank { bound.label }}", color = grey, fontSize = 12.5.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CCGlassButton(
+                        onClick = { scope.launch { repository.refresh() } },
+                        variant = CCGlassVariant.Secondary,
+                        size = CCGlassSize.Sm,
+                        text = "刷新电量",
+                        modifier = Modifier.weight(1f),
+                    )
+                    CCGlassButton(
+                        onClick = {
+                            scope.launch {
+                                repository.unlink()
+                                building = null; level = null; room = null
+                            }
+                        },
+                        variant = CCGlassVariant.Danger,
+                        size = CCGlassSize.Sm,
+                        text = "解除绑定",
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            CCGlassButton(
+                onClick = { openCampusCompanion(context) },
+                variant = CCGlassVariant.Clear,
+                size = CCGlassSize.Sm,
+                text = "打开「我i科大」充值电费",
+                block = true,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CCGlassButton(
+                    onClick = { requestDismiss() },
+                    variant = CCGlassVariant.Secondary,
+                    size = CCGlassSize.Md,
+                    text = "取消",
+                    modifier = Modifier.weight(1f),
+                )
+                CCGlassButton(
+                    onClick = {
+                        val b = selectedBuilding ?: return@CCGlassButton
+                        val l = selectedLevel ?: return@CCGlassButton
+                        val r = selectedRoom ?: return@CCGlassButton
+                        val nextRoom = AirconRoom(
+                            campus = area.name,
+                            areaId = area.id,
+                            buildId = b.id,
+                            buildName = b.name,
+                            levelId = l.id,
+                            roomVerify = r.id,
+                            roomName = r.name,
+                        )
+                        scope.launch {
+                            saving = true
+                            saveIssue = ""
+                            try {
+                                repository.bind(nextRoom)
+                                requestDismiss()
+                            } catch (_: Exception) {
+                                saveIssue = "宿舍未保存，请重试。"
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
+                    variant = CCGlassVariant.Primary,
+                    size = CCGlassSize.Md,
+                    text = if (saving) "保存中…" else "保存宿舍",
+                    pending = saving,
+                    enabled = !saving && !buildings.busy && !levels.busy && !rooms.busy &&
+                        selectedBuilding != null && selectedLevel != null && selectedRoom != null,
+                    modifier = Modifier.weight(1.4f),
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -237,7 +428,13 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
 }
 
 @Composable
-private fun RoomPicker(label: String, options: BindingOptions, picked: RoomOption?, select: (RoomOption) -> Unit) {
+private fun RoomPicker(
+    label: String,
+    options: BindingOptions,
+    picked: RoomOption?,
+    enabled: Boolean = options.items.isNotEmpty(),
+    select: (RoomOption) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     val dark = LocalIsDark.current
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
@@ -249,7 +446,7 @@ private fun RoomPicker(label: String, options: BindingOptions, picked: RoomOptio
                 variant = CCGlassVariant.Secondary,
                 size = CCGlassSize.Md,
                 block = true,
-                enabled = options.items.isNotEmpty(),
+                enabled = enabled && options.items.isNotEmpty(),
                 text = picked?.name ?: if (options.busy) "正在加载…" else "选择$label",
             )
             DropdownMenu(open, { open = false }, Modifier.heightIn(max = 260.dp)) {

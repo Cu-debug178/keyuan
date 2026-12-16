@@ -554,7 +554,7 @@ private fun SelectedPlaceCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = place.badge.ifBlank { HomeMapAdapter.badgeOf(place.category) },
+                            text = place.categoryLabel.ifBlank { place.badge }.ifBlank { HomeMapAdapter.badgeOf(place.category) },
                             color = iris,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,

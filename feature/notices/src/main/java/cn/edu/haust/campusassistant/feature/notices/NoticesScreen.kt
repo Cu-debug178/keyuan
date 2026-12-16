@@ -1111,7 +1111,7 @@ private fun CollegeTile(
 // ─────────────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun NoticeDetailDialog(
+fun NoticeDetailDialog(
     item: NoticeItem,
     loadBody: suspend (NoticeItem) -> NoticeBodyResult,
     loadImage: suspend (String, String?) -> ByteArray?,

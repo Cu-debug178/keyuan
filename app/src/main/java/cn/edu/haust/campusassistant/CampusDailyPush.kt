@@ -74,18 +74,38 @@ internal object CampusDailyPush {
         if (!settings.enabled || !settings.power || state.refreshing || state.error != null) return false
         val reading = state.reading ?: return false
         val room = state.room ?: return false
-        if (now - reading.syncedAt !in 0L..15 * 60_000L) return false
+        return notifyLowPower(context, "power:" + room.key, "宿舍照明电费", reading.title, reading.remaining, reading.syncedAt, settings, now)
+    }
+
+    @Synchronized
+    fun checkAirconPower(context: Context, state: AirconState, settings: PushPrefs, now: Long = System.currentTimeMillis()): Boolean {
+        if (!settings.enabled || !settings.power || state.refreshing || state.error != null) return false
+        val reading = state.reading ?: return false
+        val room = state.room ?: return false
+        return notifyLowPower(context, "aircon:" + room.roomVerify, "宿舍空调电费", room.label, reading.remainingKwh, reading.syncedAt, settings, now)
+    }
+
+    private fun notifyLowPower(
+        context: Context,
+        key: String,
+        kindLabel: String,
+        title: String,
+        remaining: Double,
+        syncedAt: Long,
+        settings: PushPrefs,
+        now: Long,
+    ): Boolean {
+        if (now - syncedAt !in 0L..15 * 60_000L) return false
         val storage = context.getSharedPreferences("campus-daily-push", Context.MODE_PRIVATE)
-        val key = "power:" + room.key
-        if (reading.remaining >= settings.powerThresholdKwh) {
+        if (remaining >= settings.powerThresholdKwh) {
             storage.edit().remove(key).apply()
             return false
         }
-        if (!shouldNotifyPower(reading.remaining, settings.powerThresholdKwh, now, storage.getLong(key, 0L))) return false
+        if (!shouldNotifyPower(remaining, settings.powerThresholdKwh, now, storage.getLong(key, 0L))) return false
         val text = String.format(Locale.CHINA, "%s 当前剩余 %.1f 度，已低于 %d 度预警线，请及时充值",
-            reading.title, reading.remaining, settings.powerThresholdKwh)
+            title, remaining, settings.powerThresholdKwh)
         val sent = PushRuntime.showNotification(context, PushSchedule.stablePushId(key),
-            PushSchedule.CHANNEL_POWER, "低电量预警 · 宿舍照明电费", text, PushSchedule.ROUTE_HOME)
+            PushSchedule.CHANNEL_POWER, "低电量预警 · $kindLabel", text, PushSchedule.ROUTE_HOME)
         if (sent) storage.edit().putLong(key, now).apply()
         return sent
     }
@@ -102,8 +122,11 @@ class CampusDailyPushWorker(context: Context, params: WorkerParameters) : Corout
                 if (settings.enabled && settings.power) {
                     app.study.loadCache()
                     app.dormPower.restore()
+                    app.aircon.restore()
                     app.dormPower.refresh()
+                    app.aircon.refresh()
                     CampusDailyPush.checkPower(app, app.dormPower.state.value, settings)
+                    CampusDailyPush.checkAirconPower(app, app.aircon.state.value, settings)
                 }
             }
             Result.success()

@@ -230,6 +230,7 @@ object CampusMapData {
         "express" -> "快递站点"
         "gate" -> "校门出入口"
         "admin" -> "会议 / 行政"
+        "other" -> "其他设施"
         else -> "校园"
     }
 

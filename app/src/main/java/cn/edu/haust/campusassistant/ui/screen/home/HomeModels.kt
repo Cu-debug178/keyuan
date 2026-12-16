@@ -305,6 +305,7 @@ data class HomeMapPlace(
     val center: Pair<Double, Double>?,
     val approximate: Boolean = false,
     val chargerKey: String = "",
+    val categoryLabel: String = "",
 )
 
 /**

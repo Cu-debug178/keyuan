@@ -17,10 +17,12 @@ internal data class HomeSnapshot(
     val noticeAt: Long = 0,
     val cardAt: Long = 0,
     val dormAt: Long = 0,
+    val airconAt: Long = 0,
     val noticeSchools: String = "",
 ) {
     fun encode(): String = buildJsonObject {
         put("academic", academicAt); put("notices", noticeAt); put("card", cardAt); put("dorm", dormAt)
+        put("aircon", airconAt)
         put("noticeSchools", noticeSchools)
     }.toString()
 
@@ -33,8 +35,14 @@ internal data class HomeSnapshot(
         fun decode(raw: String?): HomeSnapshot = runCatching {
             val obj = Json.parseToJsonElement(raw.orEmpty()).jsonObject
             fun at(name: String) = obj[name]?.jsonPrimitive?.longOrNull ?: 0L
-            HomeSnapshot(at("academic"), at("notices"), at("card"), at("dorm"),
-                obj["noticeSchools"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            HomeSnapshot(
+                at("academic"),
+                at("notices"),
+                at("card"),
+                at("dorm"),
+                at("aircon"),
+                obj["noticeSchools"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            )
         }.getOrDefault(HomeSnapshot())
     }
 }
@@ -42,6 +50,10 @@ internal data class HomeSnapshot(
 internal class HomeRefresh(private val app: Campus) {
     private val run = RefreshQueue()
     private val restored = AtomicBoolean(false)
+
+    suspend fun clearCache() = withContext(Dispatchers.IO) {
+        app.db.remove(KEY)
+    }
 
     suspend fun restore() = run.run("restore") { restoreSources() }
 
@@ -52,6 +64,7 @@ internal class HomeRefresh(private val app: Campus) {
             launch { app.notices.loadCached() }
             launch { app.card.loadCached() }
             launch { app.dormPower.restore() }
+            launch { app.aircon.restore() }
             launch { app.chargeStore.restoreSnapshot() }
         }
         restored.set(true)
@@ -76,17 +89,20 @@ internal class HomeRefresh(private val app: Campus) {
                     }
                     if (school && (force || state.stale(state.cardAt, now))) launch { app.card.refresh() }
                     if (force || state.stale(state.dormAt, now)) launch { app.dormPower.refresh() }
+                    if (school && (force || state.stale(state.airconAt, now))) launch { app.aircon.refresh() }
                     if (!settings.demoMode) launch { app.study.refreshChaoxingIfStale(force = force) }
                 }
                 val study = app.study.state.value
                 val notices = app.notices.state.value
                 val card = app.card.state.value.info
                 val dorm = app.dormPower.state.value.reading
+                val aircon = app.aircon.state.value.reading
                 app.db.save(KEY, HomeSnapshot(
                     academicAt = minOf(study.courses.fetchedAt, study.exams.fetchedAt).coerceAtLeast(state.academicAt),
                     noticeAt = maxOf(notices.lastSyncedAt, state.noticeAt),
                     cardAt = card?.fetchedAt ?: 0L,
                     dormAt = dorm?.syncedAt ?: 0L,
+                    airconAt = aircon?.syncedAt ?: 0L,
                     noticeSchools = if (notices.lastSyncedAt > state.noticeAt) selected else state.noticeSchools,
                 ).encode())
             }
