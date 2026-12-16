@@ -1,6 +1,7 @@
 package cn.edu.haust.campusassistant.ui.screen.home
 
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.EaseInOutSine
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -215,17 +216,22 @@ private fun HomeDatePill(
     modifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
-    val show by animateFloatAsState(
+    val showAlpha by animateFloatAsState(
         targetValue = if (hidden) 0f else 1f,
         animationSpec = tween(durationMillis = CCMotion.FAST_MS),
-        label = "date-pill-hide",
+        label = "date-pill-alpha",
+    )
+    val showShift by animateFloatAsState(
+        targetValue = if (hidden) 0f else 1f,
+        animationSpec = tween(durationMillis = 240, easing = SpringEasing),
+        label = "date-pill-shift",
     )
     Row(
         modifier = modifier
             // `is-hidden`：opacity 0 + translate3d(-10px,0,0)
             .graphicsLayer {
-                alpha = show
-                translationX = -DatePillHideShift.toPx() * (1f - show)
+                alpha = showAlpha
+                translationX = -DatePillHideShift.toPx() * (1f - showShift)
             }
             .height(DatePillHeight)
             .then(
@@ -318,12 +324,30 @@ private fun HomeMorphSearch(
         ),
         label = "morph-width",
     )
-    val closeProgress by animateFloatAsState(
+    val inputAlpha by animateFloatAsState(
+        targetValue = if (open) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (animateContent) CCMotion.FAST_MS else 0,
+            delayMillis = if (animateContent && open) 70 else 0,
+        ),
+        label = "morph-input-alpha",
+    )
+    val closeAlpha by animateFloatAsState(
         targetValue = if (open) 1f else 0f,
         animationSpec = tween(
             durationMillis = if (animateContent) CCMotion.CLOSE_FADE_MS else 0,
+            delayMillis = if (animateContent && open) 80 else 0,
         ),
-        label = "morph-close",
+        label = "morph-close-alpha",
+    )
+    val closeScaleProgress by animateFloatAsState(
+        targetValue = if (open) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (animateContent) 220 else 0,
+            delayMillis = if (animateContent && open) 60 else 0,
+            easing = SpringEasing,
+        ),
+        label = "morph-close-scale",
     )
 
     // 源码 `openSearch` 里 `setTimeout(focus, 140)`；关闭时 blur
@@ -389,6 +413,7 @@ private fun HomeMorphSearch(
                 modifier = Modifier
                     .weight(1f)
                     .widthIn(min = 0.dp)
+                    .graphicsLayer { alpha = inputAlpha }
                     .focusRequester(focusRequester)
                     .onPreviewKeyEvent { event ->
                         if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
@@ -425,8 +450,8 @@ private fun HomeMorphSearch(
                     .padding(end = MorphCloseMarginEnd)
                     .size(MorphCloseSize)
                     .graphicsLayer {
-                        alpha = closeProgress
-                        val s = lerpFloat(MorphCloseIdleScale, 1f, closeProgress)
+                        alpha = closeAlpha
+                        val s = lerpFloat(MorphCloseIdleScale, 1f, closeScaleProgress)
                         scaleX = s
                         scaleY = s
                     }
@@ -518,6 +543,7 @@ private fun HomeSearchResults(
                     text = item.name,
                     color = if (dark) CCDarkColor.Ink else CCColor.Ink,
                     fontSize = CCFontSize.TopBarSearchRow,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -734,7 +760,8 @@ private fun HomeFocusPill(focus: HomeFocus, onClick: () -> Unit) {
 @Composable
 private fun HomeExamPill(exam: HomeExam, onClick: () -> Unit) {
     val dark = LocalIsDark.current
-    val urgent = exam.daysLeft <= 14
+    val days = exam.daysLeft
+    val urgent = days != null && days <= 14
     Row(
         modifier = Modifier
             .heightIn(min = LeftPillMinHeight)
@@ -778,8 +805,9 @@ private fun HomeExamPill(exam: HomeExam, onClick: () -> Unit) {
         FpBadge(
             // `days == null ? '待定' : days <= 0 ? '今天' : `${days}天``（Home.tsx:779）
             text = when {
-                exam.daysLeft <= 0 -> "今天"
-                else -> "${exam.daysLeft}天"
+                days == null -> "待定"
+                days <= 0 -> "今天"
+                else -> "${days}天"
             },
             bg = if (urgent) CCColor.FpBadgeRose else CCColor.FpBadgeApricotBg,
             fg = if (urgent) Color.White else CCColor.FpBadgeApricotFg,
@@ -935,6 +963,12 @@ private fun HomeMapActions(
                             .align(Alignment.TopEnd)
                             .offset(x = 4.dp, y = (-3).dp)
                             .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
+                            .shadow(
+                                elevation = 3.dp,
+                                shape = RoundedCornerShape(CCRadius.Full),
+                                ambientColor = CCColor.NoticesDotShadow,
+                                spotColor = CCColor.NoticesDotShadow,
+                            )
                             .clip(RoundedCornerShape(CCRadius.Full))
                             .background(CCColor.NoticesDot)
                             .padding(horizontal = 4.dp),
@@ -988,7 +1022,7 @@ private fun HomeMapActions(
             ) {
                 Text(
                     text = campusLabel,
-                    color = if (dark) CCDarkColor.Iris else CCColor.Iris,
+                    color = if (dark) CCDarkColor.Ink else CCColor.Ink,
                     fontSize = CCFontSize.Micro,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -1082,7 +1116,7 @@ private fun rememberPulseAlpha(active: Boolean): State<Float> {
         targetValue = 0.35f,
         animationSpec = infiniteRepeatable(
             // 0.9s 完整往返 = 单向 450ms
-            animation = tween(durationMillis = 450, easing = LinearEasing),
+            animation = tween(durationMillis = 450, easing = EaseInOutSine),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "locate-alpha",

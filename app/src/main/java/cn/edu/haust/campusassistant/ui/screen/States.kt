@@ -1,10 +1,5 @@
 package cn.edu.haust.campusassistant.ui.screen
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -27,6 +21,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.edu.haust.campusassistant.core.design.component.CCShimmerBox
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
@@ -36,41 +31,18 @@ import cn.edu.haust.campusassistant.core.design.token.CCSpace
 import cn.edu.haust.campusassistant.ui.state.EmptyReason
 import cn.edu.haust.campusassistant.ui.state.ErrorReason
 
-/**
- * 加载骨架 —— 契约 §5.1 要求「占位高度与加载后一致」，否则首帧会跳。
- *
- * kexiaomiao 的骨架实现（`app.css:1685-1696`）：
- * ```
- * .skel-focus { height: 152px; border-radius: 24px; }
- * .skel-tile  { height: 116px; }
- * ```
- * 这里按真实列表节奏铺：焦点卡 152dp + 5 张行卡。
- */
 @Composable
 fun LoadingSkeleton() {
     val dark = LocalIsDark.current
-    val shimmer = rememberInfiniteTransition(label = "skeleton")
-    val alpha by shimmer.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.75f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
-        label = "skeleton-alpha",
-    )
-    val blockColor = if (dark) CCDarkColor.Chip else CCColor.Chip
-
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = CCSpace.Side),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
     ) {
-        // 焦点卡占位：与 FocusCard 同高（20dp 圆角、152dp 高，取自 .skel-focus）
-        Box(
+        CCShimmerBox(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(152.dp)
-                .clip(RoundedCornerShape(CCRadius.Card))
-                .background(blockColor.copy(alpha = alpha * 0.6f)),
+                .height(152.dp),
+            shape = RoundedCornerShape(CCRadius.Card),
         )
         Spacer(Modifier.height(4.dp))
         repeat(5) {
@@ -82,20 +54,18 @@ fun LoadingSkeleton() {
                     .background(if (dark) CCDarkColor.Card else CCColor.Card),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Box(
-                        Modifier
+                    CCShimmerBox(
+                        modifier = Modifier
                             .fillMaxWidth(0.45f)
-                            .height(16.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(blockColor.copy(alpha = alpha)),
+                            .height(16.dp),
+                        shape = RoundedCornerShape(4.dp),
                     )
                     Spacer(Modifier.height(8.dp))
-                    Box(
-                        Modifier
+                    CCShimmerBox(
+                        modifier = Modifier
                             .fillMaxWidth(0.7f)
-                            .height(12.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(blockColor.copy(alpha = alpha * 0.8f)),
+                            .height(12.dp),
+                        shape = RoundedCornerShape(4.dp),
                     )
                 }
             }

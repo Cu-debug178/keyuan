@@ -1,9 +1,17 @@
 package cn.edu.haust.campusassistant.ui.screen.home
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,24 +19,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import cn.edu.haust.campusassistant.core.design.component.CCCard
 import cn.edu.haust.campusassistant.core.design.component.CCSectionRow
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
 import cn.edu.haust.campusassistant.core.design.token.CCColor
@@ -38,6 +50,8 @@ import cn.edu.haust.campusassistant.core.design.token.CCFontSize
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
+import java.util.Locale
+import kotlin.math.abs
 
 /**
  * 校园服务区 —— 对应 `Home.tsx:1351-1584`，**唯一接我们真实数据的一段**。
@@ -198,6 +212,7 @@ fun HomeServices(
  * - **已绑定无读数**：`.power-state` 提示刷新重试
  * - **未绑定**：`.power-cta` 引导绑定
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PowerCard(
     powerTab: HomePowerTab,
@@ -210,63 +225,55 @@ private fun PowerCard(
     onBind: () -> Unit,
 ) {
     val dark = LocalIsDark.current
-    val isDorm = powerTab == HomePowerTab.DORM
+    val haptics = LocalHaptics.current
+    val isDorm = hasDormSupport && powerTab == HomePowerTab.DORM
     val reading = if (isDorm) dorm else aircon
-    // 低电量阈值 30 度（`Home.tsx:74` 的 `LOW_KWH`，`remainingKwh <= 30`）
+    val airconLow = aircon != null && aircon.value <= 30.0
+    val dormLow = dorm != null && dorm.value <= 30.0
     val low = reading != null && reading.value <= 30.0
 
-    // ── `.power.low` 的整卡配色（`1f4291d:app.css:198-214`）────────────────
-    // gallery/06-campus-services.png 里空调卡（26.5 度 <= 30）就是这张橙红渐变卡：
-    //   background: linear-gradient(140deg, var(--warn-from), var(--warn-to))
-    //   color: #fff（继承到 .power-title / .power-main / .power-foot）
-    //   .power-flag { background: rgba(0,0,0,.2) }
-    // HEAD 的 `app.css:185` 把 `.power.low` 简化成白卡了；验收基准是 gallery，
-    // 所以这里按 1f4291d 那一版实现，令牌登记在 Tokens.kt §9d。
-    val isGradient = low
-    val onCard = if (isGradient) Color.White else if (dark) CCDarkColor.Ink else CCColor.Ink
-    val onCardSecondary = if (isGradient) {
-        Color.White.copy(alpha = 0.92f)
-    } else if (dark) CCDarkColor.Grey else CCColor.Grey
-
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val faint = if (dark) CCDarkColor.Faint else CCColor.Faint
+    val cardBg = if (dark) CCDarkColor.Card else CCColor.Card
     val cardShape = RoundedCornerShape(CCRadius.Card)
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .then(
-                if (isGradient) {
-                    // `box-shadow: 0 10px 28px color-mix(in srgb, var(--warn-from) 28%, transparent)`
-                    Modifier.shadow(
-                        elevation = 10.dp,
-                        shape = cardShape,
-                        ambientColor = CCColor.WarnTint.copy(alpha = 0.28f),
-                        spotColor = CCColor.WarnTint.copy(alpha = 0.28f),
-                    )
-                } else if (dark) {
-                    Modifier
-                } else {
-                    Modifier.shadow(
-                        elevation = CCShadow.CardElevation,
-                        shape = cardShape,
-                        ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
-                        spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
-                    )
-                }
+                if (dark) Modifier else Modifier.shadow(
+                    elevation = CCShadow.CardElevation,
+                    shape = cardShape,
+                    ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                    spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                )
             )
             .clip(cardShape)
-            .background(
-                if (isGradient) {
-                    // `linear-gradient(140deg, var(--warn-from), var(--warn-to))`
-                    // 140deg 在 CSS 里约等于「左上 → 右下偏下」；Compose 用默认的
-                    // 从上到下的线性渐变再叠加 30° 的横向偏移已经很接近，这里直接用
-                    // 对角端点（0,0）→（1,1），与 CSS 的视觉走向一致。
-                    Brush.linearGradient(
-                        colors = listOf(CCColor.WarnFrom, CCColor.WarnTo),
-                    )
-                } else if (dark) {
-                    Brush.linearGradient(listOf(CCDarkColor.Card, CCDarkColor.Card))
-                } else {
-                    Brush.linearGradient(listOf(CCColor.Card, CCColor.Card))
-                }
+            .background(cardBg)
+            .then(
+                if (hasDormSupport) {
+                    Modifier.pointerInput(isDorm) {
+                        val minDx = 44.dp.toPx()
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalX = 0f
+                            var totalY = 0f
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                val delta = change.position - change.previousPosition
+                                totalX += delta.x
+                                totalY += delta.y
+                                if (change.changedToUpIgnoreConsumed() || !change.pressed) break
+                            }
+                            if (abs(totalX) >= minDx && abs(totalX) >= abs(totalY) * 1.3f) {
+                                haptics.light()
+                                onSelectPowerTab(if (isDorm) HomePowerTab.AIRCON else HomePowerTab.DORM)
+                            }
+                        }
+                    }
+                } else Modifier
             )
             .padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 14.dp),
     ) {
@@ -281,15 +288,10 @@ private fun PowerCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (hasDormSupport) {
-                    // `.power-seg`：chip 底胶囊，选中项白底（渐变卡上的取值见
-                    // `1f4291d:app.css:270-282`：底 rgba(255,255,255,.18)，选中白底 + ink 字）
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(CCRadius.Full))
-                            .background(
-                                if (isGradient) Color.White.copy(alpha = 0.18f)
-                                else if (dark) CCDarkColor.Chip else CCColor.Chip
-                            )
+                            .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -298,16 +300,22 @@ private fun PowerCard(
                             icon = CCIcons.Air,
                             active = !isDorm,
                             dark = dark,
-                            onGradient = isGradient,
-                            onClick = { onSelectPowerTab(HomePowerTab.AIRCON) },
+                            showLowDot = isDorm && airconLow,
+                            onClick = {
+                                haptics.light()
+                                onSelectPowerTab(HomePowerTab.AIRCON)
+                            },
                         )
                         PowerSegButton(
                             label = "宿舍",
                             icon = CCIcons.Bolt,
                             active = isDorm,
                             dark = dark,
-                            onGradient = isGradient,
-                            onClick = { onSelectPowerTab(HomePowerTab.DORM) },
+                            showLowDot = !isDorm && dormLow,
+                            onClick = {
+                                haptics.light()
+                                onSelectPowerTab(HomePowerTab.DORM)
+                            },
                         )
                     }
                 } else {
@@ -318,139 +326,200 @@ private fun PowerCard(
                         Icon(
                             imageVector = CCIcons.Air,
                             contentDescription = null,
-                            tint = if (isGradient) Color.White else CCThemeColor.hueTeal,
+                            tint = CCThemeColor.hueTeal,
                             modifier = Modifier.size(17.dp),
                         )
                         Text(
                             text = "空调电量",
-                            color = onCard,
+                            color = ink,
                             fontSize = 14.5.sp,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                // `.power-room`：13sp，渐变卡上 opacity .92
                 Text(
                     text = reading?.room ?: (if (isDorm) dormRoomLabel else null) ?: "未绑定宿舍",
-                    color = onCardSecondary,
+                    color = grey,
                     fontSize = 13.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickablePressable(onClick = onBind),
+                    modifier = Modifier.clickablePressable {
+                        haptics.light()
+                        onBind()
+                    },
                 )
             }
 
-            // ── .power-body ───────────────────────────────────────────
-            if (reading == null) {
-                // `.power-cta`：15sp/600 ink，右箭头 faint
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickablePressable(onClick = onBind)
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = when {
-                            !isDorm -> "在「我i科大」查看空调电量"
-                            dormRoomLabel == null -> "绑定宿舍，随时查看剩余照明电量"
-                            else -> dormPowerHint ?: "已绑定宿舍 · 刷新电量"
-                        },
-                        color = onCard,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = CCIcons.Arrow,
-                        contentDescription = null,
-                        tint = onCardSecondary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-            } else {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    // `.power-main`：gallery 版 64sp/700/−2px 大数字 + 18sp 单位 + 可选 flag
-                    // （`1f4291d:app.css:224-226`；HEAD 已缩到 52/16，按 gallery 还原）
+            // ── .power-body-btn（整卡主体可点）──────────────────────────
+            val boundDorm = isDorm && dormRoomLabel != null
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickablePressable {
+                        haptics.light()
+                        onBind()
+                    },
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (reading != null) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
                             text = formatKwh(reading.value),
-                            color = onCard,
-                            fontSize = 64.sp,
+                            color = ink,
+                            fontSize = 52.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = (-2).sp,
-                            lineHeight = 65.sp,
+                            letterSpacing = (-1.5).sp,
+                            lineHeight = 53.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                         Text(
                             text = reading.unit,
-                            color = onCardSecondary,
-                            fontSize = 18.sp,
+                            color = grey,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(bottom = 8.dp),
+                            modifier = Modifier.padding(bottom = 7.dp),
                         )
                         if (low) {
                             Spacer(Modifier.weight(1f))
-                            // `.power-flag { background: rgba(0,0,0,.2); color: inherit }`
-                            // —— 渐变卡上是**黑半透明**胶囊 + 白字，不是玫瑰浅底
                             Text(
                                 text = "电量偏低",
-                                color = onCard,
+                                color = if (dark) CCDarkColor.HueRose else CCColor.HueRoseText,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .align(Alignment.CenterVertically)
                                     .clip(RoundedCornerShape(CCRadius.Full))
-                                    .background(
-                                        if (isGradient) CCColor.FpBadgeInk
-                                        else if (dark) CCDarkColor.Chip else CCColor.RoseTint
-                                    )
+                                    .background(if (dark) Color(0x2EF2838C) else Color(0x24EC6F78))
                                     .padding(horizontal = 10.dp, vertical = 4.dp),
                             )
                         }
                     }
-                    // `.power-foot`：12.5sp grey，**同一行多个 span**（`Home.tsx:1450-1462`）
-                    //   空调：余额 ¥{balanceYuan} · {electricNote}
-                    //   宿舍：累计已用 {usedKwh} 度 · {dormNote}
-                    // 两个 span 都是 `!= null` / 非空才渲染，缺一个时另一个顶上来。
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        // 空调余额（`Home.tsx:1479`）—— null 时不渲染
-                        reading.balanceYuan?.let { balance ->
+                        FlowRow(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            reading.balanceYuan?.let { balance ->
+                                Text(
+                                    text = "余额 ¥${formatKwh(balance)}",
+                                    color = grey,
+                                    fontSize = 12.5.sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                            reading.usedKwh?.let { used ->
+                                Text(
+                                    text = "累计已用 ${formatKwh(used)} 度",
+                                    color = grey,
+                                    fontSize = 12.5.sp,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                            if (reading.syncText.isNotEmpty()) {
+                                Text(
+                                    text = reading.syncText,
+                                    color = grey,
+                                    fontSize = 12.5.sp,
+                                )
+                            }
+                        }
+                        if (hasDormSupport) {
+                            PowerDots(isDorm = isDorm, ink = ink, faint = faint)
+                        }
+                    }
+                } else if (boundDorm) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
-                                text = "余额 ¥${formatKwh(balance)}",
-                                color = onCardSecondary,
+                                text = dormPowerHint ?: "暂无读数",
+                                color = ink,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                text = "刷新重试，或点此检查宿舍绑定",
+                                color = grey,
                                 fontSize = 12.5.sp,
                             )
                         }
-                        // 宿舍累计已用（`Home.tsx:1451`）—— null 时不渲染
-                        reading.usedKwh?.let { used ->
-                            Text(
-                                text = "累计已用 ${formatKwh(used)} 度",
-                                color = onCardSecondary,
-                                fontSize = 12.5.sp,
-                            )
+                        if (hasDormSupport) {
+                            PowerDots(isDorm = true, ink = ink, faint = faint)
                         }
-                        // 新鲜度 / 失败文案（`electricNote` / `dormNote`）—— 空串时不渲染
-                        if (reading.syncText.isNotEmpty()) {
-                            Text(
-                                text = reading.syncText,
-                                color = onCardSecondary,
-                                fontSize = 12.5.sp,
-                            )
-                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = if (isDorm) "绑定宿舍（乾园/西苑/嘉园/菁园），查看照明电费"
+                            else "在「我i科大」查看空调电量",
+                            color = ink,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Icon(
+                            imageVector = CCIcons.Arrow,
+                            contentDescription = null,
+                            tint = faint,
+                            modifier = Modifier.size(15.dp),
+                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PowerDots(
+    isDorm: Boolean,
+    ink: Color,
+    faint: Color,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        listOf(!isDorm, isDorm).forEach { active ->
+            val w by animateDpAsState(
+                targetValue = if (active) 12.dp else 5.dp,
+                animationSpec = tween(durationMillis = 180),
+                label = "power-dot-w",
+            )
+            val color by animateColorAsState(
+                targetValue = if (active) ink.copy(alpha = 0.75f) else faint.copy(alpha = 0.55f),
+                animationSpec = tween(durationMillis = 180),
+                label = "power-dot-c",
+            )
+            Box(
+                modifier = Modifier
+                    .width(w)
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(CCRadius.Full))
+                    .background(color),
+            )
         }
     }
 }
@@ -461,24 +530,42 @@ private fun PowerSegButton(
     icon: ImageVector,
     active: Boolean,
     dark: Boolean,
-    onGradient: Boolean,
+    showLowDot: Boolean,
     onClick: () -> Unit,
 ) {
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    // 渐变卡上的分段（`1f4291d:app.css:270-282`）：
-    //   底 rgba(255,255,255,.18)，未选中项继承白色，选中项白底 + `--ik-ink` 字
+    val card = if (dark) CCDarkColor.Card else CCColor.Card
+    val bg by animateColorAsState(
+        targetValue = if (active) card else Color.Transparent,
+        animationSpec = tween(durationMillis = 180),
+        label = "seg-bg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (active) CCThemeColor.hueTeal else grey,
+        animationSpec = tween(durationMillis = 180),
+        label = "seg-icon",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (active) ink else grey,
+        animationSpec = tween(durationMillis = 180),
+        label = "seg-text",
+    )
+    val shape = RoundedCornerShape(CCRadius.Full)
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(CCRadius.Full))
             .then(
-                if (active) {
-                    Modifier.background(
-                        if (onGradient) Color.White
-                        else if (dark) CCDarkColor.Card else CCColor.Card
+                if (active && !dark) {
+                    Modifier.shadow(
+                        elevation = 1.dp,
+                        shape = shape,
+                        ambientColor = CCShadow.VioletGrey.copy(alpha = 0.08f),
+                        spotColor = CCShadow.VioletGrey.copy(alpha = 0.08f),
                     )
                 } else Modifier
             )
+            .clip(shape)
+            .background(bg)
             .clickablePressable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -487,31 +574,29 @@ private fun PowerSegButton(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = when {
-                onGradient && active -> CCColor.Ink      // 白底胶囊上必须用深色图标
-                onGradient -> Color.White
-                active -> CCThemeColor.hueTeal
-                else -> grey
-            },
+            tint = iconTint,
             modifier = Modifier.size(13.dp),
         )
         Text(
             text = label,
-            color = when {
-                onGradient && active -> CCColor.Ink
-                onGradient -> Color.White
-                active -> ink
-                else -> grey
-            },
+            color = textColor,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
         )
+        if (showLowDot) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (dark) CCDarkColor.HueRose else CCColor.HueRose),
+            )
+        }
     }
 }
 
-/** 数字格式化：整数不显示小数点，26.5 → "26.5"，100.0 → "100"。 */
+/** 数字格式化：最多保留 2 位小数并去掉末尾多余 0（26.50 → "26.5"，100.00 → "100"）。 */
 private fun formatKwh(v: Double): String =
-    if (v == v.toLong().toDouble()) v.toLong().toString() else String.format("%.1f", v)
+    String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
 
 // ══════════════════════════════════════════════════════════════════════════
 //  tiles
@@ -537,25 +622,45 @@ private fun ChargerTile(
     modifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val tileShape = RoundedCornerShape(CCRadius.Tile)
+    val animatedRatio by animateFloatAsState(
+        targetValue = if (total != null && free != null && total > 0) (free.toFloat() / total).coerceIn(0f, 1f) else 0f,
+        animationSpec = tween(durationMillis = 300),
+        label = "charger-tile-bar",
+    )
 
-    CCCard(modifier = modifier, onClick = onClick) {
+    Box(
+        modifier = modifier
+            .then(
+                if (dark) Modifier else Modifier.shadow(
+                    elevation = CCShadow.CardElevation,
+                    shape = tileShape,
+                    ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                    spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                )
+            )
+            .clip(tileShape)
+            .background(if (dark) CCDarkColor.Card else CCColor.Card)
+            .clickablePressable {
+                haptics.light()
+                onClick()
+            },
+    ) {
         Column(modifier = Modifier.padding(horizontal = 15.dp, vertical = 14.dp)) {
-            // gallery/06-campus-services.png：充电桩图标是**靛蓝浅底 + 靛蓝闪电**。
-            // 参考站 HEAD（Home.tsx:1503）已改成 hue-teal，但 CONTRACT §13.5.2 的
-            // 验收基准是截图，故按截图取值（差异见变更报告 D-04）。
             Box(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(CCRadius.Thumb))
-                    .background(CCColor.HueIrisPale),
+                    .background(CCThemeColor.hueTealTint),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = CCIcons.Bolt,
                     contentDescription = null,
-                    tint = CCColor.HueIrisIcon,
+                    tint = CCThemeColor.hueTeal,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -572,16 +677,17 @@ private fun ChargerTile(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.5).sp,
                         lineHeight = 31.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                     Text(
                         text = " / $total 空闲",
                         color = grey,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(bottom = 3.dp, start = 4.dp),
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                // `.bar`：6dp，chip 底，**绿色**填充（gallery 截图），宽度 = free/total
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -589,13 +695,12 @@ private fun ChargerTile(
                         .clip(RoundedCornerShape(CCRadius.Full))
                         .background(if (dark) CCDarkColor.Chip else CCColor.Chip),
                 ) {
-                    val ratio = if (total > 0) free.toFloat() / total else 0f
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(ratio.coerceIn(0f, 1f))
+                            .fillMaxWidth(animatedRatio)
                             .height(6.dp)
                             .clip(RoundedCornerShape(CCRadius.Full))
-                            .background(CCColor.ChargerBarGreen),
+                            .background(CCThemeColor.hueTeal),
                     )
                 }
             } else {
@@ -606,8 +711,6 @@ private fun ChargerTile(
                 )
             }
 
-            // `.tile-note`：缓存提示（叠加态，不是错误）。
-            // 5f20d80（`Home.tsx:1725-1729`）区分两种来源，本地缓存优先。
             val note = chargerTileNote(localCache, stale)
             if (note != null) {
                 Spacer(Modifier.height(4.dp))
@@ -645,25 +748,40 @@ private fun CardTile(
     modifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val tileShape = RoundedCornerShape(CCRadius.Tile)
 
-    CCCard(modifier = modifier, onClick = onClick) {
+    Box(
+        modifier = modifier
+            .then(
+                if (dark) Modifier else Modifier.shadow(
+                    elevation = CCShadow.CardElevation,
+                    shape = tileShape,
+                    ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                    spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                )
+            )
+            .clip(tileShape)
+            .background(if (dark) CCDarkColor.Card else CCColor.Card)
+            .clickablePressable {
+                haptics.light()
+                onClick()
+            },
+    ) {
         Column(modifier = Modifier.padding(horizontal = 15.dp, vertical = 14.dp)) {
-            // gallery/06-campus-services.png：校园卡图标同样是**靛蓝浅底 + 靛蓝卡形**。
-            // 参考站 HEAD（Home.tsx:1526）是 `tile-icon hue-apricot`（橙黄），与截图不符；
-            // 按 CONTRACT §13.5.2「以 gallery 截图为准」取靛蓝（差异见变更报告 D-04）。
             Box(
                 modifier = Modifier
                     .size(36.dp)
                     .clip(RoundedCornerShape(CCRadius.Thumb))
-                    .background(CCColor.HueIrisPale),
+                    .background(if (dark) Color(0x29F2B45A) else CCColor.HueApricotTint),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = CCIcons.Card,
                     contentDescription = null,
-                    tint = CCColor.HueIrisIcon,
+                    tint = CCThemeColor.hueApricot,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -678,16 +796,16 @@ private fun CardTile(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.5).sp,
                     lineHeight = 31.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    // cardSyncText 在模型里已含「同步于」前缀（见 HomeModels 的 KDoc），这里不再重复拼
                     text = syncText ?: "尚未同步",
                     color = grey,
                     fontSize = 11.5.sp,
                 )
             } else {
-                Text(text = "待同步", color = grey, fontSize = 12.sp)
+                Text(text = "尚未同步", color = grey, fontSize = 12.sp)
             }
         }
     }
@@ -720,17 +838,34 @@ private fun GuideCard(
     onClick: () -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val tileShape = RoundedCornerShape(CCRadius.Tile)
     val (bg, fg) = when (tone) {
         GuideTone.Blue -> CCThemeColor.hueBlueTint to CCThemeColor.hueBlue
         GuideTone.Teal -> CCThemeColor.hueTealTint to CCThemeColor.hueTeal
-        // 参考端 `Home.tsx:1831` 用了 `hue-indigo`，但 app.css 未定义该 class；
-        // 按设计令牌的靛蓝（iris）实现（差异登记 D-06）。
         GuideTone.Indigo -> CCThemeColor.irisTint to CCThemeColor.iris
     }
 
-    CCCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (dark) Modifier else Modifier.shadow(
+                    elevation = CCShadow.CardElevation,
+                    shape = tileShape,
+                    ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                    spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                )
+            )
+            .clip(tileShape)
+            .background(if (dark) CCDarkColor.Card else CCColor.Card)
+            .clickablePressable {
+                haptics.light()
+                onClick()
+            },
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

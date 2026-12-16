@@ -89,6 +89,7 @@ data class UserPreferences(
     val demoMode: Boolean = false,
     val demoTipDismissed: Boolean = false,
     val dauEnabled: Boolean = true,
+    val powerTab: String = "aircon",
 )
 
 /**
@@ -144,6 +145,7 @@ class AppPrefs internal constructor(
             demoMode = p[K_DEMO_MODE] ?: false,
             demoTipDismissed = p[K_DEMO_TIP] ?: false,
             dauEnabled = p[K_DAU_ENABLED] ?: true,
+            powerTab = if (p[K_POWER_TAB] == "dorm") "dorm" else "aircon",
         )
     }
 
@@ -283,6 +285,10 @@ class AppPrefs internal constructor(
         store.edit { it[K_MAP_CAMPUS] = campusId }
     }
 
+    suspend fun setPowerTab(tab: String) {
+        store.edit { it[K_POWER_TAB] = if (tab == "dorm") "dorm" else "aircon" }
+    }
+
     /** 标记新手引导已完成（参考端 `markOnboardingCompleted`）。 */
     suspend fun setOnboardingCompleted(completed: Boolean = true) {
         store.edit { it[K_ONBOARDING_DONE] = completed }
@@ -385,5 +391,6 @@ class AppPrefs internal constructor(
         val K_PUSH_PREFS = stringPreferencesKey("push_prefs")
         val K_UPDATE_SETTINGS = stringPreferencesKey("update_settings")
         val K_RELEASE_WELCOME_SEEN = stringPreferencesKey("release_welcome_seen_version")
+        val K_POWER_TAB = stringPreferencesKey("haust_power_tab")
     }
 }

@@ -343,7 +343,7 @@ fun MapLibreCampusView(
                     .target(LatLng(loc.second, loc.first))
                     .zoom(max(pos.zoom, 17.0))
                     .tilt(if (mode == HomeMapViewMode.D2) 0.0 else cam.pitch)
-                    .bearing(cam.bearing)
+                    .bearing(pos.bearing)
                     .padding(0.0, 48.0 * density, 0.0, safe + 20.0 * density)
                     .build(),
             ),

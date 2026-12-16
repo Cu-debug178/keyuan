@@ -37,11 +37,42 @@ object HomeSheetGeometry {
     /** 顶部悬浮栏不透明度。展开时淡出。 */
     fun topBarAlpha(progress: Float): Float = (1f - progress).coerceIn(0f, 1f)
 
+    /** 顶部悬浮栏实测像素位移（`dp * density` 修正，`-56dp * progress`）。 */
+    fun topBarTranslationPx(progress: Float, density: Float): Float = -56f * density * progress
+
+    /** 顶部悬浮栏拖动时实测不透明度（`1 - progress * 1.35`）。 */
+    fun topBarAlphaLive(progress: Float): Float = (1f - progress * 1.35f).coerceIn(0f, 1f)
+
     /** 底部浮卡纵向位移（px）。展开时下沉 28px（`app.css:3242`）。 */
     fun dockTranslationY(progress: Float): Float = 28f * progress
 
+    /** 底部浮卡实测像素位移（`dp * density` 修正，`28dp * progress`）。 */
+    fun dockTranslationPx(progress: Float, density: Float): Float = 28f * density * progress
+
     /** 底部浮卡不透明度。 */
     fun dockAlpha(progress: Float): Float = (1f - progress).coerceIn(0f, 1f)
+
+    /**
+     * 松手惯性判定（`Home.tsx:594-708` 同源，按密度折算为 dp/ms）：
+     * - 关闭态上拉：`v < -0.32 dp/ms || projectedY < vh * 0.72` → 展开
+     * - 展开态下拉：`!(v > 0.32 dp/ms || projectedY > vh * 0.28)` → 保持展开
+     */
+    fun snapDecision(
+        currentY: Float,
+        velocityPxPerSec: Float,
+        viewportHeightPx: Float,
+        density: Float,
+        wasOpen: Boolean,
+    ): Boolean {
+        if (viewportHeightPx <= 1f || density <= 0f) return wasOpen
+        val velocityDpPerMs = velocityPxPerSec / (density * 1000f)
+        val projectedY = currentY + velocityDpPerMs * density * 150f
+        return if (!wasOpen) {
+            velocityDpPerMs < -0.32f || projectedY < viewportHeightPx * 0.72f
+        } else {
+            velocityDpPerMs <= 0.32f && projectedY <= viewportHeightPx * 0.28f
+        }
+    }
 
     /**
      * 底部浮卡距屏幕底边的距离（dp）。

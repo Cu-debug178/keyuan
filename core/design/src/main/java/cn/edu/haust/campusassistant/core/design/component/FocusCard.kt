@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
 import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
@@ -57,6 +60,8 @@ fun FocusCard(
     innerBlock: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    sessions: List<Pair<String, String?>> = emptyList(),
+    showPinIcon: Boolean = false,
 ) {
     val dark = LocalIsDark.current
     val haptics = LocalHaptics.current
@@ -71,7 +76,7 @@ fun FocusCard(
             .then(
                 if (onClick != null) {
                     Modifier.clickablePressable(
-                        targetScale = CCMotion.SCHEDULE_PRESS_SCALE,
+                        targetScale = 0.99f,
                     ) {
                         haptics.light()
                         onClick()
@@ -132,23 +137,76 @@ fun FocusCard(
                 )
             }
 
-            // ── .focus-course b ─────────────────────────────────────────
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.Bold,
-                lineHeight = 27.sp,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-
-            // ── .focus-course span ──────────────────────────────────────
-            if (subtitle != null) {
+            // ── .focus-course ───────────────────────────────────────────
+            if (sessions.isNotEmpty()) {
+                sessions.forEachIndexed { idx, (sessionTitle, sessionMeta) ->
+                    if (idx > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp, bottom = 2.dp)
+                                .height(1.dp)
+                                .background(Color(0x2EFFFFFF)),
+                        )
+                    }
+                    Text(
+                        text = sessionTitle,
+                        color = Color.White,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Bold,
+                        lineHeight = 27.sp,
+                        modifier = Modifier.padding(top = if (idx == 0) 6.dp else 4.dp),
+                    )
+                    if (!sessionMeta.isNullOrBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            if (showPinIcon) {
+                                Icon(
+                                    imageVector = CCIcons.Pin,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.84f),
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                            Text(
+                                text = sessionMeta,
+                                color = Color.White.copy(alpha = 0.84f),
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+            } else {
                 Text(
-                    text = subtitle,
-                    color = Color.White.copy(alpha = 0.84f),
-                    fontSize = 13.sp,
+                    text = title,
+                    color = Color.White,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 27.sp,
+                    modifier = Modifier.padding(top = 6.dp),
                 )
+                if (subtitle != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        if (showPinIcon) {
+                            Icon(
+                                imageVector = CCIcons.Pin,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.84f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                        Text(
+                            text = subtitle,
+                            color = Color.White.copy(alpha = 0.84f),
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
             }
 
             // ── .focus-exam（内嵌块）────────────────────────────────────

@@ -119,14 +119,12 @@ class CampusMapOverlayView(context: Context) : View(context) {
         interpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
         addUpdateListener {
             pulsePhase = it.animatedValue as Float
-            if (selectedId != null || userLocation != null) invalidate()
+            if (!paused && (selectedId != null || userLocation != null)) invalidate()
         }
         start()
     }
 
     init {
-        // 描边与阴影需要软件层；覆盖层只画 ~80 个胶囊，代价可接受
-        setLayerType(LAYER_TYPE_SOFTWARE, null)
         // 按下点不在标签上时必须放行给 MapView 拖拽
         isClickable = false
     }
@@ -167,7 +165,13 @@ class CampusMapOverlayView(context: Context) : View(context) {
     }
 
     fun setPaused(paused: Boolean) {
+        if (this.paused == paused) return
         this.paused = paused
+        if (paused) {
+            pulseAnimator.pause()
+        } else {
+            if (!pulseAnimator.isStarted) pulseAnimator.start() else pulseAnimator.resume()
+        }
         invalidate()
     }
 
@@ -363,6 +367,7 @@ class CampusMapOverlayView(context: Context) : View(context) {
             alwaysVisible = alwaysVisible,
             selectedId = selectedId,
             initialOccupied = CampusMapLabels.defaultOccupied(width.toFloat(), d),
+            density = d,
         )
     }
 
@@ -390,18 +395,7 @@ class CampusMapOverlayView(context: Context) : View(context) {
         val projection = runCatching { m.projection }.getOrNull() ?: return
         val placements = computePlacements() ?: return
 
-        // 1. 选中针（在标签之下，避免盖住胶囊文字）
-        selectedId?.let { id ->
-            val p = byId[id]
-            if (p != null) {
-                val pt = runCatching {
-                    projection.toScreenLocation(LatLng(p.center.second, p.center.first))
-                }.getOrNull()
-                if (pt != null) drawFocusPin(canvas, pt.x, pt.y)
-            }
-        }
-
-        // 1.5 离线中文路名（`cm-road-label`）：major 在 zoom≥15.1 显示，其余 zoom≥16.0
+        // 1. 离线中文路名（`cm-road-label`）：major 在 zoom≥15.1 显示，其余 zoom≥16.0
         if (roadLabels.isNotEmpty()) {
             val zoom = runCatching { m.zoom }.getOrDefault(15.4)
             for (r in roadLabels) {
@@ -437,6 +431,17 @@ class CampusMapOverlayView(context: Context) : View(context) {
             val p = byId[pl.label.id] ?: continue
             drawLabel(canvas, p, pl.rect)
         }
+
+        // 5. 选中针（浮在标签之上，对应 km-focus-pin z-index）
+        selectedId?.let { id ->
+            val p = byId[id]
+            if (p != null) {
+                val pt = runCatching {
+                    projection.toScreenLocation(LatLng(p.center.second, p.center.first))
+                }.getOrNull()
+                if (pt != null) drawFocusPin(canvas, pt.x, pt.y)
+            }
+        }
     }
 
     /**
@@ -471,6 +476,7 @@ class CampusMapOverlayView(context: Context) : View(context) {
 
         // 背景（`app.css:2786-2792` / 深色 `2821-2826` / 选中 `2827-2832`）
         bgPaint.color = when {
+            selected && dark -> 0xFF8F85FF.toInt()
             selected -> 0xFF5548D9.toInt()
             dark -> 0xF01C1B22.toInt()          // rgba(28,27,34,0.94)
             else -> 0xF2FFFFFF.toInt()          // rgba(255,255,255,0.95)
@@ -489,7 +495,7 @@ class CampusMapOverlayView(context: Context) : View(context) {
         borderPaint.color = when {
             selected -> Color.TRANSPARENT
             dark -> 0x1FFFFFFF
-            else -> 0x14170F2A
+            else -> 0x140F172A
         }
         canvas.drawRoundRect(rect, labelRadius, labelRadius, borderPaint)
 
@@ -587,16 +593,17 @@ class CampusMapOverlayView(context: Context) : View(context) {
         val left = x - w / 2f
         val top = y - h
 
-        // 脉冲环：`bottom:-4px; 18×18; margin-left:-9px` → 圆心 y = y + 4dp - 9dp
+        // 脉冲环：0%..75% 扩至 2.4x 并淡出，75%..100% 停顿保持 0
+        val activeT = (pulsePhase / 0.75f).coerceIn(0f, 1f)
         val ringBaseR = 9f * d
-        val ringScale = 0.75f + (2.4f - 0.75f) * pulsePhase
+        val ringScale = 0.75f + (2.4f - 0.75f) * activeT
         val ringCy = y + 4f * d - 9f * d
         pulsePaint.color = 0x575548D9
-        pulsePaint.alpha = (0.65f * (1f - pulsePhase) * 255f).toInt().coerceIn(0, 255)
+        pulsePaint.alpha = (0.34f * 0.65f * (1f - activeT) * 255f).toInt().coerceIn(0, 255)
         canvas.drawCircle(x, ringCy, ringBaseR * ringScale, pulsePaint)
 
         canvas.save()
-        canvas.translate(left, top)
+        canvas.translate(left, top - 14f * d * (1f - pinAlpha))
         // SVG: width 30 height 38, viewBox 0 0 32 40
         canvas.scale(w / 32f, h / 40f)
         pinFill.alpha = alpha
@@ -621,10 +628,11 @@ class CampusMapOverlayView(context: Context) : View(context) {
     private val stationPinFill = Paint(Paint.ANTI_ALIAS_FLAG)
 
     private fun drawUserDot(canvas: Canvas, x: Float, y: Float) {
-        // 脉冲：22×22，`km-pulse-ring`
-        val ringScale = 0.75f + (2.4f - 0.75f) * pulsePhase
+        // 脉冲：22×22，`km-pulse-ring`（0%..75% 扩散，75%..100% 停顿）
+        val activeT = (pulsePhase / 0.75f).coerceIn(0f, 1f)
+        val ringScale = 0.75f + (2.4f - 0.75f) * activeT
         userPulse.color = 0x522563EB
-        userPulse.alpha = (0.32f * (1f - pulsePhase) * 255f).toInt().coerceIn(0, 255)
+        userPulse.alpha = (0.32f * 0.65f * (1f - activeT) * 255f).toInt().coerceIn(0, 255)
         canvas.drawCircle(x, y, 11f * d * ringScale, userPulse)
 
         // 核心：14×14 + 2.5dp 白边

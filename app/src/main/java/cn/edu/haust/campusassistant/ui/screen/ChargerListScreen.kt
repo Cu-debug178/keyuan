@@ -6,6 +6,15 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -48,6 +57,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -55,13 +65,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import cn.edu.haust.campusassistant.Campus
@@ -74,23 +84,26 @@ import cn.edu.haust.campusassistant.core.common.ChargeCore
 import cn.edu.haust.campusassistant.core.common.ChargeLiveIsland
 import cn.edu.haust.campusassistant.core.common.ChargeRows
 import cn.edu.haust.campusassistant.core.common.ChargeTrack
-import cn.edu.haust.campusassistant.core.design.component.CCIconButton
 import cn.edu.haust.campusassistant.core.design.component.CCCard
 import cn.edu.haust.campusassistant.core.design.component.CCEmpty
+import cn.edu.haust.campusassistant.core.design.component.CCModal
 import cn.edu.haust.campusassistant.core.design.component.CCPageHeader
 import cn.edu.haust.campusassistant.core.design.component.CCPrimaryButton
+import cn.edu.haust.campusassistant.core.design.component.CCPullToRefresh
 import cn.edu.haust.campusassistant.core.design.component.CCSegmentSize
 import cn.edu.haust.campusassistant.core.design.component.CCSegmented
 import cn.edu.haust.campusassistant.core.design.component.SolidCard
-import cn.edu.haust.campusassistant.core.design.component.clickableNoRipple
+import cn.edu.haust.campusassistant.core.design.component.clickablePressable
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Navigation
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import cn.edu.haust.campusassistant.core.design.token.CCFontSize
+import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
 import cn.edu.haust.campusassistant.core.design.token.CCShadow
@@ -130,6 +143,7 @@ fun ChargerListScreen(
     locating: Boolean = false,
     /** 点击「定位测距」；为 null 时不渲染该按钮（参考端 `{props.onLocate ? ... : null}`）。 */
     onLocate: (() -> Unit)? = null,
+    onToast: ((String) -> Unit)? = null,
 ) {
     val app = campus()
     val scope = rememberCoroutineScope()
@@ -159,7 +173,8 @@ fun ChargerListScreen(
     }
     LaunchedEffect(toast) {
         if (toast.isNotEmpty()) {
-            Toast.makeText(context, toast, Toast.LENGTH_SHORT).show()
+            if (onToast != null) onToast(toast)
+            else Toast.makeText(context, toast, Toast.LENGTH_SHORT).show()
             toast = ""
         }
     }
@@ -380,296 +395,309 @@ fun ChargerListScreen(
         )
     }
 
-    // ── 单口详情 ──────────────────────────────────────────────────────────
-    if (openedRow != null && activePort != null) {
-        val (deviceId, connector) = activePort
-        val portLabel = ChargeCore.pinLabel(connector.connectorId)
-        val portCampus = CampusMapPois.detectCampusFromText(openedRow.rawName.ifBlank { openedRow.name })
-            ?: CampusMapPois.CAMPUS_KAIYUAN
-        val portInput = ChargeLiveIsland.StartInput(
-            provider = openedRow.provider,
-            stationName = openedRow.rawName,
-            displayName = openedRow.name,
-            stationId = deviceId,
-            connectorId = connector.connectorId,
-            status = ChargeCore.normalizeStatus(connector.status),
-            elapsedMinutes = connector.elapsedMinutes,
-            power = connector.power,
-            chargingSince = connector.chargingSince,
-        )
-        val portLive = liveStatus.liveActive && ChargeLiveIsland.isSameTarget(
-            liveStatus.liveTarget?.key,
-            portInput.key,
-        )
-        PortDetailScreenV2(
-            row = openedRow,
-            deviceId = deviceId,
-            connector = connector,
-            subscriptions = subscriptions,
-            notifyDisabled = storeState.notifyDisabled,
-            busy = busyKey == openedRow.key,
-            refreshing = detailLoading,
-            liveStatus = liveStatus,
-            liveBusy = liveBusy,
-            onBack = { selectedPort = null },
-            onRefresh = {
-                scope.launch {
-                    detailLoading = true
-                    detailError = ""
-                    runCatching { app.chargeStore.fetchSiteDetail(openedRow.rawName, openedRow.provider) }
-                        .onSuccess { site ->
-                            detail = ChargeBackendDetail(
-                                row = openedRow,
-                                devices = ChargeJson.devices(site.devices),
-                                totalPorts = site.totalPorts,
-                                freePorts = site.freePorts,
-                                chargingPorts = site.chargingPorts,
-                                generatedAt = site.generatedAt,
-                            )
-                        }
-                        .onFailure { e ->
-                            val msg = (e as? cn.edu.haust.campusassistant.core.network.ChargeApiError)?.userMessage()
-                                ?: e.message ?: "实时插口数据加载失败"
-                            detailError = msg
-                            toast = msg
-                        }
-                    detailLoading = false
-                }
-            },
-            onTogglePortNotify = {
-                scope.launch {
-                    busyKey = openedRow.key
-                    val portKey = ChargeCore.notifyPortKeyOf(openedRow.provider, deviceId, connector.connectorId)
-                    val wasSub = subscriptions?.containsKey(portKey) == true
-                    val err = app.chargeStore.togglePortNotify(openedRow, deviceId, connector.connectorId)
-                    if (err != null) {
-                        toast = err
-                    } else {
-                        toast = if (wasSub) "已取消 $portLabel 号口提醒" else "已订阅 $portLabel 号口空闲提醒"
-                        if (!wasSub) {
-                            app.chargeTrack.track(
-                                "notify_subscribe",
-                                ChargeTrack.Opts(
-                                    page = "app/port",
-                                    campus = portCampus,
-                                    provider = openedRow.provider,
-                                    stationId = deviceId,
-                                    props = mapOf("kind" to "port", "connectorId" to connector.connectorId),
-                                ),
-                            )
-                            postPortSubscribed(portInput, portLabel, portLive)
-                        }
-                    }
-                    busyKey = null
-                }
-            },
-            onToggleLive = {
-                if (portLive) stopLiveIsland() else startLiveIsland(portInput, portLabel, alsoEnableBgPoll = false)
-            },
-            onOpenPromotedGuide = { guide = GuideState.Promoted },
-            onTrackProviderJump = { target ->
-                app.chargeTrack.track(
-                    "provider_jump",
-                    ChargeTrack.Opts(
-                        page = "app/port",
-                        campus = portCampus,
-                        provider = openedRow.provider,
-                        stationId = deviceId,
-                        props = mapOf("target" to target),
-                    ),
-                )
-            },
-            toast = { toast = it },
-        )
-        GuideDialog(
-            state = guide,
-            liveStatus = liveStatus,
-            liveBusy = liveBusy,
-            onDismiss = { guide = null },
-            onEnableBackgroundPoll = { enableBackgroundPoll() },
-            onOpenNotificationSettings = { app.chargeLive.openNotificationSettings() },
-            onOpenPromotedSettings = { app.chargeLive.openPromotedSettings() },
-            onStartLiveIsland = { input, label -> startLiveIsland(input, label, alsoEnableBgPoll = true) },
-        )
-        return
+    val springEasing = remember {
+        CubicBezierEasing(CCMotion.SPRING_X1, CCMotion.SPRING_Y1, CCMotion.SPRING_X2, CCMotion.SPRING_Y2)
+    }
+    var lastOpenedRow by remember { mutableStateOf(openedRow) }
+    if (openedRow != null) lastOpenedRow = openedRow
+    var lastActivePort by remember { mutableStateOf(activePort) }
+    if (activePort != null) lastActivePort = activePort
+    val viewLevel = when {
+        openedRow != null && activePort != null -> 2
+        openedRow != null -> 1
+        else -> 0
     }
 
-    // ── 站点详情 ──────────────────────────────────────────────────────────
-    if (openedRow != null) {
-        val stationCampus = CampusMapPois.detectCampusFromText(openedRow.rawName.ifBlank { openedRow.name })
-            ?: CampusMapPois.CAMPUS_KAIYUAN
-        StationDetailScreenV2(
-            row = openedRow,
-            detail = detail,
-            loading = detailLoading,
-            error = detailError,
-            favorites = favorites,
-            subscriptions = subscriptions,
-            notifyDisabled = storeState.notifyDisabled,
-            busy = busyKey == openedRow.key,
-            onBack = { onOpenKey(null); selectedPort = null },
-            onRefresh = {
-                scope.launch {
-                    detailLoading = true
-                    detailError = ""
-                    runCatching { app.chargeStore.fetchSiteDetail(openedRow.rawName, openedRow.provider) }
-                        .onSuccess { site ->
-                            detail = ChargeBackendDetail(
-                                row = openedRow,
-                                devices = ChargeJson.devices(site.devices),
-                                totalPorts = site.totalPorts,
-                                freePorts = site.freePorts,
-                                chargingPorts = site.chargingPorts,
-                                generatedAt = site.generatedAt,
-                            )
-                        }
-                        .onFailure { e ->
-                            detailError = (e as? cn.edu.haust.campusassistant.core.network.ChargeApiError)?.userMessage()
-                                ?: e.message ?: "实时插口数据加载失败"
-                        }
-                    detailLoading = false
-                }
-            },
-            onToggleFavorite = {
-                scope.launch {
-                    busyKey = openedRow.key
-                    val wasFav = favorites?.contains(openedRow.key) == true
-                    val err = app.chargeStore.toggleFavorite(openedRow, page = "app/station", campus = stationCampus)
-                    toast = err ?: if (wasFav) "已取消收藏" else "已收藏该站点"
-                    busyKey = null
-                }
-            },
-            onToggleSubscribe = {
-                scope.launch {
-                    busyKey = openedRow.key
-                    val wasSub = subscriptions?.containsKey(openedRow.key) == true
-                    val err = app.chargeStore.toggleStationNotify(openedRow, page = "app/station", campus = stationCampus)
-                    if (err != null) {
-                        toast = err
-                    } else {
-                        toast = if (wasSub) "已关闭该站点提醒" else "已订阅「空闲了提醒我一次」"
-                        if (!wasSub) {
-                            val st = app.chargeLive.refreshStatus()
-                            if (ChargeLiveIsland.resolvePostSubscribeGuide(st, "station") == ChargeLiveIsland.Guide.SUBSCRIBE_BG) {
-                                guide = GuideState.BackgroundPoll(openedRow.name)
-                            }
-                        }
-                    }
-                    busyKey = null
-                }
-            },
-            onOpenPort = { deviceId, connectorId ->
-                selectedPort = deviceId to connectorId
-            },
-            onTrackProviderJump = { target ->
-                app.chargeTrack.track(
-                    "provider_jump",
-                    ChargeTrack.Opts(
-                        page = "app/station",
-                        campus = stationCampus,
-                        provider = openedRow.provider,
-                        stationId = openedRow.stationIds.firstOrNull() ?: openedRow.rawName.ifBlank { openedRow.name },
-                        props = mapOf("target" to target),
-                    ),
-                )
-            },
-            toast = { toast = it },
-        )
-        GuideDialog(
-            state = guide,
-            liveStatus = liveStatus,
-            liveBusy = liveBusy,
-            onDismiss = { guide = null },
-            onEnableBackgroundPoll = { enableBackgroundPoll() },
-            onOpenNotificationSettings = { app.chargeLive.openNotificationSettings() },
-            onOpenPromotedSettings = { app.chargeLive.openPromotedSettings() },
-            onStartLiveIsland = { input, label -> startLiveIsland(input, label, alsoEnableBgPoll = true) },
-        )
-        return
-    }
-
-    // ── 列表 ──────────────────────────────────────────────────────────────
     val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
     val syncClock = if (storeState.updatedAt > 0) fmt.format(Date(storeState.updatedAt)) else ""
     val isLocalCache = storeState.localCache || (!storeState.error.isNullOrBlank() && storeState.rows.isNotEmpty())
     val isBackendStale = storeState.stale && !isLocalCache
 
-    ChargerListContent(
-        title = if (only != null) "我的收藏" else "充电桩",
-        allRows = resolvedRows,
-        visibleRows = rows,
-        deviceCount = storeState.devices.size,
-        totalPorts = storeState.totalPorts,
-        freePorts = storeState.freePorts,
-        chargingPorts = storeState.chargingPorts,
-        loading = storeState.loading,
-        error = storeState.error,
-        isLocalCache = isLocalCache,
-        isBackendStale = isBackendStale,
-        syncClock = syncClock,
-        ageSec = storeState.ageSec,
-        favorites = favorites,
-        subscriptions = subscriptions,
-        notifyDisabled = storeState.notifyDisabled,
-        busyKey = busyKey,
-        liveStatus = liveStatus,
-        onlyMode = only != null,
-        filter = filter,
-        onFilterChange = { filter = it },
-        sort = sort,
-        onSortChange = { sort = it },
-        query = query,
-        onQueryChange = { query = it },
-        userLocation = userLocation,
-        locating = locating,
-        onLocate = onLocate,
-        onBack = onBack,
-        onRefresh = { scope.launch { app.chargeStore.refresh(); app.chargeStore.syncActions() } },
-        onOpenBgGuide = { guide = GuideState.BackgroundPoll() },
-        onOpenStation = { row ->
-            if (row.key.isBlank()) return@ChargerListContent
-            onOpenKey(row.key)
-        },
-        onToggleFavorite = { row ->
-            scope.launch {
-                busyKey = row.key
-                val wasFav = favorites?.contains(row.key) == true
-                val campus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name })
-                    ?: CampusMapPois.CAMPUS_KAIYUAN
-                val err = app.chargeStore.toggleFavorite(row, page = "app/chargers", campus = campus)
-                toast = err ?: if (wasFav) "已取消收藏" else "已收藏该站点"
-                busyKey = null
-            }
-        },
-        onToggleSubscribe = { row ->
-            scope.launch {
-                busyKey = row.key
-                val wasSub = subscriptions?.containsKey(row.key) == true
-                val campus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name })
-                    ?: CampusMapPois.CAMPUS_KAIYUAN
-                val err = app.chargeStore.toggleStationNotify(row, page = "app/chargers", campus = campus)
-                toast = err ?: if (wasSub) "已关闭该站点提醒" else "已订阅「空闲了提醒我一次」"
-                if (err == null && !wasSub) {
-                    val st = app.chargeLive.refreshStatus()
-                    if (ChargeLiveIsland.resolvePostSubscribeGuide(st, "station") == ChargeLiveIsland.Guide.SUBSCRIBE_BG) {
-                        guide = GuideState.BackgroundPoll(row.name)
+    Box(modifier = Modifier.fillMaxSize()) {
+        AnimatedContent(
+            targetState = viewLevel,
+            transitionSpec = {
+                val forward = targetState > initialState
+                (slideInHorizontally(tween(260, easing = springEasing)) { w -> if (forward) w / 4 else -w / 4 } +
+                    fadeIn(tween(220))) togetherWith
+                    (slideOutHorizontally(tween(200)) { w -> if (forward) -w / 6 else w / 6 } +
+                        fadeOut(tween(180)))
+            },
+            label = "charger-nav",
+        ) { level ->
+            when (level) {
+                2 -> {
+                    val row = openedRow ?: lastOpenedRow
+                    val port = activePort ?: lastActivePort
+                    if (row != null && port != null) {
+                        val (deviceId, connector) = port
+                        val portLabel = ChargeCore.pinLabel(connector.connectorId)
+                        val portCampus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name })
+                            ?: CampusMapPois.CAMPUS_KAIYUAN
+                        val portInput = ChargeLiveIsland.StartInput(
+                            provider = row.provider,
+                            stationName = row.rawName,
+                            displayName = row.name,
+                            stationId = deviceId,
+                            connectorId = connector.connectorId,
+                            status = ChargeCore.normalizeStatus(connector.status),
+                            elapsedMinutes = connector.elapsedMinutes,
+                            power = connector.power,
+                            chargingSince = connector.chargingSince,
+                        )
+                        val portLive = liveStatus.liveActive && ChargeLiveIsland.isSameTarget(
+                            liveStatus.liveTarget?.key,
+                            portInput.key,
+                        )
+                        PortDetailScreenV2(
+                            row = row,
+                            deviceId = deviceId,
+                            connector = connector,
+                            subscriptions = subscriptions,
+                            notifyDisabled = storeState.notifyDisabled,
+                            busy = busyKey == row.key,
+                            refreshing = detailLoading,
+                            liveStatus = liveStatus,
+                            liveBusy = liveBusy,
+                            onBack = { selectedPort = null },
+                            onRefresh = {
+                                scope.launch {
+                                    detailLoading = true
+                                    detailError = ""
+                                    runCatching { app.chargeStore.fetchSiteDetail(row.rawName, row.provider) }
+                                        .onSuccess { site ->
+                                            detail = ChargeBackendDetail(
+                                                row = row,
+                                                devices = ChargeJson.devices(site.devices),
+                                                totalPorts = site.totalPorts,
+                                                freePorts = site.freePorts,
+                                                chargingPorts = site.chargingPorts,
+                                                generatedAt = site.generatedAt,
+                                            )
+                                        }
+                                        .onFailure { e ->
+                                            val msg = (e as? cn.edu.haust.campusassistant.core.network.ChargeApiError)?.userMessage()
+                                                ?: e.message ?: "实时插口数据加载失败"
+                                            detailError = msg
+                                            toast = msg
+                                        }
+                                    detailLoading = false
+                                }
+                            },
+                            onTogglePortNotify = {
+                                scope.launch {
+                                    busyKey = row.key
+                                    val portKey = ChargeCore.notifyPortKeyOf(row.provider, deviceId, connector.connectorId)
+                                    val wasSub = subscriptions?.containsKey(portKey) == true
+                                    val err = app.chargeStore.togglePortNotify(row, deviceId, connector.connectorId)
+                                    if (err != null) {
+                                        toast = err
+                                    } else {
+                                        toast = if (wasSub) "已取消 $portLabel 号口提醒" else "已订阅 $portLabel 号口空闲提醒"
+                                        if (!wasSub) {
+                                            app.chargeTrack.track(
+                                                "notify_subscribe",
+                                                ChargeTrack.Opts(
+                                                    page = "app/port",
+                                                    campus = portCampus,
+                                                    provider = row.provider,
+                                                    stationId = deviceId,
+                                                    props = mapOf("kind" to "port", "connectorId" to connector.connectorId),
+                                                ),
+                                            )
+                                            postPortSubscribed(portInput, portLabel, portLive)
+                                        }
+                                    }
+                                    busyKey = null
+                                }
+                            },
+                            onToggleLive = {
+                                if (portLive) stopLiveIsland() else startLiveIsland(portInput, portLabel, alsoEnableBgPoll = false)
+                            },
+                            onOpenPromotedGuide = { guide = GuideState.Promoted },
+                            onTrackProviderJump = { target ->
+                                app.chargeTrack.track(
+                                    "provider_jump",
+                                    ChargeTrack.Opts(
+                                        page = "app/port",
+                                        campus = portCampus,
+                                        provider = row.provider,
+                                        stationId = deviceId,
+                                        props = mapOf("target" to target),
+                                    ),
+                                )
+                            },
+                            toast = { toast = it },
+                        )
                     }
                 }
-                busyKey = null
-            }
-        },
-    )
 
-    GuideDialog(
-        state = guide,
-        liveStatus = liveStatus,
-        liveBusy = liveBusy,
-        onDismiss = { guide = null },
-        onEnableBackgroundPoll = { enableBackgroundPoll() },
-        onOpenNotificationSettings = { app.chargeLive.openNotificationSettings() },
-        onOpenPromotedSettings = { app.chargeLive.openPromotedSettings() },
-        onStartLiveIsland = { input, portLabel -> startLiveIsland(input, portLabel, alsoEnableBgPoll = true) },
-    )
+                1 -> {
+                    val row = openedRow ?: lastOpenedRow
+                    if (row != null) {
+                        val stationCampus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name })
+                            ?: CampusMapPois.CAMPUS_KAIYUAN
+                        StationDetailScreenV2(
+                            row = row,
+                            detail = detail,
+                            loading = detailLoading,
+                            error = detailError,
+                            favorites = favorites,
+                            subscriptions = subscriptions,
+                            notifyDisabled = storeState.notifyDisabled,
+                            busy = busyKey == row.key,
+                            onBack = { onOpenKey(null); selectedPort = null },
+                            onRefresh = {
+                                scope.launch {
+                                    detailLoading = true
+                                    detailError = ""
+                                    runCatching { app.chargeStore.fetchSiteDetail(row.rawName, row.provider) }
+                                        .onSuccess { site ->
+                                            detail = ChargeBackendDetail(
+                                                row = row,
+                                                devices = ChargeJson.devices(site.devices),
+                                                totalPorts = site.totalPorts,
+                                                freePorts = site.freePorts,
+                                                chargingPorts = site.chargingPorts,
+                                                generatedAt = site.generatedAt,
+                                            )
+                                        }
+                                        .onFailure { e ->
+                                            detailError = (e as? cn.edu.haust.campusassistant.core.network.ChargeApiError)?.userMessage()
+                                                ?: e.message ?: "实时插口数据加载失败"
+                                        }
+                                    detailLoading = false
+                                }
+                            },
+                            onToggleFavorite = {
+                                scope.launch {
+                                    busyKey = row.key
+                                    val wasFav = favorites?.contains(row.key) == true
+                                    val err = app.chargeStore.toggleFavorite(row, page = "app/station", campus = stationCampus)
+                                    toast = err ?: if (wasFav) "已取消收藏" else "已收藏该站点"
+                                    busyKey = null
+                                }
+                            },
+                            onToggleSubscribe = {
+                                scope.launch {
+                                    busyKey = row.key
+                                    val wasSub = subscriptions?.containsKey(row.key) == true
+                                    val err = app.chargeStore.toggleStationNotify(row, page = "app/station", campus = stationCampus)
+                                    if (err != null) {
+                                        toast = err
+                                    } else {
+                                        toast = if (wasSub) "已关闭该站点提醒" else "已订阅「空闲了提醒我一次」"
+                                        if (!wasSub) {
+                                            val st = app.chargeLive.refreshStatus()
+                                            if (ChargeLiveIsland.resolvePostSubscribeGuide(st, "station") == ChargeLiveIsland.Guide.SUBSCRIBE_BG) {
+                                                guide = GuideState.BackgroundPoll(row.name)
+                                            }
+                                        }
+                                    }
+                                    busyKey = null
+                                }
+                            },
+                            onOpenPort = { deviceId, connectorId ->
+                                selectedPort = deviceId to connectorId
+                            },
+                            onTrackProviderJump = { target ->
+                                app.chargeTrack.track(
+                                    "provider_jump",
+                                    ChargeTrack.Opts(
+                                        page = "app/station",
+                                        campus = stationCampus,
+                                        provider = row.provider,
+                                        stationId = row.stationIds.firstOrNull() ?: row.rawName.ifBlank { row.name },
+                                        props = mapOf("target" to target),
+                                    ),
+                                )
+                            },
+                            toast = { toast = it },
+                        )
+                    }
+                }
+
+                else -> {
+                    ChargerListContent(
+                        title = if (only != null) "我的收藏" else "充电桩",
+                        allRows = resolvedRows,
+                        visibleRows = rows,
+                        deviceCount = storeState.devices.size,
+                        totalPorts = storeState.totalPorts,
+                        freePorts = storeState.freePorts,
+                        chargingPorts = storeState.chargingPorts,
+                        loading = storeState.loading,
+                        error = storeState.error,
+                        isLocalCache = isLocalCache,
+                        isBackendStale = isBackendStale,
+                        syncClock = syncClock,
+                        ageSec = storeState.ageSec,
+                        favorites = favorites,
+                        subscriptions = subscriptions,
+                        notifyDisabled = storeState.notifyDisabled,
+                        busyKey = busyKey,
+                        liveStatus = liveStatus,
+                        onlyMode = only != null,
+                        filter = filter,
+                        onFilterChange = { filter = it },
+                        sort = sort,
+                        onSortChange = { sort = it },
+                        query = query,
+                        onQueryChange = { query = it },
+                        userLocation = userLocation,
+                        locating = locating,
+                        onLocate = onLocate,
+                        onBack = onBack,
+                        onRefresh = { scope.launch { app.chargeStore.refresh(); app.chargeStore.syncActions() } },
+                        onOpenBgGuide = { guide = GuideState.BackgroundPoll() },
+                        onOpenStation = { row ->
+                            if (row.key.isBlank()) return@ChargerListContent
+                            onOpenKey(row.key)
+                        },
+                        onToggleFavorite = { row ->
+                            scope.launch {
+                                busyKey = row.key
+                                val wasFav = favorites?.contains(row.key) == true
+                                val campus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name })
+                                    ?: CampusMapPois.CAMPUS_KAIYUAN
+                                val err = app.chargeStore.toggleFavorite(row, page = "app/chargers", campus = campus)
+                                toast = err ?: if (wasFav) "已取消收藏" else "已收藏该站点"
+                                busyKey = null
+                            }
+                        },
+                        onToggleSubscribe = { row ->
+                            scope.launch {
+                                busyKey = row.key
+                                val wasSub = subscriptions?.containsKey(row.key) == true
+                                val campus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name })
+                                    ?: CampusMapPois.CAMPUS_KAIYUAN
+                                val err = app.chargeStore.toggleStationNotify(row, page = "app/chargers", campus = campus)
+                                toast = err ?: if (wasSub) "已关闭该站点提醒" else "已订阅「空闲了提醒我一次」"
+                                if (err == null && !wasSub) {
+                                    val st = app.chargeLive.refreshStatus()
+                                    if (ChargeLiveIsland.resolvePostSubscribeGuide(st, "station") == ChargeLiveIsland.Guide.SUBSCRIBE_BG) {
+                                        guide = GuideState.BackgroundPoll(row.name)
+                                    }
+                                }
+                                busyKey = null
+                            }
+                        },
+                    )
+                }
+            }
+        }
+
+        GuideDialog(
+            state = guide,
+            liveStatus = liveStatus,
+            liveBusy = liveBusy,
+            onDismiss = { guide = null },
+            onEnableBackgroundPoll = { enableBackgroundPoll() },
+            onOpenNotificationSettings = { app.chargeLive.openNotificationSettings() },
+            onOpenPromotedSettings = { app.chargeLive.openPromotedSettings() },
+            onStartLiveIsland = { input, portLabel -> startLiveIsland(input, portLabel, alsoEnableBgPoll = true) },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -726,10 +754,16 @@ internal fun ChargerListContent(
             onRefresh = onRefresh,
             busy = loading,
         )
-        LazyColumn(
-            contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 6.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        CCPullToRefresh(
+            refreshing = loading,
+            onRefresh = onRefresh,
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 6.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (isLocalCache) {
@@ -896,6 +930,7 @@ internal fun ChargerListContent(
                 )
             }
         }
+        }
     }
 }
 
@@ -917,9 +952,10 @@ private fun ChargeStationCard(
     onToggleSubscribe: () -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val track = if (dark) CCDarkColor.Chip else CCColor.Chip
+    val track = if (dark) CCDarkColor.ChipGround else CCColor.ChipGround
     val tone = occupancyTone(row)
 
     SolidCard(modifier = Modifier.fillMaxWidth()) {
@@ -927,7 +963,10 @@ private fun ChargeStationCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickableNoRipple(enabled = true, onClick = onOpen)
+                    .clickablePressable(targetScale = 0.99f) {
+                        haptics.light()
+                        onOpen()
+                    }
                     .padding(start = 16.dp, end = 16.dp, top = 15.dp, bottom = 13.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -973,12 +1012,14 @@ private fun ChargeStationCard(
                             lineHeight = 28.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (row.totalPorts <= 0 || row.freePorts <= 0) CCColor.Offline else CCColor.Available,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                             modifier = Modifier.alignByBaseline(),
                         )
                         Text(
                             "空闲 / ${row.totalPorts} 总数",
                             fontSize = 12.sp,
                             color = grey,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                             modifier = Modifier.alignByBaseline(),
                         )
                     }
@@ -1131,10 +1172,16 @@ internal fun StationDetailScreenV2(
             onRefresh = onRefresh,
             refreshBusy = loading,
         )
-        LazyColumn(
-            contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 6.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
+        CCPullToRefresh(
+            refreshing = loading,
+            onRefresh = onRefresh,
+            modifier = Modifier.weight(1f),
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 6.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
+            ) {
             // ── cc-site-summary ────────────────────────────────────────
             item {
                 CCCard(modifier = Modifier.fillMaxWidth()) {
@@ -1240,8 +1287,8 @@ internal fun StationDetailScreenV2(
                         },
                         icon = CCIcons.Copy,
                     )
-                    ChargeChip("高德步行导航", { navigateStation(context, row, amap = true) })
-                    ChargeChip("百度步行导航", { navigateStation(context, row, amap = false) })
+                    ChargeChip("高德步行导航", { navigateStation(context, row, amap = true, toast = toast) })
+                    ChargeChip("百度步行导航", { navigateStation(context, row, amap = false, toast = toast) })
                 }
             }
             if (connectors.connectors.isNotEmpty()) {
@@ -1323,6 +1370,7 @@ internal fun StationDetailScreenV2(
                 }
             }
         }
+        }
     }
 }
 
@@ -1331,7 +1379,12 @@ internal fun StationDetailScreenV2(
  * 先解析 WGS-84 坐标（实测标定 → 后端纠偏兜底），再按校区全名拼深链；
  * 无坐标时走关键词搜索，绝不伪造坐标。
  */
-private fun navigateStation(context: android.content.Context, row: ChargeRows.Row, amap: Boolean) {
+private fun navigateStation(
+    context: android.content.Context,
+    row: ChargeRows.Row,
+    amap: Boolean,
+    toast: (String) -> Unit,
+) {
     val campus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name })
         ?: CampusMapPois.CAMPUS_KAIYUAN
     val center = ChargeCore.resolveStationCoord(
@@ -1358,7 +1411,7 @@ private fun navigateStation(context: android.content.Context, row: ChargeRows.Ro
     }.getOrDefault(false)
     if (!opened) {
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webUrl))) }
-            .onFailure { Toast.makeText(context, "无法打开地图，请复制楼栋名搜索", Toast.LENGTH_SHORT).show() }
+            .onFailure { toast("无法打开地图，请复制楼栋名搜索") }
     }
 }
 
@@ -1456,6 +1509,10 @@ private fun PortColumn(
     onOpen: () -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
+    val springEasing = remember {
+        CubicBezierEasing(CCMotion.SPRING_X1, CCMotion.SPRING_Y1, CCMotion.SPRING_X2, CCMotion.SPRING_Y2)
+    }
     val status = ChargeCore.normalizeStatus(connector.status)
     val color = when (status) {
         "AVAILABLE" -> CCColor.Available
@@ -1468,12 +1525,20 @@ private fun PortColumn(
         "CHARGING" -> ChargeCore.capProgress(connector.elapsedMinutes).coerceAtLeast(10f) / 100f
         else -> 1f
     }
+    val animatedFill by animateFloatAsState(
+        targetValue = fill.coerceIn(0.10f, 1f),
+        animationSpec = tween(durationMillis = 350, easing = springEasing),
+        label = "port-col-fill",
+    )
     val label = ChargeCore.pinLabel(connector.connectorId)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
-            .clickableNoRipple(onClick = onOpen)
+            .clickablePressable {
+                haptics.light()
+                onOpen()
+            }
             .padding(vertical = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1490,7 +1555,7 @@ private fun PortColumn(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(fill.coerceIn(0.10f, 1f))
+                    .fillMaxHeight(animatedFill)
                     .clip(RoundedCornerShape(4.dp))
                     .background(color),
                 contentAlignment = Alignment.Center,
@@ -1582,14 +1647,19 @@ internal fun PortDetailScreenV2(
             onRefresh = onRefresh,
             refreshBusy = refreshing,
         )
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = CCSpace.Side)
-                .padding(top = 6.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
+        CCPullToRefresh(
+            refreshing = refreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier.weight(1f),
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = CCSpace.Side)
+                    .padding(top = 6.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
+            ) {
             // ── cc-port-strip ─────────────────────────────────────────
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1850,6 +1920,7 @@ internal fun PortDetailScreenV2(
                 }
             }
         }
+        }
     }
 }
 
@@ -1888,7 +1959,15 @@ private fun KvDivider(color: Color) {
 /** 全宽紫渐变主 CTA（`.primary` + `.cc-port-primary`；48dp 高，左侧 16dp 白色闪电图标）。 */
 @Composable
 private fun ChargePrimaryCta(text: String, onClick: () -> Unit) {
+    val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val shape = RoundedCornerShape(CCRadius.Full)
+    val fg = if (dark) CCDarkColor.BrandInk else Color.White
+    val brush = if (dark) {
+        Brush.verticalGradient(listOf(CCDarkColor.IrisTop, CCDarkColor.Iris))
+    } else {
+        Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris))
+    }
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1900,16 +1979,19 @@ private fun ChargePrimaryCta(text: String, onClick: () -> Unit) {
                 spotColor = CCColor.Iris.copy(alpha = 0.26f),
             )
             .clip(shape)
-            .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
-            .clickableNoRipple(onClick = onClick),
+            .background(brush)
+            .clickablePressable(targetScale = 0.968f) {
+                haptics.light()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Icon(CCIcons.Bolt, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.White)
-            Text(text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight(650))
+            Icon(CCIcons.Bolt, contentDescription = null, modifier = Modifier.size(16.dp), tint = fg)
+            Text(text, color = fg, fontSize = 15.sp, fontWeight = FontWeight(650))
         }
     }
 }
@@ -1980,6 +2062,14 @@ private fun OccTrack(percent: Int, tone: String, track: Color) {
 
 @Composable
 private fun OccTrack(fraction: Float, tone: String, track: Color) {
+    val springEasing = remember {
+        CubicBezierEasing(CCMotion.SPRING_X1, CCMotion.SPRING_Y1, CCMotion.SPRING_X2, CCMotion.SPRING_Y2)
+    }
+    val animatedFraction by animateFloatAsState(
+        targetValue = fraction.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 350, easing = springEasing),
+        label = "occ-track",
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1989,7 +2079,7 @@ private fun OccTrack(fraction: Float, tone: String, track: Color) {
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .fillMaxWidth(animatedFraction)
                 .height(6.dp)
                 .clip(RoundedCornerShape(CCRadius.Full))
                 .background(toneColor(tone)),
@@ -2014,6 +2104,7 @@ private fun FootButton(
     onClick: () -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val color = when {
         !enabled -> (if (dark) CCDarkColor.Faint else CCColor.Faint)
         active -> activeColor
@@ -2022,7 +2113,11 @@ private fun FootButton(
     Row(
         modifier = modifier
             .heightIn(min = 42.dp)
-            .clickableNoRipple(enabled = enabled, onClick = onClick)
+            .alpha(if (enabled) 1f else 0.48f)
+            .clickablePressable(enabled = enabled) {
+                haptics.light()
+                onClick()
+            }
             .padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -2041,7 +2136,14 @@ private fun KpiCard(value: String, label: String, valueColor: Color, labelColor:
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
         ) {
-            Text(value, fontSize = 21.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, color = valueColor)
+            Text(
+                value,
+                fontSize = 21.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Bold,
+                color = valueColor,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
             Text(label, fontSize = 11.sp, lineHeight = 15.sp, color = labelColor)
         }
     }
@@ -2056,7 +2158,14 @@ private fun SiteKpi(value: String, label: String, valueColor: Color, bg: Color, 
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Text(value, fontSize = 24.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, color = valueColor)
+            Text(
+                value,
+                fontSize = 24.sp,
+                lineHeight = 26.sp,
+                fontWeight = FontWeight.Bold,
+                color = valueColor,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
             Text(label, fontSize = 11.sp, color = slate)
         }
     }
@@ -2087,12 +2196,16 @@ private fun ChargePulse(color: Color) {
 @Composable
 private fun ChargeListBanner(icon: ImageVector, title: String, text: String, tint: Color, open: () -> Unit) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val fg = if (dark) CCDarkColor.Ink else CCColor.Ink
     val bg = androidx.compose.ui.graphics.lerp(if (dark) CCDarkColor.Card else CCColor.Card, tint, .1f)
     val shape = RoundedCornerShape(CCRadius.Card)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(bg).border(1.dp, tint.copy(alpha = .24f), shape)
-            .clickableNoRipple(onClick = open).padding(horizontal = 14.dp, vertical = 12.dp),
+            .clickablePressable {
+                haptics.light()
+                open()
+            }.padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(30.dp).background(tint, CircleShape), contentAlignment = Alignment.Center) {
@@ -2132,7 +2245,13 @@ private fun MetricBox(title: String, value: String, unit: String, hint: String, 
     ) {
         Text(title, fontSize = 11.sp, color = grey)
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
+            Text(
+                value,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = ink,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
             if (unit.isNotEmpty()) Text(" $unit", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = grey)
         }
         Text(hint, fontSize = 11.sp, color = grey)
@@ -2197,137 +2316,115 @@ private fun GuideDialog(
 ) {
     if (state == null) return
     val dark = LocalIsDark.current
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val notifReady = liveStatus.notificationsEnabled && liveStatus.permissionGranted
+    val title = when (state) {
+        is GuideState.BackgroundPoll -> "开启后台空闲提醒"
+        is GuideState.SubscribePort -> "同步开启充电灵动岛？"
+        is GuideState.Permission -> "需要开启系统通知权限"
+        GuideState.Promoted -> "开启 Android 16 实况胶囊"
+    }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = if (dark) CCDarkColor.Card else CCColor.Card,
-            shape = RoundedCornerShape(28.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+    CCModal(
+        title = title,
+        onClose = onDismiss,
+    ) { requestDismiss ->
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (state) {
+                is GuideState.BackgroundPoll -> {
                     Text(
-                        text = when (state) {
-                            is GuideState.BackgroundPoll -> "开启后台空闲提醒"
-                            is GuideState.SubscribePort -> "同步开启充电灵动岛？"
-                            is GuideState.Permission -> "需要开启系统通知权限"
-                            GuideState.Promoted -> "开启 Android 16 实况胶囊"
-                        },
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ink,
-                        modifier = Modifier.weight(1f),
+                        text = "已订阅" +
+                            (state.stationLabel?.takeIf { it.isNotBlank() }?.let { "「$it」" } ?: "") +
+                            "空闲提醒。当前仅在打开应用时每 60 秒检查，切出应用后将无法自动收到提醒。",
+                        fontSize = 14.sp,
+                        lineHeight = 24.sp,
+                        color = grey,
                     )
-                    DialogCloseIcon(onClick = onDismiss)
+                    GuideList(
+                        listOf(
+                            "系统通知权限" to if (notifReady) "已开启" else "待授权",
+                            "后台空闲轮询" to "每 15 分钟自动检查",
+                        ),
+                    )
+                    Text(
+                        "提示：如果需要更及时（每 5 分钟）并展示状态栏进度，可点进任意充电中的插口开启「灵动岛实况」。",
+                        fontSize = 12.sp,
+                        lineHeight = 19.sp,
+                        color = grey,
+                    )
+                    GuideActions {
+                        GuidePrimary("立即开启后台轮询", enabled = !liveBusy, onClick = onEnableBackgroundPoll)
+                        GuideSecondary("暂不开启", onClick = requestDismiss)
+                    }
                 }
-
-                when (state) {
-                    is GuideState.BackgroundPoll -> {
-                        Text(
-                            // 站点名插值（`ChargersPage.tsx:1314`）
-                            text = "已订阅" +
-                                (state.stationLabel?.takeIf { it.isNotBlank() }?.let { "「$it」" } ?: "") +
-                                "空闲提醒。当前仅在打开应用时每 60 秒检查，切出应用后将无法自动收到提醒。",
-                            fontSize = 14.sp,
-                            lineHeight = 24.sp,
-                            color = grey,
+                is GuideState.SubscribePort -> {
+                    val bgOff = !liveStatus.backgroundPollEnabled
+                    Text(
+                        text = "已订阅「${state.stationLabel} · ${state.portLabel} 号口」的空闲提醒。该口当前正在充电，建议同步开启灵动岛实况：",
+                        fontSize = 14.sp,
+                        lineHeight = 24.sp,
+                        color = grey,
+                    )
+                    GuideList(
+                        listOf(
+                            "实况展示" to if (liveStatus.sdkInt >= 36) "Android 16 实况胶囊 + 进度条" else "通知栏常驻进度条",
+                            "检测频率" to "每 5 分钟查一次，空闲后自动提醒并关闭",
+                        ),
+                    )
+                    GuideActions {
+                        GuidePrimary(
+                            if (liveBusy) "正在启动…" else "开启灵动岛实况（推荐）",
+                            enabled = !liveBusy,
+                            onClick = { onStartLiveIsland(state.input, state.portLabel) },
                         )
-                        GuideList(
-                            listOf(
-                                "系统通知权限" to if (notifReady) "已开启" else "待授权",
-                                "后台空闲轮询" to "每 15 分钟自动检查",
-                            ),
-                        )
-                        Text(
-                            "提示：如果需要更及时（每 5 分钟）并展示状态栏进度，可点进任意充电中的插口开启「灵动岛实况」。",
-                            fontSize = 12.sp,
-                            lineHeight = 19.sp,
-                            color = grey,
-                        )
-                        GuideActions {
-                            GuidePrimary("立即开启后台轮询", enabled = !liveBusy, onClick = onEnableBackgroundPoll)
-                            GuideSecondary("暂不开启", onClick = onDismiss)
-                        }
-                    }
-                    is GuideState.SubscribePort -> {
-                        val bgOff = !liveStatus.backgroundPollEnabled
-                        Text(
-                            text = "已订阅「${state.stationLabel} · ${state.portLabel} 号口」的空闲提醒。该口当前正在充电，建议同步开启灵动岛实况：",
-                            fontSize = 14.sp,
-                            lineHeight = 24.sp,
-                            color = grey,
-                        )
-                        GuideList(
-                            listOf(
-                                "实况展示" to if (liveStatus.sdkInt >= 36) "Android 16 实况胶囊 + 进度条" else "通知栏常驻进度条",
-                                "检测频率" to "每 5 分钟查一次，空闲后自动提醒并关闭",
-                            ),
-                        )
-                        GuideActions {
-                            GuidePrimary(
-                                if (liveBusy) "正在启动…" else "开启灵动岛实况（推荐）",
+                        if (bgOff) {
+                            GuideSecondary(
+                                "仅开启 15 分钟后台轮询",
                                 enabled = !liveBusy,
-                                onClick = { onStartLiveIsland(state.input, state.portLabel) },
+                                onClick = onEnableBackgroundPoll,
                             )
-                            if (bgOff) {
-                                GuideSecondary(
-                                    "仅开启 15 分钟后台轮询",
-                                    enabled = !liveBusy,
-                                    onClick = onEnableBackgroundPoll,
-                                )
-                            }
-                            GuideSecondary("暂不开启", onClick = onDismiss)
                         }
+                        GuideSecondary("暂不开启", onClick = requestDismiss)
                     }
-                    is GuideState.Permission -> {
-                        Text(
-                            text = if (state.reason == "bg") {
-                                "后台空闲提醒需要系统通知权限，才能在发现空口时及时推送到通知栏。"
-                            } else {
-                                "充电灵动岛实况依赖系统通知权限在状态栏与通知栏展示实时充电进度。"
-                            },
-                            fontSize = 14.sp,
-                            lineHeight = 24.sp,
-                            color = grey,
-                        )
-                        Text(
-                            "请在跳转后的系统设置中打开「允许通知」，返回后再次点击即可生效。",
-                            fontSize = 12.sp,
-                            lineHeight = 19.sp,
-                            color = grey,
-                        )
-                        GuideActions {
-                            GuidePrimary("前往系统通知设置", onClick = {
-                                onDismiss()
-                                onOpenNotificationSettings()
-                            })
-                            GuideSecondary("稍后再说", onClick = onDismiss)
-                        }
+                }
+                is GuideState.Permission -> {
+                    Text(
+                        text = if (state.reason == "bg") {
+                            "后台空闲提醒需要系统通知权限，才能在发现空口时及时推送到通知栏。"
+                        } else {
+                            "充电灵动岛实况依赖系统通知权限在状态栏与通知栏展示实时充电进度。"
+                        },
+                        fontSize = 14.sp,
+                        lineHeight = 24.sp,
+                        color = grey,
+                    )
+                    Text(
+                        "请在跳转后的系统设置中打开「允许通知」，返回后再次点击即可生效。",
+                        fontSize = 12.sp,
+                        lineHeight = 19.sp,
+                        color = grey,
+                    )
+                    GuideActions {
+                        GuidePrimary("前往系统通知设置", onClick = {
+                            requestDismiss()
+                            onOpenNotificationSettings()
+                        })
+                        GuideSecondary("稍后再说", onClick = requestDismiss)
                     }
-                    GuideState.Promoted -> {
-                        Text(
-                            "充电实况已在通知栏启动。如需在切回桌面或其他应用时于顶部状态栏显示实况胶囊，请在系统设置中允许本应用的「实况通知 / 实时更新」权限。",
-                            fontSize = 14.sp,
-                            lineHeight = 24.sp,
-                            color = grey,
-                        )
-                        GuideActions {
-                            GuidePrimary("去开启实况胶囊权限", onClick = {
-                                onDismiss()
-                                onOpenPromotedSettings()
-                            })
-                            GuideSecondary("知道了", onClick = onDismiss)
-                        }
+                }
+                GuideState.Promoted -> {
+                    Text(
+                        "充电实况已在通知栏启动。如需在切回桌面或其他应用时于顶部状态栏显示实况胶囊，请在系统设置中允许本应用的「实况通知 / 实时更新」权限。",
+                        fontSize = 14.sp,
+                        lineHeight = 24.sp,
+                        color = grey,
+                    )
+                    GuideActions {
+                        GuidePrimary("去开启实况胶囊权限", onClick = {
+                            requestDismiss()
+                            onOpenPromotedSettings()
+                        })
+                        GuideSecondary("知道了", onClick = requestDismiss)
                     }
                 }
             }
@@ -2390,27 +2487,12 @@ private fun GuidePrimary(text: String, enabled: Boolean = true, onClick: () -> U
 
 @Composable
 private fun GuideSecondary(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(CCRadius.Full))
-            .then(
-                if (enabled) Modifier.clickableNoRipple(onClick = onClick) else Modifier,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (LocalIsDark.current) {
-                if (enabled) CCDarkColor.Ink else CCDarkColor.Faint
-            } else {
-                if (enabled) CCColor.Ink else CCColor.Faint
-            },
-        )
-    }
+    ChargeSoftButton(
+        text = text,
+        enabled = enabled,
+        fullWidth = true,
+        onClick = onClick,
+    )
 }
 
 /** 筛选胶囊里的计数徽章（`.cc-chip-count`，`ChargersPage.tsx:1631/1655`）。 */
@@ -2439,17 +2521,6 @@ private fun providerDot(code: String): Color = when (code) {
     "leyaoyao", "lyy" -> CCThemeColor.iris
     "isfdz" -> Color(0xFFFF9500)
     else -> CCColor.Offline
-}
-
-/** 弹窗标题右侧关闭图标（无障碍标签「关闭弹窗」）。 */
-@Composable
-private fun DialogCloseIcon(onClick: () -> Unit) {
-    CCIconButton(
-        icon = CCIcons.Close,
-        contentDescription = "关闭弹窗",
-        onClick = onClick,
-        modifier = Modifier.size(32.dp),
-    )
 }
 
 private fun clockOf(iso: String): String = runCatching {

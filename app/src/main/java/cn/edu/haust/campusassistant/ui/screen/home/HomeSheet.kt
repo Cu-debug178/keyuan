@@ -1,8 +1,15 @@
 package cn.edu.haust.campusassistant.ui.screen.home
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.EaseInOutSine
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,12 +17,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -26,22 +37,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import cn.edu.haust.campusassistant.core.design.component.CCShimmerBox
 import cn.edu.haust.campusassistant.core.design.component.FocusCard
 import cn.edu.haust.campusassistant.core.design.component.FocusCardIdle
 import cn.edu.haust.campusassistant.core.design.component.FocusIdleButton
-import cn.edu.haust.campusassistant.core.design.component.LiveDot
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCFontSize
-import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
@@ -89,31 +107,54 @@ fun HomeSheet(
     focus: HomeFocus?,
     exam: HomeExam?,
     modifier: Modifier = Modifier,
+    onHandleDragStart: () -> Unit = {},
+    onHandleDragDelta: (Float) -> Unit = {},
+    onHandleDragEnd: (Float) -> Unit = {},
+    onHandleDragCancel: () -> Unit = {},
+    swrActive: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            // `.home-sheet-surface { background: var(--ik-ground) }` —— 抽屉是自己的不透明底，
-            // 不跟随画布渐变（DS-17 只作用于页面画布，不改变抽屉语义）
-            .background(if (dark) CCDarkColor.Ground else CCColor.Ground),
+            .background(if (dark) CCDarkColor.Ground else CCColor.Ground)
+            .windowInsetsPadding(WindowInsets.statusBars),
     ) {
-        // ── 拖拽手柄（`.home-sheet-handle-btn` + `.home-sheet-handle`）──
-        // 拖动条常驻可拖（参考站同款），同时作为「收起」的显式抓手。
+        if (swrActive) {
+            HomeSwrBar()
+        }
+        // ── 拖拽手柄（位于 statusBars 下方，防止与系统状态栏重叠）────────
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(20.dp)
-                // 点击手柄 = 收起（`Home.tsx:1085` 的 `onClick={closeFullSheet}`）
-                .clickablePressable(onClick = onCollapse)
-                // 向下拖 12px 即收起（对应参考站 `projectedY > vh*0.28` 的短程语义）
+                .height(22.dp)
+                .clickablePressable {
+                    haptics.light()
+                    onCollapse()
+                }
                 .pointerInput(expanded) {
                     if (!expanded) return@pointerInput
-                    detectVerticalDragGestures { _, dragAmount ->
-                        if (dragAmount > 12f) onCollapse()
-                    }
+                    val velocityTracker = VelocityTracker()
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            velocityTracker.resetTracking()
+                            onHandleDragStart()
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            change.consume()
+                            onHandleDragDelta(dragAmount)
+                        },
+                        onDragEnd = {
+                            onHandleDragEnd(velocityTracker.calculateVelocity().y)
+                        },
+                        onDragCancel = {
+                            onHandleDragCancel()
+                        },
+                    )
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -126,8 +167,6 @@ fun HomeSheet(
             )
         }
 
-        // 注意：滚动与内边距由调用方（HomeScreen）的 content 承担，
-        // 因为 Compose 的滚动容器必须包住全部卡片，不能在中间断开。
         content()
     }
 }
@@ -179,28 +218,39 @@ fun HomeSheetHeaderAndFocus(
     beforeFocus: (@Composable () -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+
+    val spinAngle = if (refreshing && !reduced) {
+        val tr = rememberInfiniteTransition(label = "homeSheetRefresh")
+        val deg by tr.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(800, easing = LinearEasing)),
+            label = "homeSheetRefreshDeg",
+        )
+        deg
+    } else 0f
 
     Column(modifier = modifier.fillMaxWidth()) {
         // ── 标题行 ────────────────────────────────────────────────────
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 2.dp, end = 2.dp, top = 4.dp, bottom = 14.dp),
+                .padding(start = 2.dp, end = 2.dp, top = 2.dp, bottom = 14.dp),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                // `.subtitle.top-eyebrow`：13.5sp/600 grey
                 Text(
-                    text = if(week>0) "$dateText · 第 $week 教学周" else dateText,
+                    text = if (week > 0) "$dateText · 第 $week 教学周" else dateText,
                     color = grey,
                     fontSize = CCFontSize.SubtitleAbove,
                     fontWeight = FontWeight.SemiBold,
                     lineHeight = 18.sp,
                 )
-                // `h1` 手机断点 30sp/700/1.15/字距 0
                 Text(
                     text = dayText,
                     color = ink,
@@ -210,10 +260,10 @@ fun HomeSheetHeaderAndFocus(
                     letterSpacing = 0.sp,
                 )
             }
-            // 「地图」白胶囊 + 刷新圆钮
+            // 「地图」白胶囊 + 刷新圆钮（间距 8.dp）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier
@@ -229,7 +279,10 @@ fun HomeSheetHeaderAndFocus(
                         )
                         .clip(RoundedCornerShape(CCRadius.Full))
                         .background(if (dark) CCDarkColor.Card else CCColor.Card)
-                        .clickablePressable(onClick = onBackToMap)
+                        .clickablePressable {
+                            haptics.light()
+                            onBackToMap()
+                        }
                         .padding(horizontal = 13.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -247,7 +300,6 @@ fun HomeSheetHeaderAndFocus(
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
-                // 刷新圆钮（`.iconbtn.refresh`）
                 Box(
                     modifier = Modifier
                         .size(38.dp)
@@ -262,46 +314,58 @@ fun HomeSheetHeaderAndFocus(
                         )
                         .clip(RoundedCornerShape(CCRadius.Full))
                         .background(if (dark) CCDarkColor.Card else CCColor.Card)
-                        .clickablePressable(onClick = onRefresh),
+                        .graphicsLayer { alpha = if (refreshing) 0.56f else 1f }
+                        .clickablePressable(enabled = !refreshing) {
+                            haptics.light()
+                            onRefresh()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = CCIcons.Refresh,
                         contentDescription = if (refreshing) "正在刷新" else "刷新数据",
                         tint = ink,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier
+                            .size(18.dp)
+                            .graphicsLayer { rotationZ = spinAngle },
                     )
                 }
             }
         }
 
-        // ── 焦点卡 ────────────────────────────────────────────────────
+        // ── 焦点卡 / 同步提示 / 骨架屏 ──────────────────────────────
         beforeFocus?.invoke()
-        if (focus != null) {
+        if (syncMessage.isNotBlank()) {
+            HomeSyncBanner(text = syncMessage, modifier = Modifier.padding(bottom = CCSpace.CardGap))
+        }
+        val showInitialSkeleton = refreshing && !hasTable && loggedIn && focus == null
+        if (showInitialSkeleton) {
+            HomeLoadingSkeleton()
+        } else if (focus != null) {
             val live = focus.phase == HomeFocusPhase.CURRENT
+            val sessionPairs = focus.sessions.map { s ->
+                val meta = listOf(s.room.ifBlank { "教室待定" }, s.teacher)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                s.name to meta.ifBlank { null }
+            }
+            val spanLabel = formatMinutesSpan(focus.minutesLeft)
             FocusCard(
                 badge = if (live) "正在上课" else "下一节课",
                 timeText = "${focus.start} – ${focus.end} · 全部课表 ›",
                 title = focus.sessions.firstOrNull()?.name ?: "今天的课",
-                subtitle = buildString {
-                    val room = focus.sessions.firstOrNull()?.room
-                    val teacher = focus.sessions.firstOrNull()?.teacher
-                    if (!room.isNullOrBlank()) append(room)
-                    if (!teacher.isNullOrBlank()) {
-                        if (isNotEmpty()) append(" · ")
-                        append(teacher)
-                    }
-                }.ifBlank { null },
+                subtitle = sessionPairs.firstOrNull()?.second,
                 footer = buildString {
-                    if (live) append("还有 ${focus.minutesLeft} 分钟下课")
-                    else append("${focus.minutesLeft} 分钟后开始")
+                    if (live) append("还有 $spanLabel 下课")
+                    else append("$spanLabel 后开始")
                     if (focus.remainingToday > 1) append(" · 今天还有 ${focus.remainingToday} 段课")
                 },
                 showLiveDot = live,
                 onClick = onOpenSchedule,
+                sessions = sessionPairs,
+                showPinIcon = true,
             )
         } else {
-            // `Home.tsx:1465-1496`：六种主标题 + 三档副标题 + 两枚按钮
             val idle = focusIdleCopy(
                 refreshing = refreshing,
                 loggedIn = loggedIn,
@@ -324,6 +388,131 @@ fun HomeSheetHeaderAndFocus(
                     FocusIdleAction.NONE -> null
                 },
             )
+        }
+    }
+}
+
+internal fun formatMinutesSpan(minutes: Int): String {
+    val safe = minutes.coerceAtLeast(0)
+    if (safe < 60) return "$safe 分钟"
+    val h = safe / 60
+    val m = safe % 60
+    return if (m > 0) "$h 小时 $m 分钟" else "$h 小时"
+}
+
+@Composable
+private fun HomeSwrBar() {
+    val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val iris = if (dark) CCDarkColor.Iris else CCColor.Iris
+    val irisLight = if (dark) Color(0xFFB5ACFF) else CCColor.IrisTop
+    val progress = if (reduced) 0.5f else {
+        val tr = rememberInfiniteTransition(label = "homeSwrBar")
+        val p by tr.animateFloat(
+            initialValue = -0.35f,
+            targetValue = 1.15f,
+            animationSpec = infiniteRepeatable(tween(1150, easing = EaseInOutSine)),
+            label = "homeSwrBarX",
+        )
+        p
+    }
+    Canvas(modifier = Modifier.fillMaxWidth().height(2.5.dp)) {
+        val w = this.size.width
+        val h = this.size.height
+        val segW = w * 0.4f
+        val x = progress * w
+        drawRoundRect(
+            brush = Brush.horizontalGradient(listOf(Color.Transparent, iris, irisLight, Color.Transparent), startX = x, endX = x + segW),
+            topLeft = Offset(x, 0f),
+            size = Size(segW, h),
+            cornerRadius = CornerRadius(h / 2f, h / 2f),
+        )
+    }
+}
+
+@Composable
+internal fun HomeSyncBanner(text: String, modifier: Modifier = Modifier) {
+    val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val iris = if (dark) CCDarkColor.Iris else CCColor.Iris
+    val cardBg = if (dark) CCDarkColor.Card else CCColor.Card
+    val dotAlpha = if (reduced) 0.85f else {
+        val tr = rememberInfiniteTransition(label = "syncDot")
+        val a by tr.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.35f,
+            animationSpec = infiniteRepeatable(tween(1200, easing = EaseInOutSine), RepeatMode.Reverse),
+            label = "syncDotA",
+        )
+        a
+    }
+    val trackPos = if (reduced) 0.3f else {
+        val tr = rememberInfiniteTransition(label = "syncTrack")
+        val p by tr.animateFloat(
+            initialValue = -0.8f,
+            targetValue = 1.8f,
+            animationSpec = infiniteRepeatable(tween(1100, easing = EaseInOutSine)),
+            label = "syncTrackX",
+        )
+        p
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(cardBg)
+            .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, RoundedCornerShape(16.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .graphicsLayer { alpha = dotAlpha }
+                    .clip(CircleShape)
+                    .background(iris),
+            )
+            Text(
+                text = text,
+                color = if (dark) CCDarkColor.Grey else CCColor.Grey,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        Canvas(modifier = Modifier.fillMaxWidth().height(2.5.dp)) {
+            val w = this.size.width
+            val h = this.size.height
+            val segW = w * 0.45f
+            val x = trackPos * w
+            drawRect(
+                brush = Brush.horizontalGradient(listOf(Color.Transparent, iris, Color.Transparent), startX = x, endX = x + segW),
+                topLeft = Offset(x, 0f),
+                size = Size(segW, h),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun HomeLoadingSkeleton() {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
+    ) {
+        CCShimmerBox(modifier = Modifier.fillMaxWidth().height(152.dp), shape = RoundedCornerShape(24.dp))
+        CCShimmerBox(modifier = Modifier.fillMaxWidth().height(118.dp), shape = RoundedCornerShape(20.dp))
+        CCShimmerBox(modifier = Modifier.fillMaxWidth().height(136.dp), shape = RoundedCornerShape(20.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CCShimmerBox(modifier = Modifier.weight(1f).height(116.dp), shape = RoundedCornerShape(18.dp))
+            CCShimmerBox(modifier = Modifier.weight(1f).height(116.dp), shape = RoundedCornerShape(18.dp))
         }
     }
 }

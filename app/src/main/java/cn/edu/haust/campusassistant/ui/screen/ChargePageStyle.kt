@@ -1,5 +1,7 @@
 package cn.edu.haust.campusassistant.ui.screen
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -9,9 +11,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -22,8 +29,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.haust.campusassistant.core.design.component.CCPageHeader
-import cn.edu.haust.campusassistant.core.design.component.clickableNoRipple
+import cn.edu.haust.campusassistant.core.design.component.clickablePressable
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
 import cn.edu.haust.campusassistant.core.design.token.*
 
@@ -61,20 +69,25 @@ internal fun ChargeChip(
     compact: Boolean = false,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val card = if (dark) CCDarkColor.Card else CCColor.Card
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val iris = if (dark) CCDarkColor.Iris else CCColor.Iris
     val neutral = if (dark) CCDarkColor.Hairline else CCColor.Hairline
     val accent = if (favorite) CCColor.Charging else iris
-    val fg = if (selected) Color.White else if (favorite) accent else grey
+    val selectedFg = if (favorite || !dark) Color.White else CCDarkColor.BrandInk
+    val fg = if (selected) selectedFg else if (favorite) accent else grey
     val fgEnabled = fg.copy(alpha = if (enabled) 1f else .48f)
     Row(
         Modifier.clip(CircleShape)
             .background(if (selected) accent else card)
             .border(1.dp, if (selected) Color.Transparent else if (favorite) accent.copy(alpha = .28f) else neutral, CircleShape)
             .semantics { this.selected = selected }
-            .clickableNoRipple(enabled = enabled, onClick = onClick)
+            .clickablePressable(enabled = enabled) {
+                haptics.light()
+                onClick()
+            }
             .defaultMinSize(minHeight = if (compact) 30.dp else 32.dp)
             .padding(
                 horizontal = if (compact) 10.dp else 14.dp,
@@ -109,23 +122,57 @@ internal fun ChargeChip(
 @Composable
 internal fun ChargeSearch(query: String, change: (String) -> Unit) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val chip = if (dark) CCDarkColor.Chip else CCColor.Chip
+    val hairline = if (dark) CCDarkColor.Hairline else CCColor.Hairline
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) CCThemeColor.iris else hairline,
+        animationSpec = tween(durationMillis = 160),
+        label = "charge-search-border",
+    )
+    val shape = RoundedCornerShape(CCRadius.Picture)
     BasicTextField(
-        value = query, onValueChange = change, singleLine = true,
+        value = query,
+        onValueChange = change,
+        singleLine = true,
         textStyle = TextStyle(color = ink, fontSize = 13.sp, lineHeight = 19.sp),
         cursorBrush = SolidColor(CCThemeColor.iris),
-        modifier = Modifier.fillMaxWidth().height(42.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(42.dp)
+            .onFocusChanged { focused = it.isFocused },
         decorationBox = { input ->
             Row(
-                Modifier.fillMaxSize().background(chip, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically,
+                Modifier
+                    .fillMaxSize()
+                    .clip(shape)
+                    .background(chip, shape)
+                    .border(1.dp, borderColor, shape)
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(CCIcons.Search, null, Modifier.size(15.dp), tint = grey)
+                Icon(CCIcons.Search, null, Modifier.size(15.dp), tint = if (focused) CCThemeColor.iris else grey)
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) Text("搜索楼栋，如 乾园8 / 菁园", color = grey, fontSize = 13.sp, maxLines = 1)
                     input()
+                }
+                if (query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickablePressable {
+                                haptics.light()
+                                change("")
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(CCIcons.Close, contentDescription = "清除搜索", modifier = Modifier.size(14.dp), tint = grey)
+                    }
                 }
             }
         },
@@ -160,6 +207,7 @@ internal fun ChargeSoftButton(
     onClick: () -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val bg = if (dark) CCDarkColor.Chip else CCColor.Chip
     val stroke = if (dark) CCDarkColor.Hairline else CCColor.Hairline
@@ -170,7 +218,10 @@ internal fun ChargeSoftButton(
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, stroke, CircleShape)
-            .clickableNoRipple(enabled = enabled, onClick = onClick)
+            .clickablePressable(enabled = enabled, targetScale = 0.965f) {
+                haptics.light()
+                onClick()
+            }
             .padding(horizontal = 16.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,

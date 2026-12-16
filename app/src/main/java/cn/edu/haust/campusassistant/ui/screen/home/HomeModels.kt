@@ -75,7 +75,7 @@ data class HomeExam(
     val name: String,
     val timeRange: String,
     val room: String,
-    val daysLeft: Int,
+    val daysLeft: Int? = null,
 )
 
 // ─────────────────────────────────────────────────────────────────────────────

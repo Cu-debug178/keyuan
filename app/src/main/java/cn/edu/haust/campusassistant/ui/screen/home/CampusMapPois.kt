@@ -736,7 +736,8 @@ object CampusMapPois {
                 val label = CampusMapData.categoryLabel(p.category)
                 p.name.contains(q, ignoreCase = true) ||
                     label.contains(q, ignoreCase = true) ||
-                    p.badge.orEmpty().contains(q, ignoreCase = true)
+                    p.badge.orEmpty().contains(q, ignoreCase = true) ||
+                    p.desc.contains(q, ignoreCase = true)
             }
             .take(8)
             .map { p ->

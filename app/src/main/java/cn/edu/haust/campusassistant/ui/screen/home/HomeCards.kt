@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import cn.edu.haust.campusassistant.core.design.component.CCCard
 import cn.edu.haust.campusassistant.core.design.component.CCSectionRow
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
 import cn.edu.haust.campusassistant.core.design.token.CCColor
@@ -129,63 +131,42 @@ fun HomeExamCard(
     modifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
-    // `Home.tsx:1240`：exam.days != null && exam.days <= 14 → ' urgent'
-    val urgent = exam.daysLeft <= 14
+    val haptics = LocalHaptics.current
+    val days = exam.daysLeft
+    val urgent = days != null && days <= 14
 
     val cardShape = RoundedCornerShape(CCRadius.Card)
-
-    // `.exam-card.urgent { background: linear-gradient(135deg, …) }`；非 urgent 是纯白卡
-    val cardBrush = when {
-        urgent && dark -> Brush.linearGradient(
-            listOf(CCDarkColor.ExamUrgentGradientStart, CCDarkColor.Card),
-        )
-        urgent -> Brush.linearGradient(
-            listOf(CCColor.ExamUrgentGradientStart, CCColor.Card),
-        )
-        dark -> Brush.linearGradient(listOf(CCDarkColor.Card, CCDarkColor.Card))
-        else -> Brush.linearGradient(listOf(CCColor.Card, CCColor.Card))
-    }
-    // `.exam-card { border: 1px solid var(--line) }`；urgent 覆盖为 #f8d4cf
-    val cardBorder = when {
-        urgent && dark -> CCDarkColor.ExamUrgentBorder
-        urgent -> CCColor.ExamUrgentBorder
-        dark -> CCDarkColor.Hairline
-        else -> CCColor.Hairline
-    }
-    // `.exam-card::before`：普通 = var(--brand)（iris），urgent = #e5484d
-    val barColor = if (urgent) {
-        if (dark) CCDarkColor.ExamUrgentBar else CCColor.ExamUrgentBar
-    } else {
-        CCThemeColor.iris
-    }
-    // `.exam-card-tag`：普通 = var(--tint)/var(--brand)；urgent = #ffe5e3/#cf2e33
-    val tagBg = when {
-        urgent && dark -> CCDarkColor.ExamUrgentTagBg
-        urgent -> CCColor.ExamUrgentTagBg
-        dark -> CCDarkColor.IrisTint
-        else -> CCThemeColor.irisTint
-    }
-    val tagFg = when {
-        urgent && dark -> CCDarkColor.ExamUrgentTagFg
-        urgent -> CCColor.ExamUrgentTagFg
-        dark -> CCDarkColor.Iris
-        else -> CCThemeColor.iris
-    }
-    // `.exam-card-count`
-    val countBg = when {
-        urgent && dark -> CCDarkColor.ExamUrgentCountBg
-        urgent -> CCColor.ExamUrgentCountBg
-        dark -> CCDarkColor.IrisTint
-        else -> CCThemeColor.irisTint
-    }
-    val countFg = when {
-        urgent && dark -> CCDarkColor.ExamUrgentTagFg
-        urgent -> CCColor.ExamUrgentTagFg
-        dark -> CCDarkColor.Iris
-        else -> CCThemeColor.iris
-    }
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val tagBg = when {
+        urgent && dark -> Color(0x2EF2838C)
+        urgent -> Color(0x24EC6F78)
+        dark -> CCDarkColor.Chip
+        else -> CCColor.Chip
+    }
+    val tagFg = when {
+        urgent && dark -> CCDarkColor.HueRose
+        urgent -> CCColor.HueRoseText
+        dark -> CCDarkColor.Slate
+        else -> CCColor.Slate
+    }
+    val tagIconTint = when {
+        urgent && dark -> CCDarkColor.HueRose
+        urgent -> CCColor.HueRose
+        dark -> CCDarkColor.HueApricot
+        else -> CCColor.HueApricot
+    }
+    val countBg = when {
+        urgent && dark -> Color(0x29F2838C)
+        urgent -> Color(0x21EC6F78)
+        dark -> CCDarkColor.Chip
+        else -> CCColor.Chip
+    }
+    val countFg = when {
+        urgent && dark -> CCDarkColor.HueRose
+        urgent -> CCColor.HueRoseText
+        else -> ink
+    }
 
     // `Home.tsx:1252`：[date, time, room].filter(Boolean).join(' · ') || '考场待公布'
     val meta = listOf(exam.timeRange, exam.room)
@@ -196,7 +177,6 @@ fun HomeExamCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            // CCCard 同参数：亮色紫灰柔光投影，深色无投影
             .then(
                 if (dark) Modifier else Modifier.shadow(
                     elevation = CCShadow.CardElevation,
@@ -206,105 +186,88 @@ fun HomeExamCard(
                 )
             )
             .clip(cardShape)
-            .background(cardBrush)
-            .border(1.dp, cardBorder, cardShape)
+            .background(if (dark) CCDarkColor.Card else CCColor.Card)
             .semantics { contentDescription = "考试倒计时，${exam.name}" }
-            .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE, onClick = onClick),
+            .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                haptics.light()
+                onClick()
+            },
     ) {
-        // `height(IntrinsicSize.Min)` 挂在 Row 上，::before 竖条才能用 fillMaxHeight 撑满
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(IntrinsicSize.Min),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // `.exam-card::before { left:0; width:4px; background:… }`
-            Box(
-                modifier = Modifier
-                    .width(4.dp)
-                    .fillMaxHeight()
-                    .background(barColor),
-            )
-
-            // `.exam-card { padding:16px 18px 16px 20px }`，左侧 20 含 4px 竖条
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 16.dp, end = 18.dp, top = 16.dp, bottom = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                // ── .exam-card-copy（gap 4） ──────────────────────────────
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    // .exam-card-tag：11px/700、padding 3/9、胶囊、gap 5、图标 14
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(CCRadius.Full))
-                            .background(tagBg)
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = CCIcons.Cap,
-                            contentDescription = null,
-                            tint = tagFg,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = "考试倒计时",
-                            color = tagFg,
-                            fontSize = CCFontSize.Micro,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    // .exam-card-copy b：17px / 1.35 / 650
-                    Text(
-                        text = exam.name,
-                        color = ink,
-                        fontSize = CCFontSize.HomeExamTitle,
-                        fontWeight = FontWeight.SemiBold,
-                        lineHeight = 23.sp,   // 17 * 1.35
-                    )
-                    // .exam-card-copy small：12px muted
-                    Text(
-                        text = meta,
-                        color = grey,
-                        fontSize = CCFontSize.SmallText,
-                    )
-                }
-
-                // ── .exam-card-count（min-width 68 / padding 10·14 / radius 16）──
-                Column(
+                Row(
                     modifier = Modifier
-                        .widthIn(min = 68.dp)
-                        .clip(RoundedCornerShape(CCRadius.ExamCount))
-                        .background(countBg)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(tagBg)
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    // strong：32px / 750 / −1 / line-height 1 / tabular-nums
-                    Text(
-                        text = exam.daysLeft.coerceAtLeast(0).toString(),
-                        color = countFg,
-                        fontSize = CCFontSize.HomeExamCount,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-1).sp,
-                        lineHeight = 32.sp,
+                    Icon(
+                        imageVector = CCIcons.Cap,
+                        contentDescription = null,
+                        tint = tagIconTint,
+                        modifier = Modifier.size(13.dp),
                     )
-                    // small：margin-top 3 / 11px / 650 / opacity .9
                     Text(
-                        text = if (exam.daysLeft <= 0) "今天开考" else "天后",
-                        color = countFg.copy(alpha = 0.9f),
-                        fontSize = CCFontSize.Micro,
+                        text = "考试倒计时",
+                        color = tagFg,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        lineHeight = 14.sp,
-                        modifier = Modifier.padding(top = 3.dp),
                     )
                 }
+                Text(
+                    text = exam.name,
+                    color = ink,
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 22.sp,
+                )
+                Text(
+                    text = meta,
+                    color = grey,
+                    fontSize = 12.5.sp,
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 64.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(countBg)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = days?.coerceAtLeast(0)?.toString() ?: "—",
+                    color = countFg,
+                    fontSize = 28.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-1).sp,
+                    lineHeight = 28.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                Text(
+                    text = when {
+                        days == null -> "待定"
+                        days <= 0 -> "今天开考"
+                        else -> "天后"
+                    },
+                    color = countFg.copy(alpha = 0.82f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 14.sp,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
             }
         }
     }
@@ -670,8 +633,10 @@ fun HomeTodaySchedule(
     emptyMessage: String = "今天没有排课。",
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val hairline = if (dark) CCDarkColor.Hairline else CCColor.Hairline
+    val groups = classes.groupBy { it.start to it.end }.values.toList()
 
     // `.block { display:grid; gap:8px }`
     Column(
@@ -686,8 +651,6 @@ fun HomeTodaySchedule(
         )
 
         // `.day-list`（白卡 padding 4·16，整卡可点，role="button"）
-        // 不用 CCCard 的 onClick：`.schedule-clickable:active { transform: scale(.99) }`
-        // 与 CCCard 默认的 0.97 不同，这里必须走 0.99 才与参考站一致。
         val listShape = RoundedCornerShape(CCRadius.Card)
         Box(
             modifier = Modifier
@@ -704,15 +667,17 @@ fun HomeTodaySchedule(
                 .background(if (dark) CCDarkColor.Card else CCColor.Card)
                 .clickablePressable(
                     targetScale = CCMotion.SCHEDULE_PRESS_SCALE,
-                    onClick = onOpenSchedule,
-                ),
+                ) {
+                    haptics.light()
+                    onOpenSchedule()
+                },
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
             ) {
-                if (classes.isEmpty()) {
+                if (groups.isEmpty()) {
                     // `.day-list-empty { padding:14px 4px 18px; text-align:center; 13px }`
                     Text(
                         text = emptyMessage,
@@ -724,12 +689,12 @@ fun HomeTodaySchedule(
                             .padding(start = 4.dp, end = 4.dp, top = 14.dp, bottom = 18.dp),
                     )
                 } else {
-                    classes.forEachIndexed { index, cls ->
+                    groups.forEachIndexed { index, slotClasses ->
                         if (index > 0) {
                             // `.day-row + .day-row { border-top:1px solid var(--ik-hairline) }`
                             Box(Modifier.fillMaxWidth().height(1.dp).background(hairline))
                         }
-                        DayRow(cls = cls, dark = dark)
+                        DayRow(slotClasses = slotClasses, dark = dark)
                     }
                 }
             }
@@ -738,7 +703,7 @@ fun HomeTodaySchedule(
 }
 
 /**
- * 课表的一行 —— `.day-row`（`app.css:279-295`）。
+ * 课表的一行 —— `.day-row`（`app.css:279-295`，同 start/end 并行课竖排）。
  *
  * - [HomeClassPhase.CURRENT]：`.day-time b` 与 `.day-state` 变 iris + 600，状态字「上课中」
  * - [HomeClassPhase.ENDED]：整行 `opacity: .52`，状态字「已结束」
@@ -746,15 +711,21 @@ fun HomeTodaySchedule(
  */
 @Composable
 private fun DayRow(
-    cls: HomeClass,
+    slotClasses: List<HomeClass>,
     dark: Boolean,
 ) {
+    val first = slotClasses.first()
+    val phase = when {
+        slotClasses.any { it.phase == HomeClassPhase.CURRENT } -> HomeClassPhase.CURRENT
+        slotClasses.all { it.phase == HomeClassPhase.ENDED } -> HomeClassPhase.ENDED
+        else -> HomeClassPhase.UPCOMING
+    }
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val iris = CCThemeColor.iris
 
-    val isCurrent = cls.phase == HomeClassPhase.CURRENT
-    val isEnded = cls.phase == HomeClassPhase.ENDED
+    val isCurrent = phase == HomeClassPhase.CURRENT
+    val isEnded = phase == HomeClassPhase.ENDED
 
     // `.day-row.ended { opacity: .52 }`
     val rowModifier = if (isEnded) {
@@ -778,31 +749,40 @@ private fun DayRow(
                 .padding(top = 2.dp),
         ) {
             Text(
-                text = cls.start,
+                text = first.start,
                 color = if (isCurrent) iris else ink,
                 fontSize = CCFontSize.CardBody,
-                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                lineHeight = 20.sp,   // 15 * 1.35
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 20.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
             Text(
-                text = cls.end,
+                text = first.end,
                 color = grey,
                 fontSize = CCFontSize.SmallText,
-                lineHeight = 16.sp,   // 12 * 1.35
+                lineHeight = 16.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
 
-        // `.day-items > .day-item`：13 圆角、3px 左色条、分类色 10% 浅底
-        DayItem(
-            cls = cls,
-            dark = dark,
-            ink = ink,
-            grey = grey,
+        // `.day-items > .day-item`：同节多门课竖排 gap 8dp
+        Column(
             modifier = Modifier.weight(1f),
-        )
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            slotClasses.forEach { cls ->
+                DayItem(
+                    cls = cls,
+                    dark = dark,
+                    ink = ink,
+                    grey = grey,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
 
         // `.day-state`：11.5px、padding-top 4、current 变 iris 600
-        val stateText = when (cls.phase) {
+        val stateText = when (phase) {
             HomeClassPhase.CURRENT -> "上课中"
             HomeClassPhase.ENDED -> "已结束"
             HomeClassPhase.UPCOMING -> ""

@@ -124,23 +124,26 @@ object CampusMapLabels {
         alwaysVisible: Boolean,
         selectedId: String?,
         initialOccupied: List<Rect> = emptyList(),
+        density: Float = 1f,
     ): List<LabelPlacement> {
         if (viewportWidth < 10f || viewportHeight < 10f) {
-            return inputs.map { LabelPlacement(it, visible = false, rect = rectOf(it)) }
+            return inputs.map { LabelPlacement(it, visible = false, rect = rectOf(it, density)) }
         }
         val detail = zoom >= DETAIL_ZOOM
         // `visibleBottom = Math.max(120, h - bottomSafePx - 12)`
-        val visibleBottom = max(120f, viewportHeight - bottomSafePx - 12f)
+        val visibleBottom = max(120f, viewportHeight - bottomSafePx - 12f * density)
         val occupied = ArrayList<Rect>(inputs.size + initialOccupied.size)
         occupied.addAll(initialOccupied)
 
         return inputs.map { label ->
-            val rect = rectOf(label)
+            val rect = rectOf(label, density)
             val active = selectedId != null && label.id == selectedId
             var show = active || alwaysVisible || detail || KEY_LANDMARK_NAMES.contains(label.name)
             if (show) {
-                val inView = rect.left > 4f && rect.right < viewportWidth - 4f &&
-                    rect.top > 4f && rect.bottom < visibleBottom
+                val insetX = 4f * density
+                val insetTop = 4f * density
+                val inView = rect.left > insetX && rect.right < viewportWidth - insetX &&
+                    rect.top > insetTop && rect.bottom < visibleBottom
                 if (!active) {
                     show = inView && occupied.none { it.overlaps(rect) }
                 }
@@ -177,9 +180,9 @@ object CampusMapLabels {
         ),
     )
 
-    private fun rectOf(l: LabelInput): Rect {
-        val halfW = l.width * 0.5f + 4f
-        val halfH = l.height * 0.5f + 3f
+    private fun rectOf(l: LabelInput, density: Float = 1f): Rect {
+        val halfW = l.width * 0.5f + 4f * density
+        val halfH = l.height * 0.5f + 3f * density
         return Rect(
             left = l.centerX - halfW,
             top = l.centerY - halfH,

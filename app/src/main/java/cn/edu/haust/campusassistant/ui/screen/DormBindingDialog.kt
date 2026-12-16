@@ -2,20 +2,45 @@ package cn.edu.haust.campusassistant.ui.screen
 
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import cn.edu.haust.campusassistant.DormPowerRepository
+import cn.edu.haust.campusassistant.PowerLoginRequired
+import cn.edu.haust.campusassistant.PowerRoom
+import cn.edu.haust.campusassistant.RoomOption
+import cn.edu.haust.campusassistant.core.design.component.CCDialog
+import cn.edu.haust.campusassistant.core.design.component.CCGlassButton
+import cn.edu.haust.campusassistant.core.design.component.CCGlassSize
+import cn.edu.haust.campusassistant.core.design.component.CCGlassVariant
+import cn.edu.haust.campusassistant.core.design.component.CCModal
+import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.token.CCColor
+import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import cn.edu.haust.campusassistant.DormPowerRepository
-import cn.edu.haust.campusassistant.PowerRoom
-import cn.edu.haust.campusassistant.PowerLoginRequired
-import cn.edu.haust.campusassistant.RoomOption
 
 internal fun openCampusCompanion(context: Context) {
     val open = context.packageManager.getLaunchIntentForPackage("com.lantu.MobileCampus.haust")
@@ -26,10 +51,42 @@ internal fun openCampusCompanion(context: Context) {
 @Composable
 internal fun AirconServiceDialog(close: () -> Unit) {
     val context = LocalContext.current
-    AlertDialog(onDismissRequest = close, title = { Text("空调电费") },
-        text = { Text("请在「我i科大」查看宿舍空调剩余电量或充值。") },
-        confirmButton = { Button({ openCampusCompanion(context) }) { Text("打开「我i科大」") } },
-        dismissButton = { TextButton(close) { Text("关闭") } })
+    val dark = LocalIsDark.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    CCDialog(onClose = close) { requestDismiss ->
+        Text(
+            text = "空调电费",
+            color = ink,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "请在「我i科大」查看宿舍空调剩余电量或充值。",
+            color = grey,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CCGlassButton(
+                onClick = { requestDismiss() },
+                variant = CCGlassVariant.Secondary,
+                size = CCGlassSize.Md,
+                text = "关闭",
+                modifier = Modifier.weight(1f),
+            )
+            CCGlassButton(
+                onClick = { openCampusCompanion(context) },
+                variant = CCGlassVariant.Primary,
+                size = CCGlassSize.Md,
+                text = "打开「我i科大」",
+                modifier = Modifier.weight(1.4f),
+            )
+        }
+    }
 }
 
 private data class BindingOptions(
@@ -42,6 +99,9 @@ private data class BindingOptions(
 @Composable
 fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val dark = LocalIsDark.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val scope = rememberCoroutineScope()
     val current by repository.state.collectAsState()
     var area by remember { mutableStateOf(current.room?.area) }
@@ -68,52 +128,130 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
     }
     val problem = listOf(areas, buildings, rooms).firstOrNull { it.error != null }
     val auth = problem?.auth == true || current.authNeeded
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (current.room == null) "绑定宿舍电费房间" else "更改宿舍电费房间") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RoomPicker("校区／园区", areas, area) { area = it; building = null; room = null }
-                RoomPicker("楼栋", buildings, building) { building = it; room = null }
-                RoomPicker("房间", rooms, room) { room = it }
-                problem?.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (auth) TextButton(onLogin) { Text("登录统一支付平台") }
-                else if (problem != null) TextButton({ revision++ }) { Text("重试") }
-                if (saveIssue.isNotBlank()) Text(saveIssue, color = MaterialTheme.colorScheme.error)
-                current.room?.let {
-                    Text("当前绑定 " + it.label)
-                    Row {
-                        TextButton({ scope.launch { repository.refresh() } }) { Text("刷新电量") }
-                        TextButton({ scope.launch { repository.unlink(); area = null; building = null; room = null } }) { Text("解除绑定") }
-                    }
-                }
-                TextButton({ openCampusCompanion(context) }) { Text("打开「我i科大」充值宿舍电费") }
+
+    CCModal(
+        title = if (current.room == null) "绑定宿舍电费房间" else "更改宿舍电费房间",
+        subtitle = "仅用于查询照明电费；绑定后可在首页下滑卡片查看",
+        onClose = onDismiss,
+    ) { requestDismiss ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            RoomPicker("校区／园区", areas, area) { area = it; building = null; room = null }
+            RoomPicker("楼栋", buildings, building) { building = it; room = null }
+            RoomPicker("房间", rooms, room) { room = it }
+            problem?.error?.let {
+                Text(it, color = CCColor.HueRose, fontSize = 12.5.sp)
             }
-        },
-        confirmButton = {
-            Button({
-                val selected = PowerRoom(area ?: return@Button, building ?: return@Button, room ?: return@Button)
-                scope.launch {
-                    saving = true
-                    try { repository.bind(selected); onDismiss() }
-                    catch (_: Exception) { saveIssue = "宿舍未保存，请重试。" }
-                    finally { saving = false }
+            if (auth) {
+                CCGlassButton(
+                    onClick = { onLogin() },
+                    variant = CCGlassVariant.Secondary,
+                    size = CCGlassSize.Sm,
+                    text = "登录统一支付平台",
+                    block = true,
+                )
+            } else if (problem != null) {
+                CCGlassButton(
+                    onClick = { revision++ },
+                    variant = CCGlassVariant.Secondary,
+                    size = CCGlassSize.Sm,
+                    text = "重试加载",
+                    block = true,
+                )
+            }
+            if (saveIssue.isNotBlank()) {
+                Text(saveIssue, color = CCColor.HueRose, fontSize = 12.5.sp)
+            }
+            current.room?.let { bound ->
+                Text("当前绑定：${bound.label}", color = grey, fontSize = 12.5.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CCGlassButton(
+                        onClick = { repository.refresh() },
+                        variant = CCGlassVariant.Secondary,
+                        size = CCGlassSize.Sm,
+                        text = "刷新电量",
+                        modifier = Modifier.weight(1f),
+                    )
+                    CCGlassButton(
+                        onClick = {
+                            repository.unlink()
+                            area = null; building = null; room = null
+                        },
+                        variant = CCGlassVariant.Danger,
+                        size = CCGlassSize.Sm,
+                        text = "解除绑定",
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-            }, enabled = !saving && area != null && building != null && room != null) { Text(if (saving) "保存中…" else "保存绑定") }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("取消") } },
-    )
+            }
+            CCGlassButton(
+                onClick = { openCampusCompanion(context) },
+                variant = CCGlassVariant.Clear,
+                size = CCGlassSize.Sm,
+                text = "打开「我i科大」充值宿舍电费",
+                block = true,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CCGlassButton(
+                    onClick = { requestDismiss() },
+                    variant = CCGlassVariant.Secondary,
+                    size = CCGlassSize.Md,
+                    text = "取消",
+                    modifier = Modifier.weight(1f),
+                )
+                CCGlassButton(
+                    onClick = {
+                        val selected = PowerRoom(area ?: return@CCGlassButton, building ?: return@CCGlassButton, room ?: return@CCGlassButton)
+                        scope.launch {
+                            saving = true
+                            try {
+                                repository.bind(selected)
+                                requestDismiss()
+                            } catch (_: Exception) {
+                                saveIssue = "宿舍未保存，请重试。"
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
+                    variant = CCGlassVariant.Primary,
+                    size = CCGlassSize.Md,
+                    text = if (saving) "保存中…" else "保存绑定",
+                    pending = saving,
+                    enabled = !saving && area != null && building != null && room != null,
+                    modifier = Modifier.weight(1.4f),
+                )
+            }
+        }
+    }
 }
 
 @Composable
 private fun RoomPicker(label: String, options: BindingOptions, picked: RoomOption?, select: (RoomOption) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Column {
-        Text(label, style = MaterialTheme.typography.labelMedium)
+    val dark = LocalIsDark.current
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, color = grey, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Box {
-            OutlinedButton({ open = true }, Modifier.fillMaxWidth(), enabled = options.items.isNotEmpty()) {
-                Text(picked?.name ?: if (options.busy) "正在加载…" else "选择" + label)
-            }
+            CCGlassButton(
+                onClick = { open = true },
+                variant = CCGlassVariant.Secondary,
+                size = CCGlassSize.Md,
+                block = true,
+                enabled = options.items.isNotEmpty(),
+                text = picked?.name ?: if (options.busy) "正在加载…" else "选择$label",
+            )
             DropdownMenu(open, { open = false }, Modifier.heightIn(max = 260.dp)) {
                 options.items.forEach { option ->
                     DropdownMenuItem(text = { Text(option.name) }, onClick = { select(option); open = false })

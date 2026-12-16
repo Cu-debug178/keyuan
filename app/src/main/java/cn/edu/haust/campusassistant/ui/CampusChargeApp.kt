@@ -759,8 +759,7 @@ fun CampusChargeApp() {
                             if (demo == null) application.homeRefresh.refresh(userPrefs, force = true)
                             else {
                                 charging.refresh()
-                                android.widget.Toast.makeText(application, "当前为演示模式，登录校园账号后可同步实时数据",
-                                    android.widget.Toast.LENGTH_SHORT).show()
+                                reminders.banner.value = "当前为演示模式，登录校园账号后可同步实时数据"
                             }
                         }
                     },
@@ -815,6 +814,8 @@ fun CampusChargeApp() {
                         !application.campusCookies.hasCookieForHost("haust.edu.cn")) "正在验证校园账号登录…" else "",
                     focusRoom = mapFocusRoom,
                     onConsumeFocus = { mapFocusRoom = null },
+                    onToast = { msg -> reminders.banner.value = msg },
+                    onDismissDemoTip = { if (demo != null) scope.launch { prefs.dismissDemoTip() } },
                 )
             }
             composable(Routes.STUDY) {
@@ -951,6 +952,7 @@ fun CampusChargeApp() {
                         userLocation = userLocation,
                         locating = locating,
                         onLocate = { locate() },
+                        onToast = { msg -> reminders.banner.value = msg },
                     )
                 }
             }

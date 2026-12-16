@@ -1,7 +1,22 @@
 package cn.edu.haust.campusassistant.ui.screen.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -24,14 +39,22 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -39,11 +62,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.haust.campusassistant.core.common.ChargeCore
-import cn.edu.haust.campusassistant.core.design.component.CCCard
-import cn.edu.haust.campusassistant.core.design.component.CCPill
-import cn.edu.haust.campusassistant.core.design.component.CCPillTone
-import cn.edu.haust.campusassistant.core.design.component.CCTextButton
+import cn.edu.haust.campusassistant.core.design.component.CCIconButton
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
@@ -114,30 +135,51 @@ fun HomeMapDock(
     modifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
+    val springEasing = remember {
+        CubicBezierEasing(CCMotion.SPRING_X1, CCMotion.SPRING_Y1, CCMotion.SPRING_X2, CCMotion.SPRING_Y2)
+    }
+    var lastSelectedPlace by remember { mutableStateOf(selectedPlace) }
+    if (selectedPlace != null) lastSelectedPlace = selectedPlace
+
+    val density = LocalDensity.current
+    val slideOffsetPx = with(density) { 16.dp.roundToPx() }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = CCSpace.Side, vertical = 8.dp),
+            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
         horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (selectedPlace != null) {
-            SelectedPlaceCard(
-                place = selectedPlace,
-                focusHint = focusHint,
-                todayClasses = todayClassesAtSelected,
-                userLocation = userLocation,
-                locating = locating,
-                onLocateUser = onLocateUser,
-                onClose = onCloseSelected,
-                onNavigateAmap = onNavigateAmap,
-                onNavigateBaidu = onNavigateBaidu,
-                onOpenSchedule = onOpenSchedule,
-                onOpenClassrooms = onOpenClassrooms,
-                onOpenChargers = onOpenChargers,
-                onOpenChargerDetail = onOpenChargerDetail,
-            )
-        } else {
+        AnimatedVisibility(
+            visible = selectedPlace != null,
+            enter = fadeIn(tween(240, easing = springEasing)) +
+                slideInVertically(tween(240, easing = springEasing)) { slideOffsetPx } +
+                scaleIn(tween(240, easing = springEasing), initialScale = 0.98f),
+            exit = fadeOut(tween(160)) + shrinkVertically(tween(180)),
+        ) {
+            lastSelectedPlace?.let { place ->
+                SelectedPlaceCard(
+                    place = place,
+                    focusHint = focusHint,
+                    todayClasses = todayClassesAtSelected,
+                    userLocation = userLocation,
+                    locating = locating,
+                    onLocateUser = onLocateUser,
+                    onClose = {
+                        haptics.light()
+                        onCloseSelected()
+                    },
+                    onNavigateAmap = onNavigateAmap,
+                    onNavigateBaidu = onNavigateBaidu,
+                    onOpenSchedule = onOpenSchedule,
+                    onOpenClassrooms = onOpenClassrooms,
+                    onOpenChargers = onOpenChargers,
+                    onOpenChargerDetail = onOpenChargerDetail,
+                )
+            }
+        }
+        if (selectedPlace == null) {
             // v0.3.5 胶囊顺序（`Home.tsx:1165-1316`）：
             //   取件 → 快递 → 澡堂 → 空教室 → 充电桩
             //   仅当 chargerPois 为空时，「空教室」才单独落到末尾（`:1299-1316`）。
@@ -146,107 +188,134 @@ fun HomeMapDock(
             val bathItems = poisByFilter[HomePoiFilter.BATH].orEmpty()
             val chargerItems = poisByFilter[HomePoiFilter.CHARGER].orEmpty()
 
-            // 1) 取件（最前，qr 图标，apricot 底）
-            if (onOpenFastCode != null) {
-                SimplePoiCapsule(
-                    label = "取件",
-                    icon = CCIcons.Qr,
-                    tone = PoiTone.Apricot,
-                    collapsedAway = poiExpanded != null,
-                    onClick = onOpenFastCode,
-                )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(if (poiExpanded != null) 0.dp else 8.dp),
+            ) {
+                // 1) 取件（最前，qr 图标，apricot 底）
+                if (onOpenFastCode != null) {
+                    SimplePoiCapsule(
+                        label = "取件",
+                        icon = CCIcons.Qr,
+                        tone = PoiTone.Apricot,
+                        collapsedAway = poiExpanded != null,
+                        onClick = onOpenFastCode,
+                    )
+                }
+
+                // 2) 快递（有数据才渲染）
+                if (expressItems.isNotEmpty()) {
+                    PoiCapsule(
+                        group = HomePoiFilter.EXPRESS,
+                        label = "快递",
+                        icon = CCIcons.Pin,
+                        tone = PoiTone.Apricot,
+                        poiItems = expressItems,
+                        userLocation = userLocation,
+                        badge = null,
+                        expanded = poiExpanded == HomePoiFilter.EXPRESS,
+                        collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.EXPRESS,
+                        onExpand = { onExpandPoi(HomePoiFilter.EXPRESS) },
+                        onCollapse = onCollapsePoi,
+                        onSelect = onSelectPoi,
+                    )
+                }
+
+                // 3) 澡堂（有数据才渲染）
+                if (bathItems.isNotEmpty()) {
+                    PoiCapsule(
+                        group = HomePoiFilter.BATH,
+                        label = "澡堂",
+                        icon = CCIcons.Sun,
+                        tone = PoiTone.Cyan,
+                        poiItems = bathItems,
+                        userLocation = userLocation,
+                        badge = null,
+                        expanded = poiExpanded == HomePoiFilter.BATH,
+                        collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.BATH,
+                        onExpand = { onExpandPoi(HomePoiFilter.BATH) },
+                        onCollapse = onCollapsePoi,
+                        onSelect = onSelectPoi,
+                    )
+                }
+
+                // 4) 空教室：有充电桩时插在充电桩之前（`Home.tsx:1274-1295`）
+                if (chargerItems.isNotEmpty() && onOpenClassroomsCapsule != null) {
+                    SimplePoiCapsule(
+                        label = "空教室",
+                        icon = CCIcons.Grid,
+                        tone = PoiTone.Cyan,
+                        collapsedAway = poiExpanded != null,
+                        onClick = onOpenClassroomsCapsule,
+                    )
+                }
+
+                // 5) 充电桩（有数据才渲染）
+                if (chargerItems.isNotEmpty()) {
+                    PoiCapsule(
+                        group = HomePoiFilter.CHARGER,
+                        label = "充电桩",
+                        icon = CCIcons.Bolt,
+                        tone = PoiTone.Teal,
+                        poiItems = chargerItems,
+                        userLocation = userLocation,
+                        // ⚠️ 徽标 = **全局空闲口求和**（`Home.tsx:957` 的 `chargers.free`）。
+                        // 上一版取的是 `firstOrNull()?.badge`（单个站点的「空闲/总数」），
+                        // 那是展开后每个 chip 的徽标口径，两者不是一回事：
+                        //   胶囊大数字 = 整个校园还有多少空闲口（如 17）
+                        //   chip 徽标   = 这个站点空闲/总数（如 7/100）
+                        badge = chargerBadge,
+                        expanded = poiExpanded == HomePoiFilter.CHARGER,
+                        collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.CHARGER,
+                        onExpand = { onExpandPoi(HomePoiFilter.CHARGER) },
+                        onCollapse = onCollapsePoi,
+                        onSelect = onSelectPoi,
+                        // 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`，仅充电桩有）
+                        moreLabel = onOpenChargerList?.let { "全部 ›" },
+                        onMore = onOpenChargerList,
+                    )
+                }
+
+                // 6) 充电桩为空时，「空教室」单独落到末尾（`Home.tsx:1299-1316`）
+                if (chargerItems.isEmpty() && onOpenClassroomsCapsule != null) {
+                    SimplePoiCapsule(
+                        label = "空教室",
+                        icon = CCIcons.Grid,
+                        tone = PoiTone.Cyan,
+                        collapsedAway = poiExpanded != null,
+                        onClick = onOpenClassroomsCapsule,
+                    )
+                }
             }
 
-            // 2) 快递（有数据才渲染）
-            if (expressItems.isNotEmpty()) {
-                PoiCapsule(
-                    group = HomePoiFilter.EXPRESS,
-                    label = "快递",
-                    icon = CCIcons.Pin,
-                    tone = PoiTone.Apricot,
-                    poiItems = expressItems,
-                    userLocation = userLocation,
-                    badge = null,
-                    expanded = poiExpanded == HomePoiFilter.EXPRESS,
-                    collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.EXPRESS,
-                    onExpand = { onExpandPoi(HomePoiFilter.EXPRESS) },
-                    onCollapse = onCollapsePoi,
-                    onSelect = onSelectPoi,
+            // MAP-05：「上滑查看卡片」提示按钮（`Home.tsx:1259-1267`，展开胶囊时平滑折叠）
+            AnimatedVisibility(
+                visible = poiExpanded == null,
+                enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = springEasing)),
+                exit = fadeOut(tween(180)) + shrinkVertically(tween(220, easing = springEasing)),
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            ) {
+                val nudgeTransition = rememberInfiniteTransition(label = "sheet-up-nudge")
+                val nudgeDp by nudgeTransition.animateFloat(
+                    initialValue = 1f,
+                    targetValue = -2f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1000, easing = EaseInOut),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                    label = "sheet-up-arrow-y",
                 )
-            }
-
-            // 3) 澡堂（有数据才渲染）
-            if (bathItems.isNotEmpty()) {
-                PoiCapsule(
-                    group = HomePoiFilter.BATH,
-                    label = "澡堂",
-                    icon = CCIcons.Sun,
-                    tone = PoiTone.Cyan,
-                    poiItems = bathItems,
-                    userLocation = userLocation,
-                    badge = null,
-                    expanded = poiExpanded == HomePoiFilter.BATH,
-                    collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.BATH,
-                    onExpand = { onExpandPoi(HomePoiFilter.BATH) },
-                    onCollapse = onCollapsePoi,
-                    onSelect = onSelectPoi,
-                )
-            }
-
-            // 4) 空教室：有充电桩时插在充电桩之前（`Home.tsx:1274-1295`）
-            if (chargerItems.isNotEmpty() && onOpenClassroomsCapsule != null) {
-                SimplePoiCapsule(
-                    label = "空教室",
-                    icon = CCIcons.Grid,
-                    tone = PoiTone.Cyan,
-                    collapsedAway = poiExpanded != null,
-                    onClick = onOpenClassroomsCapsule,
-                )
-            }
-
-            // 5) 充电桩（有数据才渲染）
-            if (chargerItems.isNotEmpty()) {
-                PoiCapsule(
-                    group = HomePoiFilter.CHARGER,
-                    label = "充电桩",
-                    icon = CCIcons.Bolt,
-                    tone = PoiTone.Teal,
-                    poiItems = chargerItems,
-                    userLocation = userLocation,
-                    // ⚠️ 徽标 = **全局空闲口求和**（`Home.tsx:957` 的 `chargers.free`）。
-                    // 上一版取的是 `firstOrNull()?.badge`（单个站点的「空闲/总数」），
-                    // 那是展开后每个 chip 的徽标口径，两者不是一回事：
-                    //   胶囊大数字 = 整个校园还有多少空闲口（如 17）
-                    //   chip 徽标   = 这个站点空闲/总数（如 7/100）
-                    badge = chargerBadge,
-                    expanded = poiExpanded == HomePoiFilter.CHARGER,
-                    collapsedAway = poiExpanded != null && poiExpanded != HomePoiFilter.CHARGER,
-                    onExpand = { onExpandPoi(HomePoiFilter.CHARGER) },
-                    onCollapse = onCollapsePoi,
-                    onSelect = onSelectPoi,
-                    // 展开列表末尾的「全部 ›」（`Home.tsx:1026-1031`，仅充电桩有）
-                    moreLabel = onOpenChargerList?.let { "全部 ›" },
-                    onMore = onOpenChargerList,
-                )
-            }
-
-            // 6) 充电桩为空时，「空教室」单独落到末尾（`Home.tsx:1299-1316`）
-            if (chargerItems.isEmpty() && onOpenClassroomsCapsule != null) {
-                SimplePoiCapsule(
-                    label = "空教室",
-                    icon = CCIcons.Grid,
-                    tone = PoiTone.Cyan,
-                    collapsedAway = poiExpanded != null,
-                    onClick = onOpenClassroomsCapsule,
-                )
-            }
-
-            // MAP-05：「上滑查看卡片」提示按钮（`Home.tsx:1259-1267`，展开胶囊时隐藏）
-            if (poiExpanded == null) {
+                val irisShadowColor = if (dark) CCShadow.IrisFloatColor else CCShadow.IrisColor
                 Row(
                     modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
                         .height(38.dp)
+                        .shadow(
+                            elevation = 8.dp,
+                            shape = RoundedCornerShape(CCRadius.Full),
+                            ambientColor = irisShadowColor,
+                            spotColor = irisShadowColor,
+                        )
                         .clip(RoundedCornerShape(CCRadius.Full))
                         .background(
                             Brush.linearGradient(
@@ -254,7 +323,10 @@ fun HomeMapDock(
                                 else listOf(CCColor.IrisTop, CCColor.Iris),
                             ),
                         )
-                        .clickablePressable(onClick = onRequestFullSheet)
+                        .clickablePressable(targetScale = 0.96f) {
+                            haptics.light()
+                            onRequestFullSheet()
+                        }
                         .padding(horizontal = 18.dp)
                         .semantics {
                             contentDescription = "上滑或点击查看校园卡片"
@@ -266,7 +338,9 @@ fun HomeMapDock(
                         imageVector = CCIcons.ChevronUp,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(15.dp),
+                        modifier = Modifier
+                            .size(15.dp)
+                            .graphicsLayer { translationY = nudgeDp.dp.toPx() },
                     )
                     Text(
                         text = "上滑查看卡片",
@@ -289,82 +363,94 @@ private fun SimplePoiCapsule(
     collapsedAway: Boolean,
     onClick: () -> Unit,
 ) {
-    if (collapsedAway) return
     val dark = LocalIsDark.current
-    val (toneBg, toneFg) = toneColors(tone, dark)
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val shape = RoundedCornerShape(CCRadius.Full)
-    Row(
-        modifier = Modifier
-            .height(40.dp)
-            .then(
-                if (dark) {
-                    // DS-15：深色胶囊 0 8px 24px rgba(0,0,0,.45)（app.css:3718-3723）
-                    Modifier.shadow(
-                        elevation = 8.dp,
-                        shape = shape,
-                        ambientColor = CCDarkColor.DockCapsuleShadow,
-                        spotColor = CCDarkColor.DockCapsuleShadow,
-                    )
-                } else {
-                    Modifier.shadow(
-                        elevation = 6.dp,
-                        shape = shape,
-                        ambientColor = CCShadow.VioletGrey.copy(alpha = 0.15f),
-                        spotColor = CCShadow.VioletGrey.copy(alpha = 0.15f),
-                    )
-                }
-            )
-            .clip(shape)
-            .background(if (dark) CCDarkColor.DockCapsuleBg else CCColor.CapsuleBg)
-            .border(
-                width = 1.dp,
-                color = if (dark) CCDarkColor.DockCapsuleBorder else CCColor.CapsuleBorder,
-                shape = shape,
-            )
-            .then(
-                // 深色胶囊顶部 inset 1px 高光 rgba(255,255,255,.22)（app.css:3722）
-                if (dark) {
-                    Modifier.drawWithContent {
-                        drawContent()
-                        val h = 1.dp.toPx()
-                        drawLine(
-                            color = GlassVisuals.capsuleInnerHighlight,
-                            start = Offset(14.dp.toPx(), 0.5f),
-                            end = Offset(size.width - 14.dp.toPx(), 0.5f),
-                            strokeWidth = h,
+    val haptics = LocalHaptics.current
+    val springEasing = remember {
+        CubicBezierEasing(CCMotion.SPRING_X1, CCMotion.SPRING_Y1, CCMotion.SPRING_X2, CCMotion.SPRING_Y2)
+    }
+    AnimatedVisibility(
+        visible = !collapsedAway,
+        enter = fadeIn(tween(200)) + expandVertically(tween(260, easing = springEasing)),
+        exit = fadeOut(tween(200)) + shrinkVertically(tween(260, easing = springEasing)),
+    ) {
+        val (toneBg, toneFg) = toneColors(tone, dark)
+        val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+        val shape = RoundedCornerShape(CCRadius.Full)
+        Row(
+            modifier = Modifier
+                .height(40.dp)
+                .then(
+                    if (dark) {
+                        // DS-15：深色胶囊 0 6px 20px rgba(0,0,0,.48)（app.css:3305）
+                        Modifier.shadow(
+                            elevation = 6.dp,
+                            shape = shape,
+                            ambientColor = CCDarkColor.DockCapsuleShadow,
+                            spotColor = CCDarkColor.DockCapsuleShadow,
+                        )
+                    } else {
+                        Modifier.shadow(
+                            elevation = 6.dp,
+                            shape = shape,
+                            ambientColor = CCColor.DockCapsuleShadow,
+                            spotColor = CCColor.DockCapsuleShadow,
                         )
                     }
-                } else {
-                    Modifier
-                },
-            )
-            .clickablePressable(onClick = onClick)
-            .padding(start = 6.dp, end = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(24.dp)
-                .clip(RoundedCornerShape(CCRadius.Full))
-                .background(toneBg),
-            contentAlignment = Alignment.Center,
+                )
+                .clip(shape)
+                .background(if (dark) CCDarkColor.DockCapsuleBg else CCColor.DockCapsuleBg)
+                .border(
+                    width = 1.dp,
+                    color = if (dark) CCDarkColor.DockCapsuleBorder else Color(0x140F172A),
+                    shape = shape,
+                )
+                .then(
+                    // 深色胶囊顶部 inset 1px 高光 rgba(255,255,255,.22)（app.css:3722）
+                    if (dark) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            val h = 1.dp.toPx()
+                            drawLine(
+                                color = GlassVisuals.capsuleInnerHighlight,
+                                start = Offset(14.dp.toPx(), 0.5f),
+                                end = Offset(size.width - 14.dp.toPx(), 0.5f),
+                                strokeWidth = h,
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .clickablePressable {
+                    haptics.light()
+                    onClick()
+                }
+                .padding(start = 6.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = toneFg,
-                modifier = Modifier.size(13.dp),
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(CCRadius.Full))
+                    .background(toneBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = toneFg,
+                    modifier = Modifier.size(13.dp),
+                )
+            }
+            Text(
+                text = label,
+                color = ink,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
             )
         }
-        Text(
-            text = label,
-            color = ink,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
     }
 }
 
@@ -407,8 +493,12 @@ private fun SelectedPlaceCard(
     onOpenChargerDetail: ((String) -> Unit)?,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val iris = if (dark) CCDarkColor.Iris else CCColor.Iris
+    val irisTint = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint
+    val cardShape = RoundedCornerShape(CCRadius.Card)
 
     // 5f20d80（`Home.tsx:1019-1042`）：选中卡的直线距离 / 定位测距 pill
     // - 有用户位置且不是近似兜底点 → 「直线 120 m · 步行约 2 分钟」
@@ -418,9 +508,34 @@ private fun SelectedPlaceCard(
     val selectedWalk = ChargeCore.walkingHint(selectedDist)
     val showLocatePill = shouldShowLocatePill(userLocation, place)
 
-    CCCard(modifier = Modifier.fillMaxWidth()) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (dark) {
+                    Modifier.shadow(
+                        elevation = CCShadow.SelectedFloatElevation,
+                        shape = cardShape,
+                        ambientColor = CCDarkColor.DockCapsuleShadow,
+                        spotColor = CCDarkColor.DockCapsuleShadow,
+                    )
+                } else {
+                    Modifier.shadow(
+                        elevation = CCShadow.SelectedFloatElevation,
+                        shape = cardShape,
+                        ambientColor = Color(0x29181E38),
+                        spotColor = Color(0x29181E38),
+                    )
+                }
+            )
+            .clip(cardShape)
+            .background(if (dark) CCDarkColor.Card else CCColor.Card)
+            .border(1.dp, Color(0x405548D9), cardShape),
+    ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 15.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // ── 头部：分类胶囊 + 距离/定位 pill + 名称 + 关闭按钮 ────────
@@ -438,19 +553,36 @@ private fun SelectedPlaceCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        CCPill(
+                        Text(
                             text = place.badge.ifBlank { HomeMapAdapter.badgeOf(place.category) },
-                            tone = CCPillTone.Tag,
+                            color = iris,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .background(irisTint)
+                                .padding(horizontal = 10.dp, vertical = 3.dp),
                         )
                         when {
-                            selectedDist != null -> CCPill(
+                            selectedDist != null -> Text(
                                 text = "直线 ${ChargeCore.distanceLabel(selectedDist)}" +
                                     if (selectedWalk.isNotBlank()) " · $selectedWalk" else "",
-                                tone = CCPillTone.Tag,
+                                color = iris,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(CCRadius.Full))
+                                    .background(irisTint)
+                                    .padding(horizontal = 10.dp, vertical = 3.dp),
                             )
                             showLocatePill -> DistPillButton(
                                 locating = locating,
-                                onClick = { onLocateUser?.invoke() },
+                                onClick = {
+                                    haptics.light()
+                                    onLocateUser?.invoke()
+                                },
                             )
                         }
                     }
@@ -461,50 +593,45 @@ private fun SelectedPlaceCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     if (focusHint.isNotBlank()) {
-                        Text(text = focusHint, color = grey, fontSize = 12.sp)
+                        Text(
+                            text = focusHint,
+                            color = iris,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
                     }
                     if (place.desc.isNotBlank()) {
                         Text(
                             text = place.desc,
                             color = grey,
                             fontSize = 13.sp,
-                            lineHeight = 19.sp,
+                            lineHeight = 19.5.sp,
                         )
                     }
                 }
-                // 关闭圆钮（`.iconbtn`）
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
-                        .clickablePressable(onClick = onClose),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = CCIcons.Close,
-                        contentDescription = "关闭选中",
-                        tint = grey,
-                        modifier = Modifier.size(14.dp),
-                    )
-                }
+                // 关闭圆钮（`.iconbtn` 38dp）
+                CCIconButton(
+                    icon = CCIcons.Close,
+                    contentDescription = "关闭选中",
+                    onClick = onClose,
+                )
             }
 
             // ── 今日在这栋楼的课（`Home.tsx:878-889` 的 .cm-class-chip）──
             if (todayClasses.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     todayClasses.forEach { chip ->
                         Text(
                             text = chip.text,
-                            color = if (dark) CCDarkColor.Slate else CCColor.Slate,
+                            color = ink,
                             fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
                                 .padding(horizontal = 9.dp, vertical = 4.dp),
                         )
@@ -513,9 +640,6 @@ private fun SelectedPlaceCard(
             }
 
             // ── 动作按钮（`.cm-hero-actions` 的 .softbtn）──────────────
-            // ⚠️ 参考端是 `display:flex; flex-wrap:wrap`（app.css:2621-2626）——
-            // 按钮超出宽度时**换行**，不是横向滚动。上一版用 `horizontalScroll`
-            // 会把「查看插口明细 / 全部充电桩」裁到屏幕外，用户根本点不到（功能缺陷）。
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -595,26 +719,36 @@ private fun SoftButton(
     onClick: () -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     Row(
         modifier = Modifier
+            .heightIn(min = 42.dp)
             .clip(RoundedCornerShape(CCRadius.Full))
             .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
-            .clickablePressable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .border(
+                width = 1.dp,
+                color = if (dark) CCDarkColor.Hairline else CCColor.Hairline,
+                shape = RoundedCornerShape(CCRadius.Full),
+            )
+            .clickablePressable(targetScale = 0.965f) {
+                haptics.light()
+                onClick()
+            }
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = if (dark) CCDarkColor.Ink else CCColor.Ink,
-            modifier = Modifier.size(13.dp),
+            modifier = Modifier.size(16.dp),
         )
         Text(
             text = label,
             color = if (dark) CCDarkColor.Ink else CCColor.Ink,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
         )
     }
 }
@@ -653,208 +787,297 @@ private fun PoiCapsule(
     onMore: (() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val (toneBg, toneFg) = toneColors(tone, dark)
+    val springEasing = remember {
+        CubicBezierEasing(CCMotion.SPRING_X1, CCMotion.SPRING_Y1, CCMotion.SPRING_X2, CCMotion.SPRING_Y2)
+    }
 
-    val height by animateDpAsState(
-        targetValue = when {
-            collapsedAway -> 0.dp
-            expanded -> 46.dp
-            else -> 40.dp
-        },
-        animationSpec = tween(durationMillis = 260),
-        label = "capsule-height-$group",
-    )
-
-    if (height <= 0.5.dp) return
-
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    val shape = RoundedCornerShape(CCRadius.Full)
-    val base = if (expanded) Modifier.fillMaxWidth() else Modifier
-
-    Box(
-        modifier = base
-            .height(height)
-            .then(
-                if (dark) {
-                    // DS-15：深色胶囊底部 0 8px 24px rgba(0,0,0,.45)
-                    Modifier.shadow(
-                        elevation = if (expanded) 10.dp else 8.dp,
-                        shape = shape,
-                        ambientColor = CCDarkColor.DockCapsuleShadow,
-                        spotColor = CCDarkColor.DockCapsuleShadow,
-                    )
-                } else {
-                    Modifier.shadow(
-                        elevation = if (expanded) 10.dp else 6.dp,
-                        shape = shape,
-                        ambientColor = CCShadow.VioletGrey.copy(alpha = if (expanded) 0.20f else 0.15f),
-                        spotColor = CCShadow.VioletGrey.copy(alpha = if (expanded) 0.20f else 0.15f),
-                    )
-                }
-            )
-            .clip(shape)
-            .background(if (dark) CCDarkColor.DockCapsuleBg else CCColor.CapsuleBg)
-            .border(
-                width = 1.dp,
-                color = if (dark) CCDarkColor.DockCapsuleBorder else CCColor.CapsuleBorder,
-                shape = shape,
-            )
-            .then(if (!expanded) Modifier.clickablePressable(onClick = onExpand) else Modifier),
+    AnimatedVisibility(
+        visible = !collapsedAway,
+        enter = fadeIn(tween(200)) + expandVertically(tween(260, easing = springEasing)),
+        exit = fadeOut(tween(200)) + shrinkVertically(tween(260, easing = springEasing)),
     ) {
-        // 深色胶囊顶部 inset 1px 高光 rgba(255,255,255,.22)（app.css:3722）
-        if (dark) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .padding(horizontal = 14.dp)
-                    .background(GlassVisuals.capsuleInnerHighlight),
-            )
-        }
-        if (expanded) {
-            // 展开：← 返回 + 横向 chip
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
+        val height by animateDpAsState(
+            targetValue = if (expanded) 46.dp else 40.dp,
+            animationSpec = tween(durationMillis = 260, easing = springEasing),
+            label = "capsule-height-$group",
+        )
+        val triggerAlpha by animateFloatAsState(
+            targetValue = if (expanded) 0f else 1f,
+            animationSpec = tween(durationMillis = 150),
+            label = "capsule-trigger-alpha-$group",
+        )
+        val triggerShift by animateFloatAsState(
+            targetValue = if (expanded) 1f else 0f,
+            animationSpec = tween(durationMillis = 220, easing = springEasing),
+            label = "capsule-trigger-shift-$group",
+        )
+        val optionsAlpha by animateFloatAsState(
+            targetValue = if (expanded) 1f else 0f,
+            animationSpec = tween(durationMillis = 200, delayMillis = if (expanded) 80 else 0),
+            label = "capsule-options-alpha-$group",
+        )
+        val optionsShift by animateFloatAsState(
+            targetValue = if (expanded) 0f else 1f,
+            animationSpec = tween(durationMillis = 280, delayMillis = if (expanded) 40 else 0, easing = springEasing),
+            label = "capsule-options-shift-$group",
+        )
+
+        val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+        val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+        val iris = if (dark) CCDarkColor.Iris else CCColor.Iris
+        val chipBg = if (dark) CCDarkColor.Chip else CCColor.Chip
+        val shape = RoundedCornerShape(CCRadius.Full)
+        val density = LocalDensity.current
+
+        Box(
+            modifier = (if (expanded) Modifier.fillMaxWidth() else Modifier)
+                .animateContentSize(animationSpec = tween(durationMillis = 300, easing = springEasing))
+                .height(height)
+                .then(
+                    if (dark) {
+                        Modifier.shadow(
+                            elevation = if (expanded) 10.dp else 6.dp,
+                            shape = shape,
+                            ambientColor = CCDarkColor.DockCapsuleShadow,
+                            spotColor = CCDarkColor.DockCapsuleShadow,
+                        )
+                    } else {
+                        Modifier.shadow(
+                            elevation = if (expanded) CCShadow.DockCapsuleOpenElevation else CCShadow.DockCapsuleElevation,
+                            shape = shape,
+                            ambientColor = if (expanded) CCColor.DockCapsuleOpenShadow else CCColor.DockCapsuleShadow,
+                            spotColor = if (expanded) CCColor.DockCapsuleOpenShadow else CCColor.DockCapsuleShadow,
+                        )
+                    }
+                )
+                .clip(shape)
+                .background(if (dark) CCDarkColor.DockCapsuleBg else CCColor.DockCapsuleBg)
+                .border(
+                    width = 1.dp,
+                    color = if (dark) CCDarkColor.DockCapsuleBorder else Color(0x140F172A),
+                    shape = shape,
+                )
+                .then(
+                    if (dark) {
+                        Modifier.drawWithContent {
+                            drawContent()
+                            val h = 1.dp.toPx()
+                            drawLine(
+                                color = GlassVisuals.capsuleInnerHighlight,
+                                start = Offset(14.dp.toPx(), 0.5f),
+                                end = Offset(size.width - 14.dp.toPx(), 0.5f),
+                                strokeWidth = h,
+                            )
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .then(
+                    if (!expanded) Modifier.clickablePressable {
+                        haptics.light()
+                        onExpand()
+                    } else Modifier,
+                ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (!expanded || triggerAlpha > 0.01f) {
+                // 收起态：.hpc-trigger
+                Row(
                     modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .clickablePressable(onClick = onCollapse),
-                    contentAlignment = Alignment.Center,
+                        .height(40.dp)
+                        .graphicsLayer {
+                            alpha = triggerAlpha
+                            translationX = with(density) { (-10.dp).toPx() } * triggerShift
+                        }
+                        .padding(start = 6.dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    Icon(
-                        imageVector = CCIcons.Left,
-                        contentDescription = "返回分类胶囊",
-                        tint = ink,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-                // ⚠️ Compose 里 `weight(1f)` + `horizontalScroll` / `LazyRow` 组合
-                // 会在「父容器高度固定、宽度由 weight 决定」时把内容测量成 0 宽
-                // （实测：胶囊展开后只剩返回箭头，chip 全部不可见）。
-                // 这里用最稳的写法：外层 Box 吃 weight 确定宽度，
-                // 内层 Row 用 `horizontalScroll` 让内容可以超出。
-                // 关键点：内层 Row 必须**先 fillMaxWidth 再 horizontalScroll**，
-                // 且不能在同一 modifier 链上被 weight 二次约束。
-                Box(
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .background(toneBg),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        poiItems.forEach { poi ->
-                            // 5f20d80（`Home.tsx:1199-1216`）：chip 带直线距离小字；
-                            // 近似兜底点（approximate）不参与测距，不显示距离
-                            val chipDist = if (userLocation != null && !poi.approximate && poi.center != null) {
-                                ChargeCore.haversineMeters(userLocation, poi.center)
-                            } else {
-                                null
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(CCRadius.Full))
-                                    .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
-                                    .clickablePressable(onClick = { onSelect(poi) })
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Text(
-                                    text = poi.name
-                                        .removeSuffix("充电桩")
-                                        .removeSuffix("快递点"),
-                                    color = ink,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                )
-                                if (chipDist != null) {
-                                    Text(
-                                        text = ChargeCore.distanceLabel(chipDist),
-                                        color = grey,
-                                        fontSize = 10.5.sp,
-                                        maxLines = 1,
-                                    )
-                                }
-                                if (poi.badge.isNotBlank()) {
-                                    Text(
-                                        text = poi.badge,
-                                        color = toneFg,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                        if (moreLabel != null && onMore != null) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(CCRadius.Full))
-                                    .clickablePressable(onClick = onMore)
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    text = moreLabel,
-                                    color = toneFg,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = toneFg,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                    Text(
+                        text = label,
+                        color = ink,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Visible,
+                    )
+                    if (!badge.isNullOrBlank()) {
+                        Text(
+                            text = badge,
+                            color = toneFg,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .background(toneBg)
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
                     }
                 }
             }
-        } else {
-            // 收起：[图标] 标签 [徽标]
-            Row(
-                modifier = Modifier.height(40.dp).padding(start = 6.dp, end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Box(
+            if (expanded) {
+                // 展开：← 返回 + 横向滚动（scroll-fade-x）
+                val scrollState = rememberScrollState()
+                Row(
                     modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(toneBg),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .graphicsLayer {
+                            alpha = optionsAlpha
+                            translationX = with(density) { 14.dp.toPx() } * optionsShift
+                        }
+                        .padding(start = 8.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = toneFg,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-                Text(
-                    text = label,
-                    color = ink,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Visible,
-                )
-                if (!badge.isNullOrBlank()) {
-                    Text(
-                        text = badge,
-                        color = toneFg,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
+                    Box(
                         modifier = Modifier
+                            .size(34.dp)
                             .clip(RoundedCornerShape(CCRadius.Full))
-                            .background(toneBg)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
+                            .background(chipBg)
+                            .clickablePressable {
+                                haptics.light()
+                                onCollapse()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = CCIcons.Left,
+                            contentDescription = "返回分类胶囊",
+                            tint = ink,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithContent {
+                                drawContent()
+                                val fadeW = 24.dp.toPx().coerceAtMost(size.width * 0.25f)
+                                val fadeLeft = scrollState.value > 2
+                                val fadeRight = scrollState.value < scrollState.maxValue - 2
+                                if (fadeLeft && fadeW > 0f) {
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            colors = listOf(Color.Transparent, Color.Black),
+                                            startX = 0f,
+                                            endX = fadeW,
+                                        ),
+                                        topLeft = Offset.Zero,
+                                        size = Size(fadeW, size.height),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                                if (fadeRight && fadeW > 0f) {
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            colors = listOf(Color.Black, Color.Transparent),
+                                            startX = size.width - fadeW,
+                                            endX = size.width,
+                                        ),
+                                        topLeft = Offset(size.width - fadeW, 0f),
+                                        size = Size(fadeW, size.height),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(scrollState),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            poiItems.forEach { poi ->
+                                val chipDist = if (userLocation != null && !poi.approximate && poi.center != null) {
+                                    ChargeCore.haversineMeters(userLocation, poi.center)
+                                } else {
+                                    null
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(CCRadius.Full))
+                                        .background(chipBg)
+                                        .clickablePressable {
+                                            haptics.light()
+                                            onSelect(poi)
+                                        }
+                                        .padding(horizontal = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = poi.name
+                                            .removeSuffix("充电桩")
+                                            .removeSuffix("快递点"),
+                                        color = ink,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                    if (chipDist != null) {
+                                        Text(
+                                            text = ChargeCore.distanceLabel(chipDist),
+                                            color = grey,
+                                            fontSize = 10.5.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    if (poi.badge.isNotBlank()) {
+                                        Text(
+                                            text = poi.badge,
+                                            color = iris,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            if (moreLabel != null && onMore != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .height(34.dp)
+                                        .clip(RoundedCornerShape(CCRadius.Full))
+                                        .background(chipBg)
+                                        .clickablePressable {
+                                            haptics.light()
+                                            onMore()
+                                        }
+                                        .padding(horizontal = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = moreLabel,
+                                        color = grey,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
