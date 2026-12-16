@@ -66,6 +66,12 @@ object ChargeTrack {
         val code: String
     }
 
+    class FailureException(
+        override val status: Int,
+        override val code: String,
+        cause: Throwable,
+    ) : Exception(cause), Failure
+
     data class Event(
         val id: String,
         val name: String,
@@ -230,8 +236,7 @@ object ChargeTrack {
     /**
      * 埋点实例。
      *
-     * 定时刷新（15 秒）与满 20 条触发由宿主在生命周期协程里调用 [flush] 实现；
-     * 本层不持有线程，便于 JVM 单测。
+     * 宿主定时调用 [flush]，也可监听满一批的回调立即发送。
      */
     class Tracker(
         private val send: suspend (Payload) -> Unit,
@@ -241,6 +246,7 @@ object ChargeTrack {
         val source: String = "kexiaomiao-$device",
         private val now: () -> Long = { System.currentTimeMillis() },
         private val statisticsAllowed: () -> Boolean = { true },
+        private val onThresholdReached: () -> Unit = {},
     ) {
         private val lock = Any()
         private var queue: MutableList<Event> = readQueue(storage)
@@ -269,12 +275,14 @@ object ChargeTrack {
                 stationId = opts.stationId?.take(64),
                 props = sanitizeProps(opts.props),
             )
-            synchronized(lock) {
-                if (!statisticsAllowed()) return false
+            val reachedThreshold = synchronized(lock) {
+                if (disabled || disposed || !statisticsAllowed()) return false
                 queue.add(event)
                 if (queue.size > MAX_QUEUE) queue = queue.takeLast(MAX_QUEUE).toMutableList()
                 writeQueue(storage, queue)
+                queue.size == BATCH_SIZE
             }
+            if (reachedThreshold) onThresholdReached()
             return true
         }
 
@@ -286,7 +294,7 @@ object ChargeTrack {
             if (disabled || disposed || !statisticsAllowed()) return
             val batch: List<Event>
             synchronized(lock) {
-                if (flushing || queue.isEmpty() || !statisticsAllowed()) return
+                if (disabled || disposed || flushing || queue.isEmpty() || !statisticsAllowed()) return
                 flushing = true
                 batch = queue.take(BATCH_SIZE)
             }
@@ -294,6 +302,7 @@ object ChargeTrack {
                 if (!statisticsAllowed()) return
                 send(Payload(visitorId, device, source, batch))
                 synchronized(lock) {
+                    if (!statisticsAllowed()) return
                     val sentIds = batch.map { it.id }.toSet()
                     queue = queue.filterNot { it.id in sentIds }.toMutableList()
                     writeQueue(storage, queue)
@@ -305,8 +314,8 @@ object ChargeTrack {
                 val code = (e as? Failure)?.code.orEmpty()
                 if (status == 404 || status == 405 || code == "DEVICE_REVOKED") {
                     // 后端未上线 / 设备吊销：静默停用并清空待发队列，避免重试风暴
-                    disabled = true
                     synchronized(lock) {
+                        disabled = true
                         queue = mutableListOf()
                         writeQueue(storage, queue)
                     }

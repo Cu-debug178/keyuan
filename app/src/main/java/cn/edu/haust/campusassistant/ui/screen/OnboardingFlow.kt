@@ -2,12 +2,13 @@ package cn.edu.haust.campusassistant.ui.screen
 
 import kotlin.math.abs
 import cn.edu.haust.campusassistant.feature.notices.CollegeSource
+import cn.edu.haust.campusassistant.feature.notices.NoticeRegistry
 
-internal const val ONBOARDING_COLLEGE_LIMIT = 3
+internal const val ONBOARDING_COLLEGE_LIMIT = NoticeRegistry.MAX_SUBSCRIBED_COLLEGES
 internal val ONBOARDING_STEPS = listOf(
     "你好，科小喵" to "河南科技大学校园助手，先挑一个顺眼的外观和常驻校区。",
     "校园日常，一屏搞定" to "从查课表、找充电桩到下复习资料、取快递，全都就手好用。",
-    "订阅你的学院通知" to "勾选所属学院（最多 3 个），全校与学院重要通知第一时间直达。",
+    "订阅你的学院通知" to "勾选所属学院（最多 $ONBOARDING_COLLEGE_LIMIT 个），全校与学院重要通知第一时间直达。",
     "开启有条不紊的校园生活" to "绑定校园账号同步真实课表、电费与成绩，也可以先体验示例数据。",
 )
 

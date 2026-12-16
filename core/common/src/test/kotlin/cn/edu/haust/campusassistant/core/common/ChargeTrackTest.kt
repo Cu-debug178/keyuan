@@ -176,6 +176,39 @@ class ChargeTrackTest {
     }
 
     @Test
+    fun `mapped API failures preserve retry classification`() = runBlocking {
+        val cases = listOf(
+            Triple(404, "", true), Triple(405, "", true), Triple(401, "DEVICE_REVOKED", true),
+            Triple(400, "INVALID_BATCH", false), Triple(429, "DEVICE_RATE_LIMITED", false),
+            Triple(500, "", false),
+        )
+        for ((status, code, disables) in cases) {
+            val tracker = ChargeTrack.Tracker(send = {
+                throw ChargeTrack.FailureException(status, code, IllegalStateException("HTTP $status"))
+            })
+            assertTrue(tracker.track("page_view"))
+            tracker.flush()
+            assertEquals(disables, tracker.isDisabled())
+            assertEquals(if (status == 429 || status == 500) 1 else 0, tracker.pendingCount())
+        }
+    }
+
+    @Test
+    fun `reaching one batch immediately triggers a flush`() = runBlocking {
+        val sent = mutableListOf<ChargeTrack.Payload>()
+        lateinit var tracker: ChargeTrack.Tracker
+        tracker = ChargeTrack.Tracker(
+            send = { sent += it },
+            onThresholdReached = { runBlocking { tracker.flush() } },
+        )
+        repeat(19) { assertTrue(tracker.track("page_view")) }
+        assertTrue(sent.isEmpty())
+        assertTrue(tracker.track("page_view"))
+        assertEquals(20, sent.single().events.size)
+        assertEquals(0, tracker.pendingCount())
+    }
+
+    @Test
     fun `first batch is the oldest events`() {
         val captured = mutableListOf<String?>()
         val tracker = ChargeTrack.Tracker(

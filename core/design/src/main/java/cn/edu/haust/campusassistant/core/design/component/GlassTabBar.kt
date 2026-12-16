@@ -10,7 +10,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,8 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -62,7 +61,6 @@ import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCGlass
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
-import kotlin.math.abs
 
 /**
  * 玻璃胶囊底栏 —— 1:1 移植 kexiaomiao 的 `.mobile-nav`（`app.css:1233-1350`）。
@@ -87,7 +85,7 @@ fun GlassTabBar(
     val slotWidth = innerWidth / count
 
     val density = LocalDensity.current
-    val densityVal = density.density.coerceAtLeast(1f)
+    val densityVal = density.density
     val barWidthDpFloat = barWidth.value
     val slotWidthPx = with(density) { slotWidth.toPx() }
 
@@ -95,11 +93,6 @@ fun GlassTabBar(
     val latestOnSelect by rememberUpdatedState(onSelect)
 
     var dragPos by remember { mutableStateOf<Float?>(null) }
-    var dragStartIndex by remember { mutableIntStateOf(selectedIndex) }
-    var lastPos by remember { mutableFloatStateOf(selectedIndex.toFloat()) }
-    var dxTotalPx by remember { mutableFloatStateOf(0f) }
-    var dyTotalPx by remember { mutableFloatStateOf(0f) }
-    var moved by remember { mutableStateOf(false) }
 
     val targetOffsetPx = slotWidthPx * (dragPos ?: selectedIndex.toFloat())
     val indicatorX = remember { Animatable(targetOffsetPx) }
@@ -160,58 +153,42 @@ fun GlassTabBar(
                 sourceWindowOrigin = LocalBackdropOrigin.current,
             )
             .border(width = 1.dp, color = borderColor, shape = shape)
-            .pointerInput(count, barWidthDpFloat) {
-                detectHorizontalDragGestures(
-                    onDragStart = {
-                        dragStartIndex = latestSelected
-                        lastPos = latestSelected.toFloat()
-                        dxTotalPx = 0f
-                        dyTotalPx = 0f
-                        moved = false
-                        dragPos = null
-                    },
-                    onHorizontalDrag = { change, dragAmountPx ->
-                        dxTotalPx += dragAmountPx
-                        dyTotalPx += abs(change.position.y - change.previousPosition.y)
-                        val dxDp = dxTotalPx / densityVal
-                        val dyDp = dyTotalPx / densityVal
-                        if (!moved) {
-                            if (!GlassVisuals.dragStarted(dxDp, dyDp)) return@detectHorizontalDragGestures
-                            moved = true
-                        }
-                        change.consume()
-                        val pointerDp = change.position.x / densityVal
-                        val pos = GlassVisuals.dragPosition(
-                            pointerX = pointerDp,
-                            barLeft = 0f,
-                            barWidth = barWidthDpFloat,
-                            count = count,
-                        )
-                        lastPos = pos
-                        dragPos = pos
-                    },
-                    onDragEnd = {
-                        val pos = dragPos
-                        if (pos != null && moved) {
-                            val target = GlassVisuals.dragTargetIndex(
-                                lastPos = lastPos,
-                                startIndex = dragStartIndex,
-                                dx = dxTotalPx / densityVal,
+            .pointerInput(count, barWidthDpFloat, densityVal) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startIndex = latestSelected
+                    var lastPos: Float? = null
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (change.isConsumed || event.changes.count { it.pressed } > 1) break
+                            val delta = (change.position - down.position) / densityVal
+                            if (!change.pressed) {
+                                lastPos?.let { pos ->
+                                    change.consume()
+                                    val target = GlassVisuals.dragTargetIndex(pos, startIndex, delta.x, count)
+                                    if (target != startIndex) {
+                                        haptics.light()
+                                        latestOnSelect(target)
+                                    }
+                                }
+                                break
+                            }
+                            if (lastPos == null && !GlassVisuals.dragStarted(delta.x, delta.y)) continue
+                            change.consume()
+                            lastPos = GlassVisuals.dragPosition(
+                                pointerX = change.position.x / densityVal,
+                                barLeft = 0f,
+                                barWidth = barWidthDpFloat,
                                 count = count,
                             )
-                            if (target != dragStartIndex) {
-                                haptics.light()
-                                latestOnSelect(target)
-                            }
+                            dragPos = lastPos
                         }
+                    } finally {
                         dragPos = null
-                        moved = false
-                    },
-                    onDragCancel = {
-                        dragPos = null
-                        moved = false
-                    },
-                )
+                    }
+                }
             }
             .padding(CCGlass.Padding),
     ) {

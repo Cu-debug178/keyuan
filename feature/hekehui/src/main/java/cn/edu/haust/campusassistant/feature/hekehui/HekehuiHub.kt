@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,11 +73,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1242,6 +1249,68 @@ private fun HkInput(
 // ══════════════════════════════════════════════════════════════════════════
 
 @OptIn(ExperimentalLayoutApi::class)
+
+@Composable
+private fun DocxPreviewBlock(block: DocxPreviewParser.DocxBlock, dark: Boolean) {
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    if (block.kind == DocxPreviewParser.DocxBlockKind.TableRow) {
+        val border = if (dark) CCDarkColor.Hairline else CCColor.Hairline
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            block.cells.forEach { cell ->
+                Text(
+                    text = docxRuns(cell),
+                    color = ink,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    modifier = Modifier.weight(1f).fillMaxHeight().border(1.dp, border).padding(7.dp),
+                )
+            }
+        }
+        return
+    }
+    val headingLevel = when (block.kind) {
+        DocxPreviewParser.DocxBlockKind.Heading1 -> 1
+        DocxPreviewParser.DocxBlockKind.Heading2 -> 2
+        DocxPreviewParser.DocxBlockKind.Heading3 -> 3
+        else -> 0
+    }
+    val bullet = block.kind == DocxPreviewParser.DocxBlockKind.Bullet
+    Text(
+        text = docxRuns(block.runs, prefix = if (bullet) "• " else ""),
+        color = ink,
+        fontSize = when (headingLevel) {
+            1 -> 16.sp
+            2 -> 14.5.sp
+            else -> 13.5.sp
+        },
+        fontWeight = if (headingLevel > 0) FontWeight.Bold else FontWeight.Normal,
+        lineHeight = when (headingLevel) {
+            1 -> 23.sp
+            2, 3 -> 21.sp
+            else -> 22.3.sp
+        },
+        modifier = when {
+            headingLevel > 0 -> Modifier.padding(top = if (headingLevel == 1) 4.dp else 2.dp).semantics { heading() }
+            bullet -> Modifier.padding(start = 6.dp)
+            else -> Modifier
+        },
+    )
+}
+
+private fun docxRuns(runs: List<DocxPreviewParser.DocxRun>, prefix: String = "") = buildAnnotatedString {
+    append(prefix)
+    runs.forEach { run ->
+        withStyle(
+            SpanStyle(
+                fontWeight = if (run.bold) FontWeight.SemiBold else null,
+                fontStyle = if (run.italic) FontStyle.Italic else null,
+            ),
+        ) {
+            append(run.text)
+        }
+    }
+}
+
 @Composable
 private fun HekehuiPreviewDialog(
     resource: ResourceItem,
@@ -1421,40 +1490,7 @@ private fun HekehuiPreviewDialog(
                                 Text(DocxPreviewParser.EMPTY_DOC_TEXT, color = if (dark) CCDarkColor.Ink else CCColor.Ink, fontSize = 13.5.sp)
                             } else {
                                 docxBlocks.forEach { block ->
-                                    val inkColor = if (dark) CCDarkColor.Ink else CCColor.Ink
-                                    when (block.kind) {
-                                        DocxPreviewParser.DocxBlockKind.Heading1 -> Text(
-                                            text = block.text,
-                                            color = inkColor,
-                                            fontSize = 16.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            lineHeight = 23.sp,
-                                            modifier = Modifier.padding(top = 4.dp),
-                                        )
-                                        DocxPreviewParser.DocxBlockKind.Heading2 -> Text(
-                                            text = block.text,
-                                            color = inkColor,
-                                            fontSize = 14.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            lineHeight = 21.sp,
-                                            modifier = Modifier.padding(top = 2.dp),
-                                        )
-                                        DocxPreviewParser.DocxBlockKind.Bullet -> Text(
-                                            text = "• ${block.text}",
-                                            color = inkColor,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (block.bold) FontWeight.SemiBold else FontWeight.Normal,
-                                            lineHeight = 22.sp,
-                                            modifier = Modifier.padding(start = 6.dp),
-                                        )
-                                        DocxPreviewParser.DocxBlockKind.Body -> Text(
-                                            text = block.text,
-                                            color = inkColor,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = if (block.bold) FontWeight.SemiBold else FontWeight.Normal,
-                                            lineHeight = 22.3.sp,
-                                        )
-                                    }
+                                    DocxPreviewBlock(block, dark)
                                 }
                             }
                         }

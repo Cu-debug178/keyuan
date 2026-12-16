@@ -8,6 +8,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -21,6 +25,39 @@ class DauAnalyticsTest {
         val calls = mutableListOf<JsonObject>()
         val reporter = DauReporter(consent, DauTransport { body -> calls += body; succeeds },
             "0.3.5", { DauScreen(360, 800) }, { stored }, { stored = it }, { today }, { now })
+    }
+
+    @Test fun umamiSendsTheCacheHeaderOnlyWithinTheCurrentConsent() = runBlocking {
+        val consent = StatisticsConsent()
+        val seen = mutableListOf<String?>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals(UMAMI_ENDPOINT, request.url.toString())
+            assertNull(request.header("Cookie"))
+            assertNull(request.header("Authorization"))
+            seen += request.header("x-umami-cache")
+            val body = when (seen.size) {
+                1 -> """{"cache":"opaque.signature"}"""
+                2 -> """{"cache":"invalid\r\nheader"}"""
+                else -> """{"cache":17}"""
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(body.toResponseBody()).build()
+        }.build()
+        val transport = UmamiDauTransport(consent, client)
+        val body = dauPayload(AppEventName.TAB_HOME.meta, " V0.3.5-rc.1 ", DauScreen(360, 800))
+        assertEquals("v0.3.5-rc.1", body.getValue("payload").jsonObject.getValue("tag").jsonPrimitive.content)
+
+        assertFalse(transport.send(body))
+        consent.setEnabled(true)
+        repeat(3) { assertTrue(transport.send(body)) }
+        consent.setEnabled(false)
+        transport.clearCache()
+        assertFalse(transport.send(body))
+        consent.setEnabled(true)
+        assertTrue(transport.send(body))
+
+        assertEquals(listOf(null, "opaque.signature", "opaque.signature", null), seen)
     }
 
     @Test fun offMeansNoEventsEvenAcrossDailyRetryAndDayChange() = runBlocking {

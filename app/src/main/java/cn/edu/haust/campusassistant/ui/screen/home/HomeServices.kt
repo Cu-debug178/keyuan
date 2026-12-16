@@ -852,7 +852,8 @@ private fun GuideCard(
     val (bg, fg) = when (tone) {
         GuideTone.Blue -> CCThemeColor.hueBlueTint to CCThemeColor.hueBlue
         GuideTone.Teal -> CCThemeColor.hueTealTint to CCThemeColor.hueTeal
-        GuideTone.Indigo -> CCThemeColor.irisTint to CCThemeColor.iris
+        // 参考端的 hue-indigo 卡使用 .tile-icon 的默认底色和文字色。
+        GuideTone.Indigo -> (if (dark) CCDarkColor.Chip else CCColor.Chip) to ink
     }
 
     Box(

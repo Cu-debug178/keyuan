@@ -1,16 +1,24 @@
 package cn.edu.haust.campusassistant
 
 import android.content.Intent
+import android.database.ContentObserver
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -88,7 +96,18 @@ class MainActivity : ComponentActivity() {
                 window.navigationBarColor = android.graphics.Color.TRANSPARENT
             }
             // DS-09：触觉反馈、设备能力与无障碍减弱动效注入
-            val reducedMotion = app.capabilities.reducedMotion()
+            var reducedMotion by remember { mutableStateOf(app.capabilities.reducedMotion()) }
+            DisposableEffect(app) {
+                val scaleUri = Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE)
+                val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                    override fun onChange(selfChange: Boolean) {
+                        reducedMotion = app.capabilities.reducedMotion()
+                    }
+                }
+                contentResolver.registerContentObserver(scaleUri, false, observer)
+                reducedMotion = app.capabilities.reducedMotion()
+                onDispose { contentResolver.unregisterContentObserver(observer) }
+            }
             CompositionLocalProvider(
                 LocalHaptics provides app.haptics,
                 LocalCapability provides app.capabilities,

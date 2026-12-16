@@ -23,6 +23,7 @@ import cn.edu.haust.campusassistant.core.datastore.AppPrefs
 import cn.edu.haust.campusassistant.core.datastore.Vault
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import cn.edu.haust.campusassistant.core.network.CampusHttpClient
+import cn.edu.haust.campusassistant.core.network.ChargeApiError
 import cn.edu.haust.campusassistant.core.network.ChargeBackend
 import cn.edu.haust.campusassistant.core.network.AppEventName
 import cn.edu.haust.campusassistant.core.network.DauReporter
@@ -72,9 +73,11 @@ class Campus : Application() {
             combine(statisticsState, foregroundFlow) { enabled, visible -> enabled to visible }
                 .collect { (enabled, visible) ->
                     if (visible) mainActivityOpened = true
-                    if (enabled && visible && statisticsGate.claimAppLaunch(visible = true)) {
-                        chargeTrack.track("app_launch", Track.Opts(page = "app", props = mapOf("entry" to "app")))
+                    if (!enabled || !visible) return@collect
+                    if (statisticsGate.claimAppLaunch(visible = true)) {
+                        chargeTrack.track("app_launch", Track.Opts(props = mapOf("entry" to "app")))
                     }
+                    appScope.launch { flushChargeStatistics() }
                 }
         }
         appScope.launch {
@@ -89,11 +92,12 @@ class Campus : Application() {
     private val statisticsConsent = StatisticsConsent()
     private val statisticsGate = StatisticsGate(statisticsConsent)
     private val statisticsState = MutableStateFlow(false)
+    private val umamiTransport by lazy { UmamiDauTransport(statisticsConsent) }
     @Volatile private var mainActivityOpened = false
     internal val dau by lazy {
         DauReporter(
             consent = statisticsConsent,
-            transport = UmamiDauTransport(),
+            transport = umamiTransport,
             version = BuildConfig.VERSION_NAME,
             screen = {
                 val display = resources.displayMetrics
@@ -117,8 +121,11 @@ class Campus : Application() {
 
     private fun applyStatisticsPreference(enabled: Boolean) {
         val shouldClear = statisticsGate.setPreferenceEnabled(enabled)
+        if (shouldClear) {
+            umamiTransport.clearCache()
+            chargeTrack.clear()
+        }
         statisticsState.value = statisticsGate.isActive
-        if (shouldClear) chargeTrack.clear()
     }
 
     internal suspend fun setStatisticsEnabled(enabled: Boolean) {
@@ -167,11 +174,18 @@ class Campus : Application() {
     /** 埋点队列（匿名访客 ID + 白名单事件，绝不带坐标/学号/令牌）。 */
     val chargeTrack: Track.Tracker by lazy {
         Track.Tracker(
-            send = { payload -> chargeBackend.trackEvents(payload.toJson()) },
+            send = { payload ->
+                try {
+                    chargeBackend.trackEvents(payload.toJson())
+                } catch (failure: ChargeApiError) {
+                    throw Track.FailureException(failure.status, failure.code, failure)
+                }
+            },
             storage = PrefsTrackStorage(this),
             device = "android",
             source = "kexiaomiao-android",
             statisticsAllowed = { statisticsConsent.enabled },
+            onThresholdReached = { appScope.launch { flushChargeStatistics() } },
         )
     }
 

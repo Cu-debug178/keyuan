@@ -464,7 +464,7 @@ private fun OnboardingColleges(
     )
     OobePanel(colors) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("已选 " + selected.size + " / " + ONBOARDING_COLLEGE_LIMIT + " 个学院",
+            Text("已选 ${selected.size} / $ONBOARDING_COLLEGE_LIMIT 个学院",
                 color = colors.muted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             if (selected.isNotEmpty()) {
                 Text("清空", Modifier.clickableNoRipple(onClick = clear).padding(4.dp),

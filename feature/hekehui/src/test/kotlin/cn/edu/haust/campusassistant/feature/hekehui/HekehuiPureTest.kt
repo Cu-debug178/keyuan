@@ -130,6 +130,9 @@ class HekehuiPureTest {
         assertFalse(HekehuiPure.isAllowedDocumentUrl("https://evil.com/files.luoyangcampus.cn/a.pdf"))
         assertFalse(HekehuiPure.isAllowedDocumentUrl("https://files.luoyangcampus.cn.evil.com/a.pdf"))
         assertFalse(HekehuiPure.isAllowedDocumentUrl("https://other.luoyangcampus.cn/a.pdf"))
+        assertFalse(HekehuiPure.isAllowedDocumentUrl("https://files.luoyangcampus.cn@evil.com/a.pdf"))
+        assertFalse(HekehuiPure.isAllowedDocumentUrl("https://files.luoyangcampus.cn:8443/a.pdf"))
+        assertFalse(HekehuiPure.isAllowedDocumentUrl("file:///sdcard/document.pdf"))
         assertFalse(HekehuiPure.isAllowedDocumentUrl(null))
         assertFalse(HekehuiPure.isAllowedDocumentUrl(""))
     }
@@ -244,6 +247,38 @@ class HekehuiPureTest {
         val paras = DocxPreviewParser.extractParagraphs(buildDocx(xml))
         assertEquals(listOf("第一段", "第二段 含&符号"), paras)
         assertEquals(listOf("第一段", "第二段 含&符号"), DocxPreviewParser.parseParagraphs(xml))
+    }
+
+    @Test
+    fun `docx preserves heading three inline styles and table cells in reading order`() {
+        val xml = """
+            <w:document xmlns:w="urn:word">
+              <w:body>
+                <w:p>
+                  <w:pPr><w:pStyle w:val="Heading3"/></w:pPr>
+                  <w:r><w:t>普通 </w:t></w:r>
+                  <w:r><w:rPr><w:i/></w:rPr><w:t>斜体</w:t></w:r>
+                  <w:r><w:rPr><w:i w:val="off"/><w:b/></w:rPr><w:t> 粗体</w:t></w:r>
+                </w:p>
+                <w:tbl><w:tr>
+                  <w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>
+                  <w:tc><w:p><w:r><w:t>B1</w:t><w:br/><w:t>B2</w:t></w:r></w:p></w:tc>
+                </w:tr></w:tbl>
+                <w:p><w:r><w:t>&lt;script&gt;</w:t></w:r></w:p>
+              </w:body>
+            </w:document>
+        """.trimIndent()
+        val blocks = DocxPreviewParser.extractBlocks(buildDocx(xml))
+        assertEquals(listOf(
+            DocxPreviewParser.DocxBlockKind.Heading3,
+            DocxPreviewParser.DocxBlockKind.TableRow,
+            DocxPreviewParser.DocxBlockKind.Body,
+        ), blocks.map { it.kind })
+        assertEquals(listOf(false, true, false), blocks[0].runs.map { it.italic })
+        assertEquals(listOf(false, false, true), blocks[0].runs.map { it.bold })
+        assertEquals("A\tB1\nB2", blocks[1].text)
+        assertEquals(2, blocks[1].cells.size)
+        assertEquals("<script>", blocks[2].text)
     }
 
     @Test

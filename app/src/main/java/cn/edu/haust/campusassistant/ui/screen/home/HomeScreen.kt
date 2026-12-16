@@ -59,8 +59,6 @@ import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
-import cn.edu.haust.campusassistant.ui.screen.navigateAmap
-import cn.edu.haust.campusassistant.ui.screen.navigateBaidu
 
 /* 首页导航走 [openNavUrl]（带 campusId 的名称前缀）；`navigateAmap`/`navigateBaidu`
  * 仍用于详情页与「地图找桩」页。这里保留导入仅为方便将来内联调试，编译不受影响。 */
@@ -127,7 +125,6 @@ import kotlinx.coroutines.withContext
 @Composable
 fun HomeScreen(
     onOpenChargers: () -> Unit,
-    onOpenMap: () -> Unit,
     state: HomeUiState,
     refresh: () -> Unit,
     study: () -> Unit,

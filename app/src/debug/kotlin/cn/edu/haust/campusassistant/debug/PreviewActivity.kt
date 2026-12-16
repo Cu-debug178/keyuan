@@ -482,7 +482,6 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
             }
             HomeScreen(
                 onOpenChargers = {},
-                onOpenMap = {},
                 state = examState,
                 refresh = {},
                 study = {},
@@ -646,7 +645,6 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
         showHome -> {
             HomeScreen(
                 onOpenChargers = {},
-                onOpenMap = {},
                 state = remember { Feed().home() },
                 refresh = {},
                 study = {},
@@ -1014,7 +1012,6 @@ private fun PreviewHomeState(mode: String) {
         } else {
             HomeScreen(
                 onOpenChargers = {},
-                onOpenMap = {},
                 state = state,
                 refresh = {},
                 study = {},

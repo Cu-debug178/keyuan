@@ -57,7 +57,20 @@ class HapticPlayer(
             }
             val vibrator = vibrator() ?: return
             if (!vibrator.hasVibrator()) return
-            vibrator.vibrate(VibrationEffect.createPredefined(effectId))
+            val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                VibrationEffect.createPredefined(effectId)
+            } else {
+                when (effectId) {
+                    VibrationEffect.EFFECT_DOUBLE_CLICK -> VibrationEffect.createWaveform(
+                        longArrayOf(0L, 12L, 40L, 18L),
+                        intArrayOf(0, 110, 0, 175),
+                        -1,
+                    )
+                    VibrationEffect.EFFECT_HEAVY_CLICK -> VibrationEffect.createOneShot(20L, 175)
+                    else -> VibrationEffect.createOneShot(12L, 110)
+                }
+            }
+            vibrator.vibrate(effect)
         } catch (_: Throwable) {
             // 触觉属于「锦上添花」，任何失败都不应影响业务（参考端同样 catch 后静默）
         }

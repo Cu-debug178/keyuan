@@ -79,7 +79,6 @@ import cn.edu.haust.campusassistant.feature.study.StudyScreen
 import cn.edu.haust.campusassistant.feature.study.StudyTab
 import cn.edu.haust.campusassistant.ui.screen.CampusInAppWebDialog
 import cn.edu.haust.campusassistant.ui.screen.ChargerListScreen
-import cn.edu.haust.campusassistant.ui.screen.MapScreen
 import cn.edu.haust.campusassistant.ui.screen.MineScreen
 import cn.edu.haust.campusassistant.ui.screen.OnboardingScreen
 import cn.edu.haust.campusassistant.ui.screen.OnboardingExit
@@ -88,8 +87,6 @@ import cn.edu.haust.campusassistant.ui.screen.campusDemo
 import cn.edu.haust.campusassistant.feature.notices.NoticesContent
 import cn.edu.haust.campusassistant.feature.notices.CardContent
 import cn.edu.haust.campusassistant.feature.notices.CardUiState
-import cn.edu.haust.campusassistant.ui.screen.PortDetailScreen
-import cn.edu.haust.campusassistant.ui.screen.StationDetailScreen
 import cn.edu.haust.campusassistant.ui.screen.UpdateAvailableModal
 import cn.edu.haust.campusassistant.ui.screen.UpdateScreen
 import cn.edu.haust.campusassistant.ui.screen.campus
@@ -104,20 +101,12 @@ object Routes {
     const val CHARGERS = "chargers"
     const val MINE = "mine"
 
-    // 二级（课表 / 空教室 / 考试 / 通知子页 / 地图 / 校园卡 / 充电站点）
+    // 二级（课表 / 空教室 / 考试 / 通知 / 校园卡）
     const val TIMETABLE = "timetable"
     const val CLASSROOM = "classroom"
     const val EXAM = "exam"
     const val NOTICES = "notices"
-    const val MAP = "map"
     const val CARD = "card"
-
-    const val STATION_DETAIL = "station/{provider}/{stationId}"
-    fun stationDetail(provider: String, stationId: String) = "station/$provider/$stationId"
-
-    const val PORT_DETAIL = "port/{provider}/{stationId}/{connectorId}"
-    fun portDetail(provider: String, stationId: String, connectorId: String) =
-        "port/$provider/$stationId/$connectorId"
 }
 
 private data class TabDef(val route: String, val label: String, val icon: ImageVector)
@@ -469,7 +458,6 @@ fun CampusChargeApp() {
 
     CompositionLocalProvider(
         LocalModalBlur provides modalBlur,
-        LocalBackdropLayer provides backdropLayer,
         LocalBackdropOrigin provides backdropOrigin,
         LocalTabBarInset provides 82.dp,
     ) {
@@ -632,6 +620,9 @@ fun CampusChargeApp() {
         .statusBarsPadding()
         .navigationBarsPadding()
 
+    // 首页的地图是原生 View，底栏在该页使用玻璃底色。
+    val composeBackdrop = backdropLayer.takeIf { (currentRoute ?: initialTab) != Routes.HOME }
+    CompositionLocalProvider(LocalBackdropLayer provides composeBackdrop) {
     Box(modifier = Modifier.fillMaxSize()) {
         // 可被全站弹窗虚化的主舞台（包含主画布+NavHost 以及 浮动液态玻璃底栏）
         Box(
@@ -643,7 +634,9 @@ fun CampusChargeApp() {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .ccBackdropSource(backdropLayer) { backdropOrigin = it }
+                    .then(composeBackdrop?.let { layer ->
+                        Modifier.ccBackdropSource(layer) { backdropOrigin = it }
+                    } ?: Modifier)
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
@@ -654,7 +647,7 @@ fun CampusChargeApp() {
                         ),
                     ),
             ) {
-                CompositionLocalProvider(LocalInsideBackdropSource provides true) {
+                CompositionLocalProvider(LocalInsideBackdropSource provides (composeBackdrop != null)) {
                     NavHost(
                         navController = nav,
                         startDestination = initialTab,
@@ -850,7 +843,6 @@ fun CampusChargeApp() {
                         chargerOpenKey = rowKey
                         switchTab(Routes.CHARGERS)
                     },
-                    onOpenMap = { nav.navigate(Routes.MAP) },
                     sharedUserLocation = userLocation,
                     sharedLocating = locating,
                     sharedLocateSeq = locateSeq,
@@ -1002,6 +994,7 @@ fun CampusChargeApp() {
                         onOpenPushSettings = null, // 「推送与提醒」在 MineScreen 内部以子页承载
                         onOpenUpdateSettings = { showUpdate = true },
                         onOpenGuide = { openGuide(application) },
+                        onOpenChargers = { mainTab(Routes.CHARGERS) },
                         onOpenNotificationSettings = {
                             application.chargeLive.openNotificationSettings()
                         },
@@ -1031,34 +1024,6 @@ fun CampusChargeApp() {
                         locating = locating,
                         onLocate = { locate() },
                         onToast = { msg -> reminders.banner.value = msg },
-                    )
-                }
-            }
-            composable(Routes.MAP) {
-                Box(subContentPadding) {
-                    MapScreen(
-                        onBack = { nav.popBackStack() },
-                        open = { p, id -> nav.navigate(Routes.stationDetail(p, id)) },
-                    )
-                }
-            }
-            composable(Routes.STATION_DETAIL) { entry ->
-                Box(subContentPadding) {
-                    StationDetailScreen(
-                        provider = entry.arguments?.getString("provider").orEmpty(),
-                        stationId = entry.arguments?.getString("stationId").orEmpty(),
-                        onBack = { nav.popBackStack() },
-                        onOpenPort = { p, sid, cid -> nav.navigate(Routes.portDetail(p, sid, cid)) },
-                    )
-                }
-            }
-            composable(Routes.PORT_DETAIL) { entry ->
-                Box(subContentPadding) {
-                    PortDetailScreen(
-                        provider = entry.arguments?.getString("provider").orEmpty(),
-                        stationId = entry.arguments?.getString("stationId").orEmpty(),
-                        connectorId = entry.arguments?.getString("connectorId").orEmpty(),
-                        onBack = { nav.popBackStack() },
                     )
                 }
             }
@@ -1257,6 +1222,7 @@ fun CampusChargeApp() {
             onDismiss = { inAppBrowser = null },
         )
     }
+    } // end backdrop provider
             } // end else (MainShell)
         } // end when
     } // end CompositionLocalProvider

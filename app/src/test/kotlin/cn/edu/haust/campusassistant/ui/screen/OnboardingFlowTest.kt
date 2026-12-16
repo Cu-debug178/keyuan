@@ -10,7 +10,7 @@ class OnboardingFlowTest {
         assertEquals(listOf(
             "你好，科小喵" to "河南科技大学校园助手，先挑一个顺眼的外观和常驻校区。",
             "校园日常，一屏搞定" to "从查课表、找充电桩到下复习资料、取快递，全都就手好用。",
-            "订阅你的学院通知" to "勾选所属学院（最多 3 个），全校与学院重要通知第一时间直达。",
+            "订阅你的学院通知" to "勾选所属学院（最多 5 个），全校与学院重要通知第一时间直达。",
             "开启有条不紊的校园生活" to "绑定校园账号同步真实课表、电费与成绩，也可以先体验示例数据。",
         ), ONBOARDING_STEPS)
         assertEquals(listOf("kaiyuan", "xiyuan"), ONBOARDING_CAMPUSES.map { it.id })
@@ -29,14 +29,15 @@ class OnboardingFlowTest {
     }
 
     @Test
-    fun selectionKeepsOrderFiltersInvalidIdsAndLimitsOnlyThisFlowToThree() {
+    fun selectionKeepsOrderFiltersInvalidIdsAndAllowsFiveColleges() {
         val valid = NoticeRegistry.COLLEGES.map { it.id }.toSet()
-        assertEquals(5, NoticeRegistry.MAX_SUBSCRIBED_COLLEGES)
-        assertEquals(listOf("dx", "jd", "cl"), onboardingColleges(listOf(" dx ", "jd", "missing", "dx", "cl", "rj"), valid))
-        val picked = listOf("dx", "jd", "cl")
-        assertEquals(picked, toggleOnboardingCollege(picked, "rj", valid))
-        assertEquals(listOf("dx", "cl"), toggleOnboardingCollege(picked, "jd", valid))
-        assertEquals(listOf("dx", "cl", "rj"), toggleOnboardingCollege(listOf("dx", "cl"), "rj", valid))
+        assertEquals(5, ONBOARDING_COLLEGE_LIMIT)
+        val picked = listOf("dx", "jd", "cl", "rj", "cd")
+        val unfiltered = listOf(" dx ", "jd", "missing", "dx", "cl", "rj", "cd", "math")
+        assertEquals(picked, onboardingColleges(unfiltered, valid))
+        assertEquals(picked, toggleOnboardingCollege(picked, "math", valid))
+        assertEquals(picked - "jd", toggleOnboardingCollege(picked, "jd", valid))
+        assertEquals(picked, toggleOnboardingCollege(picked.dropLast(1), "cd", valid))
         assertEquals(listOf("dx"), filterOnboardingColleges(NoticeRegistry.COLLEGES, "DX").map { it.id })
     }
 

@@ -1,174 +1,157 @@
 package cn.edu.haust.campusassistant.feature.hekehui
 
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import org.xml.sax.helpers.DefaultHandler
 import java.io.ByteArrayInputStream
 import java.io.InputStream
+import java.io.StringReader
 import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
 
-/**
- * DOCX 纯文本段落提取 —— Android 无 mammoth 依赖，用 `ZipInputStream` 解压
- * `word/document.xml` 后按 `<w:p>` / `<w:t>` 抽取纯文本段落。
- *
- * 安全：不拼接、不执行任何 HTML/脚本；只输出纯文本段落。
- * 与参考端 `mammoth.convertToHtml` + `sanitizeDocxHtml` 的差异（无表格样式/图片）会在验收报告登记。
- */
+/** 从 DOCX 的 word/document.xml 提取 Compose 需要的文字、段落样式和表格。 */
 object DocxPreviewParser {
+    enum class DocxBlockKind { Heading1, Heading2, Heading3, Bullet, Body, TableRow }
 
-    private val PARAGRAPH = Regex(
-        "<(?:[A-Za-z0-9]+:)?p\\b[^>]*>(.*?)</(?:[A-Za-z0-9]+:)?p>",
-        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+    data class DocxRun(
+        val text: String,
+        val bold: Boolean = false,
+        val italic: Boolean = false,
     )
-    private val TEXT_RUN = Regex(
-        "<(?:[A-Za-z0-9]+:)?t\\b[^>]*?(?:/>|>(.*?)</(?:[A-Za-z0-9]+:)?t>)",
-        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
-    )
-    private val TAB = Regex("<(?:[A-Za-z0-9]+:)?tab\\b[^>]*/?>", RegexOption.IGNORE_CASE)
-    private val BREAK = Regex("<(?:[A-Za-z0-9]+:)?(?:br|cr)\\b[^>]*/?>", RegexOption.IGNORE_CASE)
-    private val ANY_TAG = Regex("<[^>]+>", RegexOption.DOT_MATCHES_ALL)
-    private val ENTITY = Regex("&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);")
-
-    /** 从 DOCX 字节提取段落；空文档返回空列表。 */
-    fun extractParagraphs(bytes: ByteArray): List<String> {
-        val xml = readDocumentXml(bytes) ?: return emptyList()
-        return parseParagraphs(xml)
-    }
-
-    /** 从任意输入流读入（供 Repository/UI 复用）。 */
-    fun extractParagraphs(input: InputStream): List<String> = extractParagraphs(input.readBytes())
-
-    /** 读取 zip 中的 `word/document.xml`；不是合法 zip / 缺失该条目返回 null。 */
-    fun readDocumentXml(bytes: ByteArray): ByteArray? {
-        return runCatching {
-            ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-                var entry = zip.nextEntry
-                while (entry != null) {
-                    if (entry.name.equals("word/document.xml", ignoreCase = true)) {
-                        return@use zip.readBytes()
-                    }
-                    entry = zip.nextEntry
-                }
-                null
-            }
-        }.getOrNull()
-    }
-
-    /** 解析 word/document.xml 字节 → 段落列表。 */
-    fun parseParagraphs(xml: ByteArray): List<String> =
-        parseParagraphs(xml.toString(Charsets.UTF_8))
-
-    /** 解析 word/document.xml 文本 → 段落列表（`<w:p>` → 一段，`<w:t>` → 文字）。 */
-    fun parseParagraphs(xml: String): List<String> {
-        val paragraphs = ArrayList<String>()
-        PARAGRAPH.findAll(xml).forEach { m ->
-            val inner = m.groupValues[1]
-            val builder = StringBuilder()
-            // 先按顺序收集 <w:t> 文本，同时保留 tab/br 信息；顺序对纯文本阅读影响很小。
-            TEXT_RUN.findAll(inner).forEach { t -> builder.append(decodeEntities(t.groupValues[1])) }
-            var text = builder.toString()
-            text = TAB.replace(text, " ")
-            text = BREAK.replace(text, "\n")
-            text = ANY_TAG.replace(text, "")
-            text = decodeEntities(text).trim()
-            if (text.isNotEmpty()) paragraphs.add(text)
-        }
-        // 没有 <w:p> 包裹（极少数畸形文档）：退化为整篇文本
-        if (paragraphs.isEmpty()) {
-            val runs = StringBuilder()
-            TEXT_RUN.findAll(xml).forEach { t -> runs.append(decodeEntities(t.groupValues[1])) }
-            val text = decodeEntities(ANY_TAG.replace(runs.toString(), "")).trim()
-            if (text.isNotEmpty()) paragraphs.add(text)
-        }
-        return paragraphs
-    }
-
-    private fun decodeEntities(raw: String): String = ENTITY.replace(raw) { m ->
-        when (val key = m.groupValues[1]) {
-            "amp" -> "&"
-            "lt" -> "<"
-            "gt" -> ">"
-            "quot" -> "\""
-            "apos" -> "'"
-            else -> {
-                if (key.startsWith("#x", ignoreCase = true)) {
-                    key.substring(2).toIntOrNull(16)?.let { code -> String(Character.toChars(code)) } ?: m.value
-                } else if (key.startsWith("#")) {
-                    key.substring(1).toIntOrNull()?.let { code -> String(Character.toChars(code)) } ?: m.value
-                } else {
-                    m.value
-                }
-            }
-        }
-    }
-
-    private val P_STYLE = Regex(
-        "<(?:[A-Za-z0-9]+:)?pStyle\\b[^>]*w:val=[\"']([^\"']+)[\"']",
-        RegexOption.IGNORE_CASE,
-    )
-    private val NUM_PR = Regex("<(?:[A-Za-z0-9]+:)?numPr\\b", RegexOption.IGNORE_CASE)
-    private val BOLD_TAG = Regex("<(?:[A-Za-z0-9]+:)?b\\b([^>]*)>", RegexOption.IGNORE_CASE)
-
-    enum class DocxBlockKind { Heading1, Heading2, Bullet, Body }
 
     data class DocxBlock(
         val kind: DocxBlockKind,
-        val text: String,
-        val bold: Boolean = false,
-    )
-
-    /** 从 DOCX 字节提取带结构类型的段落块（供 UI 分级排版使用）。 */
-    fun extractBlocks(bytes: ByteArray): List<DocxBlock> {
-        val xml = readDocumentXml(bytes) ?: return emptyList()
-        return parseBlocks(xml.toString(Charsets.UTF_8))
+        val runs: List<DocxRun> = emptyList(),
+        val cells: List<List<DocxRun>> = emptyList(),
+    ) {
+        val text: String
+            get() = if (kind == DocxBlockKind.TableRow) cells.joinToString("\t") { it.plainText() }
+            else runs.plainText()
     }
 
-    /** 解析 `word/document.xml` → 结构化段落块（标题 / 列表 / 粗体 / 正文）。 */
+    fun extractParagraphs(bytes: ByteArray): List<String> =
+        readDocumentXml(bytes)?.let(::parseParagraphs).orEmpty()
+
+    fun extractParagraphs(input: InputStream): List<String> = extractParagraphs(input.readBytes())
+
+    fun readDocumentXml(bytes: ByteArray): ByteArray? = runCatching {
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (entry.name.equals("word/document.xml", ignoreCase = true)) return@use zip.readBytes()
+                entry = zip.nextEntry
+            }
+            null
+        }
+    }.getOrNull()
+
+    fun parseParagraphs(xml: ByteArray): List<String> = parseParagraphs(xml.toString(Charsets.UTF_8))
+
+    fun parseParagraphs(xml: String): List<String> {
+        val root = parseRoot(xml) ?: return emptyList()
+        val nodes = root.getElementsByTagName("*")
+        val paragraphs = buildList {
+            if (root.name == "p") add(root.inlineRuns().plainText())
+            for (index in 0 until nodes.length) {
+                val element = nodes.item(index) as Element
+                if (element.name == "p") add(element.inlineRuns().plainText())
+            }
+        }.filter(String::isNotEmpty)
+        return paragraphs.ifEmpty { listOf(root.inlineRuns().plainText()).filter(String::isNotEmpty) }
+    }
+
+    fun extractBlocks(bytes: ByteArray): List<DocxBlock> =
+        readDocumentXml(bytes)?.let { parseBlocks(it.toString(Charsets.UTF_8)) }.orEmpty()
+
     fun parseBlocks(xml: String): List<DocxBlock> {
-        val blocks = ArrayList<DocxBlock>()
-        PARAGRAPH.findAll(xml).forEach { m ->
-            val inner = m.groupValues[1]
-            val text = extractInnerText(inner)
-            if (text.isEmpty()) return@forEach
-            val style = P_STYLE.find(inner)?.groupValues?.getOrNull(1).orEmpty()
-            val isHeading1 = style.equals("Title", ignoreCase = true) ||
-                style.equals("Heading1", ignoreCase = true) ||
-                style == "1"
-            val isHeading2 = !isHeading1 && (
-                style.startsWith("Heading", ignoreCase = true) ||
-                    style.equals("Subtitle", ignoreCase = true) ||
-                    style == "2" ||
-                    style == "3"
-                )
-            val isBullet = NUM_PR.containsMatchIn(inner)
-            val hasBold = BOLD_TAG.findAll(inner).any { bm ->
-                val attrs = bm.groupValues[1]
-                !attrs.contains("0") && !attrs.contains("false", ignoreCase = true)
-            }
-            val kind = when {
-                isHeading1 -> DocxBlockKind.Heading1
-                isHeading2 -> DocxBlockKind.Heading2
-                isBullet -> DocxBlockKind.Bullet
-                else -> DocxBlockKind.Body
-            }
-            blocks.add(DocxBlock(kind = kind, text = text, bold = hasBold))
+        val root = parseRoot(xml) ?: return emptyList()
+        return root.blocks().ifEmpty {
+            val runs = root.inlineRuns()
+            if (runs.plainText().isBlank()) emptyList() else listOf(DocxBlock(DocxBlockKind.Body, runs))
         }
-        if (blocks.isEmpty()) {
-            val runs = StringBuilder()
-            TEXT_RUN.findAll(xml).forEach { t -> runs.append(decodeEntities(t.groupValues[1])) }
-            val text = decodeEntities(ANY_TAG.replace(runs.toString(), "")).trim()
-            if (text.isNotEmpty()) blocks.add(DocxBlock(DocxBlockKind.Body, text))
-        }
-        return blocks
     }
 
-    private fun extractInnerText(inner: String): String {
-        val builder = StringBuilder()
-        TEXT_RUN.findAll(inner).forEach { t -> builder.append(decodeEntities(t.groupValues[1])) }
-        var text = builder.toString()
-        text = TAB.replace(text, " ")
-        text = BREAK.replace(text, "\n")
-        text = ANY_TAG.replace(text, "")
-        return decodeEntities(text).trim()
+    private fun parseRoot(xml: String): Element? {
+        // DOCX 正文没有 DTD，拒绝外部实体和外部文档访问。
+        if (xml.contains("<!DOCTYPE", ignoreCase = true)) return null
+        return runCatching {
+            DocumentBuilderFactory.newInstance().newDocumentBuilder().apply {
+                setEntityResolver { _, _ -> InputSource(StringReader("")) }
+                setErrorHandler(DefaultHandler())
+            }.parse(InputSource(StringReader(xml.removePrefix("\uFEFF")))).documentElement
+        }.getOrNull()
     }
 
-    /** 预览区空文档文案（对齐参考端 `文档内容为空`）。 */
+    private fun Element.blocks(): List<DocxBlock> = when (name) {
+        "p" -> listOfNotNull(paragraph())
+        "tbl" -> children().filter { it.name == "tr" }.mapNotNull { row ->
+            val cells = row.children().filter { it.name == "tc" }.map { cell ->
+                buildList {
+                    val paragraphs = cell.blocks()
+                    for ((index, paragraph) in paragraphs.withIndex()) {
+                        if (index > 0) add(DocxRun("\n"))
+                        if (paragraph.kind == DocxBlockKind.TableRow) add(DocxRun(paragraph.text))
+                        else addAll(paragraph.runs)
+                    }
+                }
+            }.toList()
+            if (cells.isEmpty()) null else DocxBlock(DocxBlockKind.TableRow, cells = cells)
+        }.toList()
+        else -> children().flatMap { it.blocks() }.toList()
+    }
+
+    private fun Element.paragraph(): DocxBlock? {
+        val runs = inlineRuns()
+        if (runs.plainText().isEmpty()) return null
+        val properties = child("pPr")
+        val style = properties?.child("pStyle")?.value().orEmpty().lowercase()
+        val kind = when {
+            style in setOf("title", "heading1", "1") -> DocxBlockKind.Heading1
+            style in setOf("heading3", "3") -> DocxBlockKind.Heading3
+            style == "subtitle" || style == "2" || style.startsWith("heading") -> DocxBlockKind.Heading2
+            properties?.child("numPr") != null -> DocxBlockKind.Bullet
+            else -> DocxBlockKind.Body
+        }
+        return DocxBlock(kind, runs)
+    }
+
+    private fun Element.inlineRuns(bold: Boolean = false, italic: Boolean = false): List<DocxRun> = when (name) {
+        "t" -> listOf(DocxRun(textContent, bold, italic))
+        "tab" -> listOf(DocxRun(" ", bold, italic))
+        "br", "cr" -> listOf(DocxRun("\n", bold, italic))
+        "pPr", "rPr", "drawing", "del", "instrText" -> emptyList()
+        "r" -> {
+            val style = child("rPr")
+            val runBold = style?.child("b")?.isEnabled() ?: bold
+            val runItalic = style?.child("i")?.isEnabled() ?: italic
+            children().flatMap { it.inlineRuns(runBold, runItalic) }.toList()
+        }
+        else -> children().flatMap { it.inlineRuns(bold, italic) }.toList()
+    }
+
+    private val Element.name: String get() = tagName.substringAfter(':')
+
+    private fun Element.children(): Sequence<Element> = sequence {
+        var node = firstChild
+        while (node != null) {
+            if (node is Element) yield(node)
+            node = node.nextSibling
+        }
+    }
+
+    private fun Element.child(name: String): Element? = children().firstOrNull { it.name == name }
+
+    private fun Element.value(): String {
+        for (index in 0 until attributes.length) {
+            val attribute = attributes.item(index)
+            if (attribute.nodeName.substringAfter(':') == "val") return attribute.nodeValue
+        }
+        return ""
+    }
+
+    private fun Element.isEnabled(): Boolean = value().lowercase() !in setOf("0", "false", "off")
+
+    private fun List<DocxRun>.plainText(): String = joinToString(separator = "", transform = DocxRun::text).trim()
+
     const val EMPTY_DOC_TEXT = "文档内容为空"
 }

@@ -10,7 +10,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
@@ -32,6 +34,7 @@ const val UMAMI_HOSTNAME = "kexiaomiao.app"
 internal const val DAU_TIMEOUT_MS = 8_000L
 private const val DAILY_RETRY_MS = 60_000L
 private const val EVENT_DEDUP_MS = 3_000L
+private val VERSION_TAG = Regex("[0-9][0-9A-Za-z.+-]*")
 
 data class AppEventMeta internal constructor(val path: String, val title: String, val name: String? = null)
 
@@ -128,23 +131,18 @@ class StatisticsGate(val consent: StatisticsConsent = StatisticsConsent()) {
         get() = synchronized(lock) { onboardingReady }
 
     /** Updates the privacy switch; returns true when the charge queue should be cleared. */
-    fun setPreferenceEnabled(enabled: Boolean): Boolean {
-        val active = synchronized(lock) {
-            preferenceEnabled = enabled
-            preferenceEnabled && onboardingReady
-        }
-        consent.setEnabled(active)
-        return !enabled
+    fun setPreferenceEnabled(enabled: Boolean): Boolean = synchronized(lock) {
+        preferenceEnabled = enabled
+        consent.setEnabled(preferenceEnabled && onboardingReady)
+        !enabled
     }
 
     /** Updates onboarding readiness (false during first onboarding or replay). Never clears queue on its own. */
-    fun setOnboardingReady(ready: Boolean): Boolean {
-        val active = synchronized(lock) {
-            onboardingReady = ready
-            preferenceEnabled && onboardingReady
-        }
+    fun setOnboardingReady(ready: Boolean): Boolean = synchronized(lock) {
+        onboardingReady = ready
+        val active = preferenceEnabled && onboardingReady
         consent.setEnabled(active)
-        return active
+        active
     }
 
     /** Claims the single per-process app_launch event only when active and visible. */
@@ -166,35 +164,75 @@ fun interface DauTransport {
     suspend fun send(body: JsonObject): Boolean
 }
 
-/** Fixed HTTPS destination and no shared client, cookies, redirects, device credentials or session IDs. */
-class UmamiDauTransport : DauTransport {
-    private val client = OkHttpClient.Builder()
-        .cookieJar(CookieJar.NO_COOKIES)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .retryOnConnectionFailure(false)
-        .callTimeout(DAU_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        .build()
+/** Fixed HTTPS destination with an isolated client and an in-memory Umami cache token. */
+class UmamiDauTransport internal constructor(
+    private val consent: StatisticsConsent,
+    private val client: Call.Factory,
+) : DauTransport {
+    constructor(consent: StatisticsConsent) : this(
+        consent,
+        OkHttpClient.Builder()
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .callTimeout(DAU_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            .build(),
+    )
+
+    private val lock = Any()
+    private var cache: Pair<Int, String>? = null
+
+    fun clearCache() = synchronized(lock) { cache = null }
 
     override suspend fun send(body: JsonObject): Boolean = suspendCancellableCoroutine { waiting ->
+        val ticket = consent.ticket()
+        if (ticket == null) {
+            waiting.resume(false)
+            return@suspendCancellableCoroutine
+        }
+        val cacheToken = synchronized(lock) { cache?.takeIf { it.first == ticket }?.second }
         val request = Request.Builder().url(UMAMI_ENDPOINT)
             .header("User-Agent", MOBILE_UA)
             .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .apply { cacheToken?.let { header(CACHE_HEADER, it) } }
             .build()
         val call = client.newCall(request)
         waiting.invokeOnCancellation { call.cancel() }
         if (!waiting.isActive) return@suspendCancellableCoroutine
+        if (!consent.accepts(ticket)) {
+            waiting.resume(false)
+            return@suspendCancellableCoroutine
+        }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (waiting.isActive) waiting.resume(false)
             }
             override fun onResponse(call: Call, response: Response) {
-                response.use { if (waiting.isActive) waiting.resume(it.isSuccessful) }
+                response.use {
+                    if (!waiting.isActive) return
+                    if (it.isSuccessful) updateCache(ticket, it)
+                    if (waiting.isActive) waiting.resume(it.isSuccessful && consent.accepts(ticket))
+                }
             }
         })
     }
 
+    private fun updateCache(ticket: Int, response: Response) {
+        val field = runCatching {
+            (Json.parseToJsonElement(response.peekBody(MAX_CACHE_BYTES).string()) as? JsonObject)
+                ?.get("cache") as? JsonPrimitive
+        }.getOrNull()
+        val token = field?.takeIf { it.isString }?.content ?: return
+        if (token.isEmpty() || token.any { it !in '!'..'~' }) return
+        synchronized(lock) {
+            if (consent.accepts(ticket)) cache = ticket to token
+        }
+    }
+
     private companion object {
+        const val CACHE_HEADER = "x-umami-cache"
+        const val MAX_CACHE_BYTES = 8_192L
         // Generic mobile agent required by the send endpoint. It contains no hardware information.
         const val MOBILE_UA =
             "Mozilla/5.0 (Linux; Android 15; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
@@ -249,8 +287,9 @@ class DauReporter(
 }
 
 internal fun dauPayload(event: AppEventMeta, version: String, screen: DauScreen) = buildJsonObject {
-    val cleanVersion = version.trim().replaceFirst(Regex("^v", RegexOption.IGNORE_CASE), "").take(20)
-        .takeIf { it.matches(Regex("[0-9][0-9A-Za-z.+-]{0,19}")) } ?: "unknown"
+    val trimmed = version.trim()
+    val unprefixed = if (trimmed.startsWith("v", ignoreCase = true)) trimmed.drop(1) else trimmed
+    val cleanVersion = unprefixed.takeIf(VERSION_TAG::matches)?.take(20) ?: "unknown"
     put("type", "event")
     put("payload", buildJsonObject {
         put("website", UMAMI_WEBSITE_ID)

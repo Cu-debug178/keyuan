@@ -249,6 +249,7 @@ fun MineScreen(
     onOpenPushSettings: (() -> Unit)? = null,
     onOpenUpdateSettings: (() -> Unit)? = null,
     onOpenGuide: (() -> Unit)? = null,
+    onOpenChargers: () -> Unit = {},
     onOpenNotificationSettings: () -> Unit = {},
     /** DS-07：是否进入子页（`page != ROOT`）—— 根组合据此隐藏底栏（参考端 `.mobile-nav.in-sub`）。 */
     onInSubChange: (Boolean) -> Unit = {},
@@ -287,6 +288,7 @@ fun MineScreen(
     var showLogoutChaoxingConfirm by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf("") }
     var deviceBusy by remember { mutableStateOf(false) }
+    var dataSyncing by remember { mutableStateOf(false) }
 
     // 设备状态 / 收藏与提醒计数（`App.tsx:1245-1270` 的 refreshChargeDevice）
     var deviceActive by remember { mutableStateOf(false) }
@@ -298,6 +300,26 @@ fun MineScreen(
     var lastPollText by remember { mutableStateOf<String?>(null) }
     var showLiveGuide by remember { mutableStateOf(false) }
     var liveStatusSnapshot by remember { mutableStateOf<ChargeLiveIsland.Status?>(null) }
+
+    fun syncCampusData() {
+        if (dataSyncing) return
+        if (prefs.demoMode) {
+            statusNote = "绑定校园账号后即可同步真实数据"
+            return
+        }
+        dataSyncing = true
+        scope.launch {
+            try {
+                app.homeRefresh.refresh(prefs, force = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                statusNote = "数据同步失败，请稍后重试"
+            } finally {
+                dataSyncing = false
+            }
+        }
+    }
 
     fun refreshChargeDevice() {
         scope.launch {
@@ -371,7 +393,37 @@ fun MineScreen(
             "%02d:%02d".format(t.hour, t.minute)
         } else ""
     }
-    val syncValue = if (studyState.eamsBusy) "正在同步…" else if (lastSync.isNotEmpty()) "上次 $lastSync" else "立即同步"
+    val syncingCampusData = dataSyncing || studyState.eamsBusy
+    val syncValue = if (syncingCampusData) "正在同步…" else if (lastSync.isNotEmpty()) "上次 $lastSync" else "立即同步"
+
+    fun toggleBackgroundPoll(want: Boolean, onChanged: () -> Unit = {}) {
+        if (deviceBusy || deviceRevoked) return
+        deviceBusy = true
+        scope.launch {
+            try {
+                if (want) {
+                    val granted = app.requestNotificationPermission()
+                    val status = withContext(Dispatchers.IO) { app.chargeLive.refreshStatus() }
+                    if (!granted && (!status.notificationsEnabled || !status.permissionGranted)) {
+                        statusNote = "请先开启系统通知权限"
+                        app.chargeLive.openNotificationSettings()
+                        return@launch
+                    }
+                }
+                withContext(Dispatchers.IO) { app.chargeLive.setBackgroundPoll(want) }
+                app.chargeLive.refreshStatus()
+                statusNote = if (want) "已开启 15 分钟后台空闲轮询" else "已关闭后台空闲轮询"
+                refreshChargeDevice()
+                onChanged()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                statusNote = "后台轮询设置失败，请稍后再试"
+            } finally {
+                deviceBusy = false
+            }
+        }
+    }
 
     val favoritesKnown = favCount != null
     val subsKnown = subCount != null
@@ -589,13 +641,8 @@ fun MineScreen(
                                 value = syncValue,
                                 icon = CCIcons.Sync,
                                 iosTone = CCIosIconTone.Green,
-                                syncing = studyState.eamsBusy,
-                                onClick = {
-                                    scope.launch {
-                                        launch { app.study.refreshEams() }
-                                        launch { app.notices.refreshAll(userPrefs.subscribedColleges) }
-                                    }
-                                },
+                                syncing = syncingCampusData,
+                                onClick = ::syncCampusData,
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
@@ -728,32 +775,7 @@ fun MineScreen(
                                 dot = liveStatus.backgroundPollEnabled,
                                 syncing = deviceBusy,
                                 enabled = !deviceBusy && !deviceRevoked,
-                                onClick = {
-                                    if (deviceBusy || deviceRevoked) return@CCSettingRow
-                                    scope.launch {
-                                        deviceBusy = true
-                                        val want = !liveStatus.backgroundPollEnabled
-                                        try {
-                                            if (want) {
-                                                val perm = withContext(Dispatchers.Main.immediate) {
-                                                    runCatching { app.requestNotificationPermission() }.getOrDefault(false)
-                                                }
-                                                val st = withContext(Dispatchers.IO) { app.chargeLive.refreshStatus() }
-                                                if (!perm && (!st.notificationsEnabled || !st.permissionGranted)) {
-                                                    statusNote = "请先开启系统通知权限"
-                                                    app.chargeLive.openNotificationSettings()
-                                                    return@launch
-                                                }
-                                            }
-                                            withContext(Dispatchers.IO) { app.chargeLive.setBackgroundPoll(want) }
-                                            app.chargeLive.refreshStatus()
-                                            statusNote = if (want) "已开启 15 分钟后台空闲轮询" else "已关闭后台空闲轮询"
-                                            refreshChargeDevice()
-                                        } finally {
-                                            deviceBusy = false
-                                        }
-                                    }
-                                },
+                                onClick = { toggleBackgroundPoll(!liveStatus.backgroundPollEnabled) },
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
@@ -844,7 +866,7 @@ fun MineScreen(
                                 add(SearchHit("教务账号", null, accountValue, loggedIn, false, "user", CCIosIconTone.Blue) { onOpenAuth(CampusAuthTarget.EAMS) })
                             }
                             if (rowMatches("数据同步", null, syncValue, "")) {
-                                add(SearchHit("数据同步", null, syncValue, false, false, "sync", CCIosIconTone.Green) { scope.launch { app.study.refreshEams() } })
+                                add(SearchHit("数据同步", null, syncValue, false, false, "sync", CCIosIconTone.Green, onClick = ::syncCampusData))
                             }
                             if (rowMatches("外观主题", null, prefs.themeMode.label, "")) {
                                 add(SearchHit("外观主题", null, prefs.themeMode.label, false, false, "sun", CCIosIconTone.Amber) { showThemeDialog = true })
@@ -1062,59 +1084,48 @@ fun MineScreen(
                     pal,
                 )
                 Spacer(Modifier.height(4.dp))
-                CCGlassButton(
-                    onClick = {
-                        requestDismiss()
-                        scope.launch {
-                            if (!notifOk) {
-                                withContext(Dispatchers.Main.immediate) {
-                                    runCatching { app.requestNotificationPermission() }
-                                }
-                                val st = withContext(Dispatchers.IO) { app.chargeLive.refreshStatus() }
-                                if (!st.notificationsEnabled || !st.permissionGranted) {
-                                    app.chargeLive.openNotificationSettings()
-                                }
-                                refreshChargeDevice()
-                            } else if (isApi36 && !promotedOk) {
-                                app.chargeLive.openPromotedSettings()
-                            } else {
-                                statusNote = "请到任意充电中的插口详情页点击「开启实况」"
-                            }
-                        }
-                    },
-                    variant = CCGlassVariant.Primary,
-                    size = CCGlassSize.Lg,
-                    block = true,
-                    text = when {
-                        !notifOk -> "前往开启系统通知权限"
-                        isApi36 && !promotedOk -> "前往开启实况胶囊权限"
-                        else -> "去充电桩挑选插口"
-                    },
-                )
-                if (!snapshot.backgroundPollEnabled) {
+                val needsPromoted = isApi36 && !promotedOk
+                val needsPermission = !notifOk || needsPromoted
+                if (needsPermission) {
                     CCGlassButton(
                         onClick = {
                             scope.launch {
-                                val wanted = withContext(Dispatchers.Main.immediate) {
-                                    runCatching { app.requestNotificationPermission() }.getOrDefault(false)
-                                }
-                                val st = withContext(Dispatchers.IO) { app.chargeLive.refreshStatus() }
-                                if (!wanted && (!st.notificationsEnabled || !st.permissionGranted)) {
-                                    statusNote = "请先开启系统通知权限"
-                                    app.chargeLive.openNotificationSettings()
-                                } else {
-                                    withContext(Dispatchers.IO) { app.chargeLive.setBackgroundPoll(true) }
-                                    app.chargeLive.refreshStatus()
-                                    statusNote = "已开启 15 分钟后台空闲轮询"
-                                    requestDismiss()
+                                if (!notifOk) {
+                                    app.requestNotificationPermission()
+                                    val status = withContext(Dispatchers.IO) { app.chargeLive.refreshStatus() }
+                                    if (!status.notificationsEnabled || !status.permissionGranted) {
+                                        app.chargeLive.openNotificationSettings()
+                                    }
                                     refreshChargeDevice()
+                                } else {
+                                    app.chargeLive.openPromotedSettings()
                                 }
                             }
                         },
+                        variant = CCGlassVariant.Primary,
+                        size = CCGlassSize.Lg,
+                        block = true,
+                        text = if (!notifOk) "前往开启系统通知权限" else "前往开启实况胶囊权限",
+                    )
+                }
+                CCGlassButton(
+                    onClick = {
+                        requestDismiss()
+                        onOpenChargers()
+                    },
+                    variant = if (needsPermission) CCGlassVariant.Secondary else CCGlassVariant.Primary,
+                    size = CCGlassSize.Lg,
+                    block = true,
+                    text = "去充电桩挑选插口",
+                )
+                if (!snapshot.backgroundPollEnabled) {
+                    CCGlassButton(
+                        onClick = { toggleBackgroundPoll(true, requestDismiss) },
                         variant = CCGlassVariant.Secondary,
                         size = CCGlassSize.Md,
                         block = true,
-                        text = "同步开启轮询",
+                        enabled = !deviceBusy && !deviceRevoked,
+                        text = "同步开启 15 分钟后台轮询",
                     )
                 }
                 CCGlassButton(
@@ -1531,12 +1542,12 @@ private fun PrivacySubPage(
     onDauChange: (Boolean) -> Unit,
 ) {
     val sections = listOf(
-        "1. 本地优先，业务数据直连" to "科小喵是一款纯本地运行的开源校园助手。你的教务课表、考试安排、通知缓存、电费读数、校园卡余额与学习通待办均直接与河南科技大学官方系统或超星官方接口通信，不经过任何第三方中转服务器，我们不会收集、上传或统计你的任何个人数据。",
+        "1. 本地优先与零第三方服务器" to "科小喵是一款以本地存储为主的开源校园助手。教务课表、考试安排、通知缓存、电费读数、校园卡余额与学习通待办由应用直连河南科技大学、校园电控平台或超星官方接口，业务数据保存在本机。",
         "2. 账号凭据本机加密存储" to "当你主动勾选「保存密码」时，统一身份认证账号密码与学习通凭据仅保存在本机 Android Keystore 加密存储区中，用于断网重连、应用升级后静默续登与电费认证换票。未勾选保存密码时，凭据仅用于当次登录流程，不落盘留存。",
-        "3. 联网访问范围说明" to "应用仅在必要时访问以下合法域名：学校官方系统（*.haust.edu.cn）、校园充电（charge.qianze.top）、超星学习通官方接口以及 GitHub / jsDelivr 更新清单。开启匿名统计时，额外访问 cloud.umami.is。",
-        "4. 权限最小化原则" to "应用不申请通讯录、短信或通话记录权限。定位仅在你主动请求地图定位或测距时读取。提醒、相册保存和应用内安装按 Android 规范使用对应的权限。",
+        "3. 联网访问范围说明" to "应用按需访问学校教务、通知、统一认证和统一支付平台（*.haust.edu.cn）、校园电控平台（17wanxiao.com）、校园充电桩实时状态接口（charge.qianze.top）、超星学习通官方接口（*.chaoxing.com）、河科汇公开资料来源和 GitHub / jsDelivr 版本更新清单。匿名统计启用时会访问 cloud.umami.is。",
+        "4. 权限最小化原则" to "应用不申请通讯录、短信或通话记录权限。地图定位和测距在前台使用定位权限。开启实况、提醒或自动勿扰时使用相应的系统权限。保存图片到相册和应用内安装更新时按 Android 规范使用相册写入或未知来源安装权限。",
         "5. 匿名活跃与功能热度统计（可一键关闭）" to
-            "为帮助作者了解日活和常用功能，默认向 Umami 发送匿名页面路径、功能名称、版本号和屏幕尺寸。充电热度由自建后端使用本机随机访客编号统计。统计不会在请求内容中包含学号、姓名、Cookie、IP、定位、搜索词或硬件编号。关闭后停止两处统计，校园功能继续使用。",
+            "为帮助作者了解每日使用人数和常用功能并优先维护，应用默认发送匿名页面路径、功能名称、版本号和屏幕尺寸。充电热度使用本机随机访客编号。Umami 返回的临时统计标识仅存内存，关闭统计后清除。统计请求内容不包含学号、姓名、Cookie、IP、定位、搜索词或设备硬件号。你可以在下方随时一键关闭。",
         "6. 随时可控与彻底清除" to "你可以随时在「设置 → 退出学习通」单独清除学习通会话与缓存，或在「设置 → 清除登录凭据」一键彻底销毁本机所有已保存凭据、Cookie 与账号缓存。项目全部源代码以 MIT 协议公开，欢迎随时审计。",
     )
     Box(modifier = Modifier.fillMaxSize()) {

@@ -15,17 +15,6 @@ android {
         applicationId = "cn.edu.haust.campusassistant"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        val localProps = Properties().apply {
-            val f = rootProject.file("local.properties")
-            if (f.isFile) f.inputStream().use(::load)
-        }
-        val amapKey = providers.gradleProperty("AMAP_KEY")
-            .orElse(providers.environmentVariable("AMAP_KEY"))
-            .orNull
-            ?.takeIf { it.isNotBlank() }
-            ?: localProps.getProperty("AMAP_KEY").orEmpty().trim()
-        manifestPlaceholders["amapKey"] = amapKey
-        buildConfigField("boolean", "HAS_AMAP_KEY", amapKey.isNotBlank().toString())
         val updateUrl = providers.gradleProperty("campusUpdateManifestUrl").orNull.orEmpty()
         require(updateUrl.isEmpty() || (updateUrl.startsWith("https://") && updateUrl.none { it.isWhitespace() || it == '\\' || it == '"' }))
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateUrl\"")
@@ -33,8 +22,7 @@ android {
         versionCode = 41
         versionName = "0.3.5"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // 高德 3D 地图 SDK 仅提供 ARM 原生库；显式限定 ARM ABI 既减小包体，
-        // 也避免 x86_64 宿主因其他库的 x86_64 so 误选 ABI 导致高德 so 缺失。
+        // 分发包保留 ARM64 和 ARMv7 的 MapLibre 原生库。
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -102,7 +90,6 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.jsoup)
-    implementation(libs.amap.map3d)
     // 3D 校园矢量地图（Stage 2）：1:1 复刻 kexiaomiao 的 buildOfflineStyle 图层与光照。
     implementation(libs.maplibre.android)
 

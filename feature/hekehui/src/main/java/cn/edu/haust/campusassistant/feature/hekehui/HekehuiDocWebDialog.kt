@@ -1,7 +1,7 @@
 package cn.edu.haust.campusassistant.feature.hekehui
 
-import android.annotation.SuppressLint
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +48,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -58,7 +60,6 @@ import java.util.concurrent.TimeUnit
  * - 不注入任何校园 Cookie（文档在对象存储上，不需要凭据）；
  * - WebView 下载走 [CampusMedia.saveDownload] 存到 `Download/科小喵/河科汇`。
  */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun HekehuiDocWebDialog(
     url: String,
@@ -68,6 +69,14 @@ fun HekehuiDocWebDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val client = remember {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
     var loading by remember { mutableStateOf(true) }
     var downloading by remember { mutableStateOf(false) }
 
@@ -85,11 +94,6 @@ fun HekehuiDocWebDialog(
                 .ifBlank { "河科汇资料" }
             val ok = runCatching {
                 withContext(Dispatchers.IO) {
-                    val client = OkHttpClient.Builder()
-                        .connectTimeout(20, TimeUnit.SECONDS)
-                        .readTimeout(30, TimeUnit.SECONDS)
-                        .followRedirects(false)
-                        .build()
                     client.newCall(Request.Builder().url(target).get().build()).execute().use { res ->
                         if (!res.isSuccessful) throw IllegalStateException("HTTP ${res.code}")
                         val body = res.body ?: throw IllegalStateException("空响应")
@@ -161,8 +165,8 @@ fun HekehuiDocWebDialog(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     factory = { ctx ->
                         WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
+                            settings.allowFileAccess = false
+                            settings.allowContentAccess = false
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
                             settings.builtInZoomControls = true
@@ -171,11 +175,12 @@ fun HekehuiDocWebDialog(
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,
                                     request: WebResourceRequest,
-                                ): Boolean {
-                                    val target = request.url.toString()
-                                    if (!HekehuiPure.isAllowedDocumentUrl(target)) return true
-                                    return false
-                                }
+                                ): Boolean = !HekehuiPure.isAllowedDocumentUrl(request.url.toString())
+
+                                override fun shouldInterceptRequest(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                ): WebResourceResponse = interceptDocumentRequest(client, request)
 
                                 override fun onPageFinished(view: WebView, loadedUrl: String) {
                                     loading = false
@@ -188,11 +193,59 @@ fun HekehuiDocWebDialog(
                                     ?.getOrNull(1)
                                 download(downloadUrl, suggested, mimetype)
                             }
-                            loadUrl(url)
+                            if (HekehuiPure.isAllowedDocumentUrl(url)) loadUrl(url) else loading = false
                         }
                     },
+                    onRelease = { it.destroy() },
                 )
             }
         }
     }
 }
+
+private fun interceptDocumentRequest(client: OkHttpClient, request: WebResourceRequest): WebResourceResponse {
+    val url = request.url.toString()
+    val method = request.method
+    if (!HekehuiPure.isAllowedDocumentUrl(url) || (method != "GET" && method != "HEAD")) {
+        return emptyDocumentResponse(403, "Forbidden")
+    }
+    return try {
+        // 接管允许域的读取，让 WebView 的重定向也受同一 HTTPS 白名单约束。
+        val upstream = client.newCall(
+            Request.Builder().url(url).method(method, null).apply {
+                request.requestHeaders.entries.firstOrNull { it.key.equals("Range", ignoreCase = true) }
+                    ?.let { header("Range", it.value) }
+            }.build(),
+        ).execute()
+        val body = upstream.body
+        if (upstream.isRedirect) {
+            upstream.close()
+            emptyDocumentResponse(403, "Forbidden")
+        } else if (body == null || !upstream.isSuccessful) {
+            val code = upstream.code.takeIf { it in 400..599 } ?: 502
+            upstream.close()
+            emptyDocumentResponse(code, "Document unavailable")
+        } else {
+            val contentType = body.contentType()
+            val mime = contentType?.let { it.type + "/" + it.subtype } ?: "application/octet-stream"
+            val headers = listOf("Content-Disposition", "Content-Length", "Content-Range", "Accept-Ranges")
+                .mapNotNull { key -> upstream.header(key)?.let { key to it } }.toMap()
+            // WebView 消费完响应体后关闭该流。
+            WebResourceResponse(
+                mime,
+                contentType?.charset()?.name(),
+                upstream.code,
+                upstream.message.ifBlank { "OK" },
+                headers,
+                body.byteStream(),
+            )
+        }
+    } catch (_: IOException) {
+        emptyDocumentResponse(502, "Document unavailable")
+    } catch (_: IllegalArgumentException) {
+        emptyDocumentResponse(403, "Forbidden")
+    }
+}
+
+private fun emptyDocumentResponse(status: Int, reason: String) =
+    WebResourceResponse("text/plain", "UTF-8", status, reason, emptyMap(), ByteArrayInputStream(byteArrayOf()))
