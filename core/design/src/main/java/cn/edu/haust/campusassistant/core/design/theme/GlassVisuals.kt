@@ -57,8 +57,8 @@ object GlassVisuals {
      * （`.lg-lite-seg`）。两者在同一张浅底页面上肉眼可辨。
      */
     fun segmentedTrack(mode: GlassMode, dark: Boolean): Color = when (mode) {
-        // 折射档：半透明白玻璃轨道，透出画布形成「浮起」层次
-        GlassMode.REFRACTION -> if (dark) Color(0x1FFFFFFF) else Color(0xB3FFFFFF)
+        // 折射档：参考端 glass-tabs.tsx:63 `bg-black/[0.05]` / `dark:bg-white/[0.08]`（兼容白底卡片与灰白画布）
+        GlassMode.REFRACTION -> if (dark) Color(0x14FFFFFF) else Color(0x0D000000)
         // 轻量档：`.lg-lite-seg` 的 rgba(15,23,42,.06)
         GlassMode.LITE -> if (dark) CCDarkColor.SegTrack else CCColor.SegTrack
     }

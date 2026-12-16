@@ -2,10 +2,16 @@ package cn.edu.haust.campusassistant.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -13,12 +19,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,12 +34,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
@@ -42,15 +52,23 @@ import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import cn.edu.haust.campusassistant.PushCenter
+import cn.edu.haust.campusassistant.core.capability.GlassEffects
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
 import cn.edu.haust.campusassistant.core.network.AppEventName
+import cn.edu.haust.campusassistant.core.design.component.CCToastHost
 import cn.edu.haust.campusassistant.core.design.component.GlassTabBar
 import cn.edu.haust.campusassistant.core.design.component.TabItem
+import cn.edu.haust.campusassistant.core.design.component.ccBackdropSource
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
+import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropLayer
+import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropOrigin
+import cn.edu.haust.campusassistant.core.design.theme.LocalInsideBackdropSource
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
-import cn.edu.haust.campusassistant.core.design.token.CCColor
-import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
+import cn.edu.haust.campusassistant.core.design.theme.LocalModalBlur
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
+import cn.edu.haust.campusassistant.core.design.theme.LocalTabBarInset
+import cn.edu.haust.campusassistant.core.design.theme.ModalBlurController
 import cn.edu.haust.campusassistant.core.design.token.CCGlass
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.feature.notices.CardScreen
@@ -399,61 +417,86 @@ fun CampusChargeApp() {
         }
     }
 
-    // ── 引导页：整屏替换，不进入 NavHost ────────────────────────────────
-    if (onboardingOpen || !onboardingInitialized) {
-        if (!onboardingOpen) {
-            // 首读完成前显示纯画布底，避免闪首页
-            Box(Modifier.fillMaxSize().padding(0.dp))
-            return
-        }
-        BackHandler(enabled = onboardingStep > 0 || onboardingReplay) {
-            if (onboardingStep > 0) {
-                onboardingStep -= 1
-            } else if (onboardingReplay) {
-                onboardingOpen = false
-                onboardingReplay = false
-            }
-        }
-        fun finishOnboarding(exit: OnboardingExit) {
-            scope.launch {
-                when (exit) {
-                    OnboardingExit.CONTINUE -> prefs.setOnboardingCompleted(true)
-                    OnboardingExit.ACCOUNT -> {
-                        prefs.setDemoMode(false)
-                        prefs.setOnboardingCompleted(true)
-                    }
-                    OnboardingExit.DEMO -> prefs.setDemoMode(true)
-                }
-                // The reference dismisses the release welcome at every onboarding exit.
-                prefs.setReleaseWelcomeSeenVersion(welcomeVersion)
-                onboardingOpen = false
-                onboardingReplay = false
-                if (exit == OnboardingExit.ACCOUNT) globalAuthTarget = CampusAuthTarget.EAMS
-            }
-        }
-        OnboardingScreen(
-            step = onboardingStep,
-            replayMode = onboardingReplay,
-            theme = userPrefs.themeMode,
-            campus = userPrefs.mapCampus,
-            subscribedColleges = userPrefs.subscribedColleges,
-            onChangeTheme = { mode -> scope.launch { prefs.setThemeMode(mode) } },
-            onChangeCampus = { campus -> scope.launch { prefs.setMapCampus(campus) } },
-            onChangeColleges = { ids -> scope.launch { prefs.setSubscribedColleges(ids) } },
-            onStepChange = { onboardingStep = it },
-            onBindAccount = { finishOnboarding(onboardingExit(onboardingReplay, bindAccount = true)) },
-            onStartDemo = { finishOnboarding(onboardingExit(onboardingReplay, bindAccount = false)) },
-            onSkip = { finishOnboarding(onboardingExit(onboardingReplay, bindAccount = false)) },
-        )
-        return
+    val modalBlur = remember { ModalBlurController() }
+    val reducedMotion = LocalReducedMotion.current
+    val density = LocalDensity.current
+    val densityVal = density.density.coerceAtLeast(1f)
+    val blurDp by animateFloatAsState(
+        targetValue = if (modalBlur.active && !reducedMotion) 8f else 0f,
+        animationSpec = tween(durationMillis = CCMotion.duration(180, reducedMotion)),
+        label = "modal-blur",
+    )
+    val hostBlurEffect = remember(blurDp, densityVal) {
+        if (blurDp > 0.5f) GlassEffects.createBlurRenderEffect(blurDp * densityVal) else null
     }
+    val backdropLayer = rememberGraphicsLayer()
+    var backdropOrigin by remember { mutableStateOf(Offset.Zero) }
 
-    // ── 更新页：整屏（对应参考端 `ImmersiveUpdateView` 的 overlay）───────
-    if (showUpdate) {
-        BackHandler { showUpdate = false }
-        UpdateScreen(onBack = { showUpdate = false })
-        return
-    }
+    CompositionLocalProvider(
+        LocalModalBlur provides modalBlur,
+        LocalBackdropLayer provides backdropLayer,
+        LocalBackdropOrigin provides backdropOrigin,
+        LocalTabBarInset provides 82.dp,
+    ) {
+        when {
+            // ── 引导页：整屏替换，不进入 NavHost ────────────────────────
+            onboardingOpen || !onboardingInitialized -> {
+                if (!onboardingOpen) {
+                    Box(Modifier.fillMaxSize())
+                } else {
+                    BackHandler(enabled = onboardingStep > 0 || onboardingReplay) {
+                        if (onboardingStep > 0) {
+                            onboardingStep -= 1
+                        } else if (onboardingReplay) {
+                            onboardingOpen = false
+                            onboardingReplay = false
+                        }
+                    }
+                    fun finishOnboarding(exit: OnboardingExit) {
+                        scope.launch {
+                            when (exit) {
+                                OnboardingExit.CONTINUE -> prefs.setOnboardingCompleted(true)
+                                OnboardingExit.ACCOUNT -> {
+                                    prefs.setDemoMode(false)
+                                    prefs.setOnboardingCompleted(true)
+                                }
+                                OnboardingExit.DEMO -> prefs.setDemoMode(true)
+                            }
+                            // The reference dismisses the release welcome at every onboarding exit.
+                            prefs.setReleaseWelcomeSeenVersion(welcomeVersion)
+                            onboardingOpen = false
+                            onboardingReplay = false
+                            if (exit == OnboardingExit.ACCOUNT) globalAuthTarget = CampusAuthTarget.EAMS
+                        }
+                    }
+                    Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = hostBlurEffect }) {
+                        OnboardingScreen(
+                            step = onboardingStep,
+                            replayMode = onboardingReplay,
+                            theme = userPrefs.themeMode,
+                            campus = userPrefs.mapCampus,
+                            subscribedColleges = userPrefs.subscribedColleges,
+                            onChangeTheme = { mode -> scope.launch { prefs.setThemeMode(mode) } },
+                            onChangeCampus = { campus -> scope.launch { prefs.setMapCampus(campus) } },
+                            onChangeColleges = { ids -> scope.launch { prefs.setSubscribedColleges(ids) } },
+                            onStepChange = { onboardingStep = it },
+                            onBindAccount = { finishOnboarding(onboardingExit(onboardingReplay, bindAccount = true)) },
+                            onStartDemo = { finishOnboarding(onboardingExit(onboardingReplay, bindAccount = false)) },
+                            onSkip = { finishOnboarding(onboardingExit(onboardingReplay, bindAccount = false)) },
+                        )
+                    }
+                }
+            }
+
+            // ── 更新页：整屏（对应参考端 `ImmersiveUpdateView`）─────────
+            showUpdate -> {
+                BackHandler { showUpdate = false }
+                Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = hostBlurEffect }) {
+                    UpdateScreen(onBack = { showUpdate = false })
+                }
+            }
+
+            else -> {
 
     val nav = rememberNavController()
     val initialTab = remember { userPrefs.lastTab.takeIf { route -> TABS.any { it.route == route } } ?: Routes.HOME }
@@ -552,63 +595,142 @@ fun CampusChargeApp() {
     }
 
     // DS-17：画布渐变（`body { background: linear-gradient(180deg, ground-top 0%, ground 44%) }`）
-    // Scaffold 必须透明，否则会盖住底层渐变。
     val (canvasTop, canvasRest) = GlassVisuals.canvasGradient(dark)
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colorStops = arrayOf(
-                        0f to canvasTop,
-                        GlassVisuals.CANVAS_GRADIENT_STOP to canvasRest,
-                        1f to canvasRest,
-                    ),
-                ),
-            ),
-    ) {
-    Scaffold(
-        containerColor = Color.Transparent,
-        snackbarHost = {
-            if (banner.isNotEmpty()) {
-                Snackbar(Modifier.padding(16.dp)) { Text(banner) }
-            }
-        },
-        bottomBar = {
-            AnimatedVisibility(
-                visible = showTabBar,
-                enter = slideInVertically(
-                    animationSpec = tween(CCMotion.PILL_MS),
-                    initialOffsetY = { it },
-                ) + fadeIn(animationSpec = tween(220)),
-                exit = slideOutVertically(
-                    animationSpec = tween(CCMotion.PILL_MS),
-                    targetOffsetY = { it },
-                ) + fadeOut(animationSpec = tween(220)),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                        .padding(
-                            horizontal = CCGlass.SideMargin,
-                            vertical = CCGlass.BottomMargin,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    GlassTabBar(
-                        items = TABS.map { TabItem(it.label, it.icon) },
-                        selectedIndex = TABS.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0),
-                        onSelect = { idx -> mainTab(TABS[idx].route) },
-                    )
-                }
-            }
-        },
-    ) { innerPadding ->
-        NavHost(
-            navController = nav,
-            startDestination = initialTab,
+    val slideTabPx = with(density) { 20.dp.toPx().toInt() }
+    val slidePushPx = with(density) { 26.dp.toPx().toInt() }
+    val slidePopPx = with(density) { 18.dp.toPx().toInt() }
+    val tabExtraHidePx = with(density) { 28.dp.toPx().toInt() }
+    val tabContentPadding = Modifier
+        .statusBarsPadding()
+        .navigationBarsPadding()
+        .padding(bottom = 82.dp)
+    val subContentPadding = Modifier
+        .statusBarsPadding()
+        .navigationBarsPadding()
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 可被全站弹窗虚化的主舞台（包含主画布+NavHost 以及 浮动液态玻璃底栏）
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { renderEffect = hostBlurEffect },
         ) {
+            // 1a. 底层画布与路由页 —— 录制到 backdropLayer，供上层玻璃底栏实时折射模糊
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .ccBackdropSource(backdropLayer) { backdropOrigin = it }
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to canvasTop,
+                                GlassVisuals.CANVAS_GRADIENT_STOP to canvasRest,
+                                1f to canvasRest,
+                            ),
+                        ),
+                    ),
+            ) {
+                CompositionLocalProvider(LocalInsideBackdropSource provides true) {
+                    NavHost(
+                        navController = nav,
+                        startDestination = initialTab,
+                        enterTransition = {
+                            if (reducedMotion) {
+                                EnterTransition.None
+                            } else {
+                                val fromIdx = TABS.indexOfFirst { it.route == initialState.destination.route }
+                                val toIdx = TABS.indexOfFirst { it.route == targetState.destination.route }
+                                when {
+                                    fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx -> {
+                                        val forward = toIdx > fromIdx
+                                        slideInHorizontally(
+                                            tween(220, easing = CCMotion.SpringEasing),
+                                        ) { if (forward) slideTabPx else -slideTabPx } +
+                                            fadeIn(tween(220, easing = CCMotion.SpringEasing), initialAlpha = 0.45f)
+                                    }
+                                    toIdx < 0 -> {
+                                        slideInHorizontally(
+                                            tween(280, easing = CCMotion.SpringEasing),
+                                        ) { slidePushPx } +
+                                            scaleIn(tween(280, easing = CCMotion.SpringEasing), initialScale = 0.988f) +
+                                            fadeIn(tween(280, easing = CCMotion.SpringEasing), initialAlpha = 0.25f)
+                                    }
+                                    else -> fadeIn(tween(200))
+                                }
+                            }
+                        },
+                        exitTransition = {
+                            if (reducedMotion) {
+                                ExitTransition.None
+                            } else {
+                                val fromIdx = TABS.indexOfFirst { it.route == initialState.destination.route }
+                                val toIdx = TABS.indexOfFirst { it.route == targetState.destination.route }
+                                when {
+                                    fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx -> {
+                                        val forward = toIdx > fromIdx
+                                        slideOutHorizontally(
+                                            tween(220, easing = CCMotion.SpringEasing),
+                                        ) { if (forward) -slideTabPx else slideTabPx } +
+                                            fadeOut(tween(180))
+                                    }
+                                    toIdx < 0 -> {
+                                        slideOutHorizontally(
+                                            tween(240, easing = CCMotion.SpringEasing),
+                                        ) { -slidePopPx } +
+                                            fadeOut(tween(200))
+                                    }
+                                    else -> fadeOut(tween(180))
+                                }
+                            }
+                        },
+                        popEnterTransition = {
+                            if (reducedMotion) {
+                                EnterTransition.None
+                            } else {
+                                val fromIdx = TABS.indexOfFirst { it.route == initialState.destination.route }
+                                val toIdx = TABS.indexOfFirst { it.route == targetState.destination.route }
+                                when {
+                                    fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx -> {
+                                        val forward = toIdx > fromIdx
+                                        slideInHorizontally(
+                                            tween(220, easing = CCMotion.SpringEasing),
+                                        ) { if (forward) slideTabPx else -slideTabPx } +
+                                            fadeIn(tween(220, easing = CCMotion.SpringEasing), initialAlpha = 0.45f)
+                                    }
+                                    else -> {
+                                        slideInHorizontally(
+                                            tween(240, easing = CCMotion.SpringEasing),
+                                        ) { -slidePopPx } +
+                                            scaleIn(tween(240, easing = CCMotion.SpringEasing), initialScale = 0.99f) +
+                                            fadeIn(tween(240, easing = CCMotion.SpringEasing), initialAlpha = 0.45f)
+                                    }
+                                }
+                            }
+                        },
+                        popExitTransition = {
+                            if (reducedMotion) {
+                                ExitTransition.None
+                            } else {
+                                val fromIdx = TABS.indexOfFirst { it.route == initialState.destination.route }
+                                val toIdx = TABS.indexOfFirst { it.route == targetState.destination.route }
+                                when {
+                                    fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx -> {
+                                        val forward = toIdx > fromIdx
+                                        slideOutHorizontally(
+                                            tween(220, easing = CCMotion.SpringEasing),
+                                        ) { if (forward) -slideTabPx else slideTabPx } +
+                                            fadeOut(tween(180))
+                                    }
+                                    else -> {
+                                        slideOutHorizontally(
+                                            tween(240, easing = CCMotion.SpringEasing),
+                                        ) { slidePushPx } +
+                                            fadeOut(tween(200))
+                                    }
+                                }
+                            }
+                        },
+                    ) {
             // ---- 一级 tab ----
             composable(Routes.HOME) {
                 HomeScreen(
@@ -702,7 +824,7 @@ fun CampusChargeApp() {
                 )
             }
             composable(Routes.STUDY) {
-                Box(Modifier.padding(innerPadding)) {
+                Box(tabContentPadding) {
                     androidx.compose.runtime.key(studyTabRequestKey) {
                         StudyScreen(
                             repository = studyRepo,
@@ -738,14 +860,14 @@ fun CampusChargeApp() {
                 }
             }
             composable(Routes.TIMETABLE) {
-                Box(Modifier.padding(innerPadding)) {
+                Box(subContentPadding) {
                     StudyScreen(studyRepo, application.campusCookies, prefs,
                         initialTab = StudyTab.SCHEDULE, onBack = { nav.popBackStack() }, demoState = demo?.study,
                         onDemoLogin = { globalAuthTarget = it })
                 }
             }
             composable(Routes.CLASSROOM) {
-                Box(Modifier.padding(innerPadding)) {
+                Box(subContentPadding) {
                     StudyScreen(studyRepo, application.campusCookies, prefs,
                         initialTab = StudyTab.CLASSROOMS, initialCampus = classroomInitCampus,
                         initialBuilding = classroomInitBuilding, onBack = { nav.popBackStack() },
@@ -757,7 +879,7 @@ fun CampusChargeApp() {
                 }
             }
             composable(Routes.NOTICES) {
-                Box(Modifier.padding(innerPadding)) {
+                Box(subContentPadding) {
                     if (demo != null) {
                         NoticesContent(
                             state = demo.notices, userPrefs = displayedPrefs, openNoticeKey = noticeOpenKey,
@@ -780,7 +902,7 @@ fun CampusChargeApp() {
                 }
             }
             composable(Routes.CARD) {
-                Box(Modifier.padding(innerPadding)) {
+                Box(subContentPadding) {
                     if (demo != null) {
                         CardContent(CardUiState(info = demo.card), { nav.popBackStack() }, {},
                             { globalAuthTarget = CampusAuthTarget.EAMS })
@@ -792,7 +914,7 @@ fun CampusChargeApp() {
                 }
             }
             composable(Routes.MINE) {
-                Box(Modifier.padding(innerPadding)) {
+                Box(if (mineInSub) subContentPadding else tabContentPadding) {
                     MineScreen(
                         onInSubChange = { mineInSub = it },
                         hasUpdate = releaseManifest?.best?.versionName?.let { it != userPrefs.updateSettings.ignoredVersion } == true,
@@ -816,7 +938,7 @@ fun CampusChargeApp() {
 
             // v0.3.5：资料 tab = 河科汇资料库（`HekehuiHub`）
             composable(Routes.RESOURCES) {
-                Box(Modifier.padding(innerPadding)) {
+                Box(tabContentPadding) {
                     cn.edu.haust.campusassistant.ui.screen.HekehuiResourcesScreen(
                         repository = application.hekehui,
                         onTrack = { AppEventName.parse(it)?.let(application::trackAppEvent) },
@@ -827,7 +949,7 @@ fun CampusChargeApp() {
 
             // ---- 充电桩一级 tab（v0.3.5 从二级页升为底栏独立入口）----
             composable(Routes.CHARGERS) {
-                Box(Modifier.padding(innerPadding)) {
+                Box(tabContentPadding) {
                     ChargerListScreen(
                         openKey = chargerOpenKey,
                         onOpenKey = { chargerOpenKey = it },
@@ -838,7 +960,7 @@ fun CampusChargeApp() {
                 }
             }
             composable(Routes.MAP) {
-                Box(Modifier.padding(innerPadding)) {
+                Box(subContentPadding) {
                     MapScreen(
                         onBack = { nav.popBackStack() },
                         open = { p, id -> nav.navigate(Routes.stationDetail(p, id)) },
@@ -846,7 +968,7 @@ fun CampusChargeApp() {
                 }
             }
             composable(Routes.STATION_DETAIL) { entry ->
-                Box(Modifier.padding(innerPadding)) {
+                Box(subContentPadding) {
                     StationDetailScreen(
                         provider = entry.arguments?.getString("provider").orEmpty(),
                         stationId = entry.arguments?.getString("stationId").orEmpty(),
@@ -856,7 +978,7 @@ fun CampusChargeApp() {
                 }
             }
             composable(Routes.PORT_DETAIL) { entry ->
-                Box(Modifier.padding(innerPadding)) {
+                Box(subContentPadding) {
                     PortDetailScreen(
                         provider = entry.arguments?.getString("provider").orEmpty(),
                         stationId = entry.arguments?.getString("stationId").orEmpty(),
@@ -866,8 +988,54 @@ fun CampusChargeApp() {
                 }
             }
         }
-    }
+                }
+            }
 
+            // 1b. 浮动液态玻璃底栏（位于 ccBackdropSource 之外，实时采样底层画布 + 320ms Spring 滑入滑出）
+            AnimatedVisibility(
+                visible = showTabBar,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = if (reducedMotion) {
+                    fadeIn(tween(0))
+                } else {
+                    slideInVertically(
+                        animationSpec = tween(durationMillis = 320, easing = CCMotion.SpringEasing),
+                        initialOffsetY = { it + tabExtraHidePx },
+                    ) + fadeIn(animationSpec = tween(220))
+                },
+                exit = if (reducedMotion) {
+                    fadeOut(tween(0))
+                } else {
+                    slideOutVertically(
+                        animationSpec = tween(durationMillis = 320, easing = CCMotion.SpringEasing),
+                        targetOffsetY = { it + tabExtraHidePx },
+                    ) + fadeOut(animationSpec = tween(220))
+                },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(
+                            horizontal = CCGlass.SideMargin,
+                            vertical = CCGlass.BottomMargin,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    GlassTabBar(
+                        items = TABS.map { TabItem(it.label, it.icon) },
+                        selectedIndex = TABS.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0),
+                        onSelect = { idx -> mainTab(TABS[idx].route) },
+                    )
+                }
+            }
+        }
+
+        // 2. 全站悬浮 Toast 胶囊（替代 Material Snackbar）
+        CCToastHost(
+            message = banner.takeIf { it.isNotEmpty() },
+            bottomClearance = if (showTabBar) 88.dp else 26.dp,
+        )
     }
 
     if (releaseWelcome && !showUpdate && globalAuthTarget == null) {
@@ -875,7 +1043,11 @@ fun CampusChargeApp() {
             releaseWelcome = false
             scope.launch { prefs.setReleaseWelcomeSeenVersion(welcomeVersion) }
         }
-        cn.edu.haust.campusassistant.ui.screen.ReleaseWelcome(welcomeVersion, ::closeWelcome) {
+        cn.edu.haust.campusassistant.ui.screen.ReleaseWelcome(
+            version = welcomeVersion,
+            close = ::closeWelcome,
+            onToast = { msg -> reminders.banner.value = msg },
+        ) {
             closeWelcome()
             welcomeFeedback += 1
             switchTab(Routes.MINE)
@@ -938,6 +1110,9 @@ fun CampusChargeApp() {
             onDismiss = { inAppBrowser = null },
         )
     }
+            } // end else (MainShell)
+        } // end when
+    } // end CompositionLocalProvider
 }
 
 /** 本机是否已有真实用户偏好/缓存（冷启动判断进入「回看模式」用，`snapshot.ts:62-83` 同义）。 */

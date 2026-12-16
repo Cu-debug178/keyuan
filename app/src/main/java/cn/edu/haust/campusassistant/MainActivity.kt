@@ -24,6 +24,7 @@ import cn.edu.haust.campusassistant.core.datastore.ThemeMode
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
 import cn.edu.haust.campusassistant.core.design.theme.CampusChargeTheme
 import cn.edu.haust.campusassistant.core.design.theme.GlassMode
+import cn.edu.haust.campusassistant.core.design.theme.LocalCapability
 import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.ui.CampusChargeApp
 import java.lang.ref.WeakReference
@@ -86,9 +87,17 @@ class MainActivity : ComponentActivity() {
                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                 window.navigationBarColor = android.graphics.Color.TRANSPARENT
             }
-            // DS-09：触觉反馈注入（设计系统只认接口，Android 实现收口在 :core:capability）
-            CompositionLocalProvider(LocalHaptics provides app.haptics) {
-                CampusChargeTheme(darkTheme = darkTheme, glassMode = glassMode) {
+            // DS-09：触觉反馈、设备能力与无障碍减弱动效注入
+            val reducedMotion = app.capabilities.reducedMotion()
+            CompositionLocalProvider(
+                LocalHaptics provides app.haptics,
+                LocalCapability provides app.capabilities,
+            ) {
+                CampusChargeTheme(
+                    darkTheme = darkTheme,
+                    glassMode = glassMode,
+                    reducedMotion = reducedMotion,
+                ) {
                     CampusChargeApp()
                 }
             }

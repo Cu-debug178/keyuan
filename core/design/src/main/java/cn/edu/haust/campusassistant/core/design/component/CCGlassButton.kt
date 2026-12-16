@@ -28,48 +28,33 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
+import cn.edu.haust.campusassistant.core.design.theme.GlassMode
 import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
+import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropOrigin
+import cn.edu.haust.campusassistant.core.design.theme.LocalGlassMode
 import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
-import cn.edu.haust.campusassistant.core.design.token.CCColor
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
+import kotlinx.coroutines.launch
 
 /**
  * 全站统一液态玻璃按钮 —— 1:1 移植参考端 `AppGlassKit.tsx:31-107` 的 `<AppGlassButton>`。
- *
- * ## 六种变体（app-glass-kit.css:53-150）
- * | variant | 浅色 | 深色 |
- * |---|---|---|
- * | primary | `--ag-primary` `#5560f5` 白字 | `#6c79ff` |
- * | secondary | `rgba(148,163,184,.16)` + 边框 | `rgba(255,255,255,.08)` |
- * | clear | 玻璃底 + 内高光 + 投影 | `rgba(30,33,42,.68)` |
- * | danger | `#e5484d` 白字 | `#ff6269` |
- * | icon | 40×40 玻璃圆钮（同 clear） | 同 clear |
- * | floatingCta | `--ag-cta-bg` 渐变 + 52dp | 深色渐变 |
- *
- * ## 尺寸（三档 + 图标）
- * sm 34dp / 13sp，md 42dp / 14sp，lg 50dp / 15sp，icon 40×40 / 图标 19dp。
- *
- * ## 交互
- * - 点击先触发 `haptic('light')`（DS-09）；
- * - `onClick` 是挂起函数时自动进入 pending 防连点态（透明度 .56，忽略重复点击）；
- * - 按压 `scale(.968)`（170ms spring），禁用/等待中 opacity .56。
  */
 enum class CCGlassVariant { Primary, Secondary, Clear, Danger, Icon, FloatingCta }
 
 enum class CCGlassSize { Sm, Md, Lg }
+
+enum class CCIconPosition { Start, End }
 
 @Composable
 fun CCGlassButton(
@@ -83,14 +68,19 @@ fun CCGlassButton(
     iconContentDescription: String? = null,
     text: String? = null,
     pending: Boolean = false,
+    iconPosition: CCIconPosition = CCIconPosition.Start,
+    iconModifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
+    val glassMode = LocalGlassMode.current
+    val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val isPending = pending || busy
     val active = enabled && !isPending
+    val refraction = glassMode == GlassMode.REFRACTION
     val effectiveVariant = if (text == null && icon != null && variant == CCGlassVariant.Secondary) {
         CCGlassVariant.Icon
     } else {
@@ -122,41 +112,41 @@ fun CCGlassButton(
     }
     val iconSize = if (isIcon) 19.dp else 16.dp
 
-    // 颜色按变体 + 明暗取值（app-glass-kit.css:12-53）
     val textColor = when (effectiveVariant) {
         CCGlassVariant.Primary, CCGlassVariant.Danger -> Color.White
         CCGlassVariant.FloatingCta -> GlassVisuals.ctaTextColor(dark)
-        CCGlassVariant.Clear, CCGlassVariant.Icon -> if (dark) Color(0xFFF3F5F9) else Color(0xFF141720)
-        CCGlassVariant.Secondary -> if (dark) Color(0xFFF3F5F9) else Color(0xFF141720)
+        CCGlassVariant.Clear, CCGlassVariant.Icon, CCGlassVariant.Secondary ->
+            if (dark) Color(0xFFF3F5F9) else Color(0xFF141720)
     }
-    val backgroundBrush: Brush = when (effectiveVariant) {
-        CCGlassVariant.Primary ->
-            Brush.verticalGradient(listOf(if (dark) Color(0xFF6C79FF) else Color(0xFF5560F5), if (dark) Color(0xFF6C79FF) else Color(0xFF5560F5)))
-        CCGlassVariant.Danger ->
-            Brush.verticalGradient(listOf(if (dark) Color(0xFFFF6269) else Color(0xFFE5484D), if (dark) Color(0xFFFF6269) else Color(0xFFE5484D)))
+    val clearTint = if (refraction) {
+        if (dark) Color(0xAD1E212A) else Color(0xB8FFFFFF)
+    } else {
+        if (dark) Color(0xEB1E212A) else Color(0xF5FFFFFF)
+    }
+    val backgroundBrush: Brush? = when (effectiveVariant) {
+        CCGlassVariant.Primary -> {
+            val c = if (dark) Color(0xFF6C79FF) else Color(0xFF5560F5)
+            Brush.verticalGradient(listOf(c, c))
+        }
+        CCGlassVariant.Danger -> {
+            val c = if (dark) Color(0xFFFF6269) else Color(0xFFE5484D)
+            Brush.verticalGradient(listOf(c, c))
+        }
         CCGlassVariant.FloatingCta ->
             Brush.verticalGradient(GlassVisuals.ctaGradient(dark))
-        CCGlassVariant.Secondary ->
-            Brush.verticalGradient(
-                listOf(
-                    if (dark) Color(0x14FFFFFF) else Color(0x2994A3B8),
-                    if (dark) Color(0x14FFFFFF) else Color(0x2994A3B8),
-                ),
-            )
-        CCGlassVariant.Clear, CCGlassVariant.Icon ->
-            Brush.verticalGradient(
-                listOf(
-                    if (dark) Color(0xAD1E212A) else Color(0xB8FFFFFF),
-                    if (dark) Color(0xAD1E212A) else Color(0xB8FFFFFF),
-                ),
-            )
+        CCGlassVariant.Secondary -> {
+            val c = if (dark) Color(0x14FFFFFF) else Color(0x2994A3B8)
+            Brush.verticalGradient(listOf(c, c))
+        }
+        CCGlassVariant.Clear, CCGlassVariant.Icon -> null
     }
     val borderColor = when (effectiveVariant) {
         CCGlassVariant.Primary -> Color(0x29FFFFFF)
         CCGlassVariant.Danger -> Color(0x24FFFFFF)
         CCGlassVariant.FloatingCta -> GlassVisuals.ctaBorder
         CCGlassVariant.Secondary -> if (dark) Color(0x11FFFFFF) else Color(0x0E0F172A)
-        CCGlassVariant.Clear, CCGlassVariant.Icon -> if (dark) Color(0x21FFFFFF) else Color(0x170F172A)
+        CCGlassVariant.Clear, CCGlassVariant.Icon ->
+            if (dark) Color(0x21FFFFFF) else Color(0x170F172A)
     }
     val isGlass = effectiveVariant == CCGlassVariant.Clear || isIcon
     val shadowColor = when (effectiveVariant) {
@@ -165,34 +155,59 @@ fun CCGlassButton(
         CCGlassVariant.Clear, CCGlassVariant.Icon -> if (dark) Color(0x73000000) else Color(0x14181E38)
         CCGlassVariant.Secondary -> Color.Transparent
     }
+    val hasShadow = active && (
+        effectiveVariant == CCGlassVariant.Primary ||
+            effectiveVariant == CCGlassVariant.Danger ||
+            isFloatingCta ||
+            isGlass
+        )
+
+    val sizeModifier = when {
+        isIcon -> Modifier.size(40.dp)
+        block -> Modifier.fillMaxWidth().height(height)
+        else -> Modifier.height(height)
+    }
+
+    val surfaceModifier = if (isGlass) {
+        Modifier.ccLiquidBackdrop(
+            shape = shape,
+            tint = clearTint,
+            blurRadius = 18.dp,
+            cornerRadius = if (isIcon) 20.dp else 999.dp,
+            dark = dark,
+            refraction = refraction,
+            saturate = 1.65f,
+            sourceWindowOrigin = LocalBackdropOrigin.current,
+        )
+    } else {
+        Modifier.background(backgroundBrush!!)
+    }
 
     val baseModifier = modifier
-        .then(
-            when {
-                isIcon -> Modifier.size(40.dp)
-                block -> Modifier.fillMaxWidth().height(height)
-                else -> Modifier.height(height)
-            },
+        .then(sizeModifier)
+        .graphicsLayer { alpha = if (active) 1f else 0.56f }
+        .pressScale(
+            interaction = interaction,
+            animate = active,
+            targetScale = 0.968f,
+            durationMs = 170,
+            easing = CCMotion.SpringEasing,
         )
         .then(
-            if (effectiveVariant == CCGlassVariant.Primary || effectiveVariant == CCGlassVariant.Danger ||
-                isFloatingCta || isGlass || effectiveVariant == CCGlassVariant.Secondary
-            ) {
+            if (hasShadow) {
                 Modifier.shadow(
-                    elevation = if (isFloatingCta) 12.dp else 6.dp,
+                    elevation = if (isFloatingCta) 12.dp else if (isGlass) 8.dp else 6.dp,
                     shape = shape,
                     ambientColor = shadowColor,
                     spotColor = shadowColor,
                 )
-            } else Modifier
+            } else {
+                Modifier
+            },
         )
         .clip(shape)
-        .background(backgroundBrush, alpha = if (active) 1f else 0.56f)
+        .then(surfaceModifier)
         .border(1.dp, borderColor, shape)
-        .pressScale(
-            interaction = interaction,
-            targetScale = 0.968f,
-        )
         .clickable(
             enabled = active,
             interactionSource = interaction,
@@ -215,32 +230,49 @@ fun CCGlassButton(
         modifier = baseModifier,
         contentAlignment = Alignment.Center,
     ) {
-        // inset 0 1px 0 高光与 floatingCta 的湿润反光：用 matchParentSize 叠层，
-        // 不参与父 Box 测量（直接 fillMaxWidth 会把圆形图标钮撑成整行宽）。
-        if (isGlass || isFloatingCta) {
+        // 顶部单次 inset 内高光 + 底部微妙内暗影，严格对齐 `--ag-glass-highlight`
+        if ((isGlass && GlassVisuals.drawsInnerHighlight(glassMode)) || isFloatingCta) {
+            val insetDp = if (isIcon) 8.dp else 12.dp
+            val topHighlight = if (isFloatingCta) {
+                GlassVisuals.ctaInnerHighlight
+            } else if (dark) {
+                Color(0x38FFFFFF)
+            } else {
+                Color(0xD9FFFFFF)
+            }
+            val bottomRim = if (dark) Color(0x52000000) else Color(0x0A0F172A)
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .padding(horizontal = if (isIcon) 7.dp else 10.dp)
                     .drawWithContent {
                         drawContent()
-                        val inset = if (isIcon) 7.dp.toPx() else 10.dp.toPx()
+                        val canvasSize = this.size
+                        val insetPx = insetDp.toPx().coerceAtMost(canvasSize.width * 0.35f)
+                        val strokePx = 1.dp.toPx()
                         drawLine(
-                            color = if (isFloatingCta) GlassVisuals.ctaInnerHighlight
-                            else if (dark) Color(0x38FFFFFF) else Color(0xD9FFFFFF),
-                            start = androidx.compose.ui.geometry.Offset(inset, 1.dp.toPx()),
-                            end = androidx.compose.ui.geometry.Offset(this.size.width - inset, 1.dp.toPx()),
-                            strokeWidth = 1.dp.toPx(),
+                            color = topHighlight,
+                            start = Offset(insetPx, strokePx * 0.5f),
+                            end = Offset(canvasSize.width - insetPx, strokePx * 0.5f),
+                            strokeWidth = strokePx,
                         )
+                        if (isGlass) {
+                            drawLine(
+                                color = bottomRim,
+                                start = Offset(insetPx, canvasSize.height - strokePx * 0.5f),
+                                end = Offset(canvasSize.width - insetPx, canvasSize.height - strokePx * 0.5f),
+                                strokeWidth = strokePx,
+                            )
+                        }
                     },
             )
         }
-        if (isFloatingCta) {
+        if (isFloatingCta && GlassVisuals.ctaGlows(glassMode) && !reduced) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .padding(horizontal = 26.dp, vertical = 2.dp)
+                    .padding(horizontal = 24.dp, vertical = 2.dp)
                     .clip(shape)
+                    .blur(10.dp)
                     .background(
                         Brush.verticalGradient(
                             listOf(Color(0x33FFFFFF), Color.Transparent),
@@ -252,12 +284,12 @@ fun CCGlassButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {
-            if (icon != null) {
+            if (icon != null && iconPosition == CCIconPosition.Start) {
                 Icon(
                     imageVector = icon,
                     contentDescription = iconContentDescription,
                     tint = textColor,
-                    modifier = Modifier.size(iconSize),
+                    modifier = iconModifier.size(iconSize),
                 )
                 if (text != null) Spacer(Modifier.width(7.dp))
             }
@@ -268,6 +300,15 @@ fun CCGlassButton(
                     fontSize = fontSize,
                     fontWeight = FontWeight(if (isFloatingCta) 640 else 600),
                     maxLines = 1,
+                )
+            }
+            if (icon != null && iconPosition == CCIconPosition.End) {
+                if (text != null) Spacer(Modifier.width(7.dp))
+                Icon(
+                    imageVector = icon,
+                    contentDescription = iconContentDescription,
+                    tint = textColor,
+                    modifier = iconModifier.size(iconSize),
                 )
             }
         }
@@ -282,6 +323,7 @@ fun CCGlassIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    iconModifier: Modifier = Modifier,
 ) {
     CCGlassButton(
         onClick = { onClick() },
@@ -290,5 +332,6 @@ fun CCGlassIconButton(
         enabled = enabled,
         icon = icon,
         iconContentDescription = contentDescription,
+        iconModifier = iconModifier,
     )
 }

@@ -7,8 +7,14 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -142,6 +148,35 @@ val LocalIsDark = staticCompositionLocalOf { false }
  */
 enum class GlassMode { REFRACTION, LITE }
 
+/** 当前系统「减少动态效果」无障碍开关（CONTRACT §8.6）。 */
+val LocalReducedMotion = staticCompositionLocalOf { false }
+
+/** 根画布实时捕捉图层，供浮动玻璃控件（如底栏）读取底层内容并执行实时 RenderEffect 折射模糊。 */
+val LocalBackdropLayer = staticCompositionLocalOf<GraphicsLayer?> { null }
+
+/** 根画布实时捕捉图层在窗口中的原点坐标，供跨容器采样对齐。 */
+val LocalBackdropOrigin = staticCompositionLocalOf { Offset.Zero }
+
+/** 浮动底栏占用的底部视觉留白（不包含系统导航栏高度），供各一级页内滚动底间距使用。 */
+val LocalTabBarInset = staticCompositionLocalOf { 0.dp }
+
+/** 标记当前子树正处于 `ccBackdropSource` 内部，防止自引用递归绘制。 */
+val LocalInsideBackdropSource = staticCompositionLocalOf { false }
+
+/** 全站弹窗背景实时模糊引用计数控制器 —— 任何 Modal/Dialog/ActionSheet 打开时自动模糊底层内容。 */
+class ModalBlurController {
+    private var count by mutableIntStateOf(0)
+    val active: Boolean get() = count > 0
+    fun acquire() {
+        count += 1
+    }
+    fun release() {
+        if (count > 0) count -= 1
+    }
+}
+
+val LocalModalBlur = staticCompositionLocalOf<ModalBlurController?> { null }
+
 /**
  * 当前玻璃质感档位。
  *
@@ -155,11 +190,13 @@ val LocalGlassMode = staticCompositionLocalOf { GlassMode.REFRACTION }
 fun CampusChargeTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     glassMode: GlassMode = GlassMode.REFRACTION,
+    reducedMotion: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(
         LocalIsDark provides darkTheme,
         LocalGlassMode provides glassMode,
+        LocalReducedMotion provides reducedMotion,
     ) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColors else LightColors,

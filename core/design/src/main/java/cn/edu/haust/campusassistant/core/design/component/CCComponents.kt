@@ -1,10 +1,21 @@
 package cn.edu.haust.campusassistant.core.design.component
 
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -15,7 +26,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,8 +33,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -32,7 +48,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -41,7 +61,9 @@ import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import cn.edu.haust.campusassistant.core.design.theme.GlassMode
 import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
 import cn.edu.haust.campusassistant.core.design.theme.LocalGlassMode
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCFontSize
@@ -147,85 +169,104 @@ fun CCIconButton(
     iris: Boolean = false,
     enabled: Boolean = true,
     showDot: Boolean = false,
-    /**
-     * 覆盖图标颜色。默认 null = 按明暗/iris 自动取色。
-     * 首页顶栏的「定位」按钮在定位中要变成 `#2563eb`
-     * （app.css:3754 `.iconbtn.is-locating svg { color: #2563eb }`），
-     * 但不能为此复制整个 .iconbtn 样式。
-     */
     tintOverride: Color? = null,
-    /**
-     * 追加到图标上的 Modifier，用于旋转（刷新中）或脉冲（定位中）。
-     * 只影响 18dp 的图标本身，不影响 38dp 的圆钮视觉。
-     */
     iconModifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
     val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
     val tint = when {
         tintOverride != null -> tintOverride
         iris -> Color.White
         dark -> CCDarkColor.Ink
         else -> CCColor.Ink
     }
-    val bgModifier = when {
-        iris -> Modifier.background(
-            Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris))
+    val surfaceBg by animateColorAsState(
+        targetValue = when {
+            pressed && !dark -> CCColor.Chip
+            pressed && dark -> CCDarkColor.Chip
+            dark -> CCDarkColor.Card
+            else -> CCColor.Card
+        },
+        animationSpec = tween(CCMotion.duration(CCMotion.FAST_MS, reduced)),
+        label = "iconbtn-bg",
+    )
+    val pillShape = RoundedCornerShape(CCRadius.Full)
+    val shadowModifier = when {
+        iris -> Modifier.shadow(
+            elevation = CCShadow.IrisElevation,
+            shape = pillShape,
+            ambientColor = GlassVisuals.irisShadowColor(dark),
+            spotColor = GlassVisuals.irisShadowColor(dark),
         )
-        dark -> Modifier.background(CCDarkColor.Card)
+        !dark -> Modifier.shadow(
+            elevation = CCShadow.ControlElevation,
+            shape = pillShape,
+            ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.ControlAlpha),
+            spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.ControlAlpha),
+        )
         else -> Modifier
-            .shadow(
-                elevation = CCShadow.ControlElevation,
-                shape = RoundedCornerShape(CCRadius.Full),
-                ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.ControlAlpha),
-                spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.ControlAlpha),
-            )
-            .background(CCColor.Card)
+    }
+    val fillModifier = if (iris) {
+        Modifier.background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
+    } else {
+        Modifier.background(surfaceBg)
     }
 
+    // 外层扩到 44dp 命中热区，内层绘制严格维持 38dp 视觉圆钮（DESIGN.md §8）
     Box(
         modifier = modifier
-            // 48dp 热区包 38dp 视觉：DESIGN.md §8 的 44pt hit 由外层 padding 达成
-            .clip(RoundedCornerShape(CCRadius.Full))
-            .then(bgModifier)
-            .then(
-                if (iris) Modifier.border(
-                    width = 1.dp,
-                    color = CCColor.IrisInnerKeyline,
-                    shape = RoundedCornerShape(CCRadius.Full),
-                ) else Modifier
-            )
-            .then(
-                if (iris) Modifier.shadow(
-                    elevation = CCShadow.IrisElevation,
-                    shape = RoundedCornerShape(CCRadius.Full),
-                    ambientColor = GlassVisuals.irisShadowColor(dark),
-                    spotColor = GlassVisuals.irisShadowColor(dark),
-                ) else Modifier
-            )
-            .pressScale(
-                interaction = interaction,
-                targetScale = CCMotion.CONTROL_PRESS_SCALE,
-            )
-            .clickableNoRipple(enabled = enabled, onClick = onClick)
-            .size(CCSpace.Control),
+            .minimumTouchTarget(44.dp)
+            .clickableNoRipple(
+                enabled = enabled,
+                interactionSource = interaction,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) tint else (if (dark) CCDarkColor.Faint else CCColor.Faint),
-            modifier = iconModifier.size(18.dp),
-        )
-        if (showDot) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 8.dp, end = 8.dp)
-                    .size(7.dp)
-                    .clip(RoundedCornerShape(CCRadius.Full))
-                    .background(CCColor.HueRose),
+        Box(
+            modifier = Modifier
+                .size(CCSpace.Control)
+                .pressScale(
+                    interaction = interaction,
+                    animate = enabled,
+                    targetScale = CCMotion.CONTROL_PRESS_SCALE,
+                )
+                .then(shadowModifier)
+                .clip(pillShape)
+                .then(fillModifier)
+                .then(
+                    if (iris) Modifier.border(
+                        width = 1.dp,
+                        color = CCColor.IrisInnerKeyline,
+                        shape = pillShape,
+                    ) else Modifier,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = if (enabled) tint else (if (dark) CCDarkColor.Faint else CCColor.Faint),
+                modifier = iconModifier.size(18.dp),
             )
+            if (showDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 8.dp, end = 8.dp)
+                        .shadow(
+                            elevation = 3.dp,
+                            shape = pillShape,
+                            ambientColor = CCColor.NoticesDotShadow,
+                            spotColor = CCColor.NoticesDotShadow,
+                        )
+                        .size(7.dp)
+                        .clip(pillShape)
+                        .background(CCColor.HueRose),
+                )
+            }
         }
     }
 }
@@ -359,7 +400,9 @@ fun <T> CCSegmented(
 ) {
     val dark = LocalIsDark.current
     val glassMode = LocalGlassMode.current
-    val haptics = cn.edu.haust.campusassistant.core.design.theme.LocalHaptics.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
+    val density = LocalDensity.current
     val refraction = glassMode == GlassMode.REFRACTION
     val trackBg = GlassVisuals.segmentedTrack(glassMode, dark)
     val borderColor = GlassVisuals.segmentedBorder(glassMode, dark)
@@ -379,133 +422,227 @@ fun <T> CCSegmented(
     val trackShape = RoundedCornerShape(CCRadius.Full)
     val index = options.indexOfFirst { it.first == selected }.coerceAtLeast(0)
     val itemGap = 4.dp
+    val latestOptions by rememberUpdatedState(options)
+    val latestSelected by rememberUpdatedState(selected)
+    val latestOnSelect by rememberUpdatedState(onSelect)
 
     BoxWithConstraints(
         modifier = modifier
-            .clip(trackShape)
-            .background(trackBg)
+            .background(trackBg, trackShape)
             .border(1.dp, borderColor, trackShape)
             .padding(4.dp),
     ) {
         val count = options.size.coerceAtLeast(1)
         val innerWidth = maxWidth
         val slotWidth = if (count == 1) innerWidth else (innerWidth - itemGap * (count - 1)) / count
-        val indicatorOffset by animateDpAsState(
-            targetValue = (slotWidth + itemGap) * index,
-            animationSpec = tween(durationMillis = GlassVisuals.segmentedAnimationMs(glassMode)),
-            label = "seg-indicator",
+        val slotWidthPx = with(density) { slotWidth.toPx() }
+        val stepPx = with(density) { (slotWidth + itemGap).toPx() }
+        val maxOffsetPx = (stepPx * (count - 1)).coerceAtLeast(0f)
+
+        var dragging by remember { mutableStateOf(false) }
+        var dragX by remember { mutableFloatStateOf(0f) }
+        var dragHoverIndex by remember { mutableIntStateOf(index) }
+        var indicatorInitialized by remember { mutableStateOf(false) }
+        var traveling by remember { mutableStateOf(false) }
+
+        val targetPx = stepPx * index
+        val indicatorX = remember { Animatable(targetPx) }
+
+        LaunchedEffect(targetPx, dragging, dragX, reduced) {
+            if (dragging) {
+                indicatorX.snapTo(dragX)
+                indicatorInitialized = true
+            } else if (!indicatorInitialized || reduced) {
+                indicatorX.snapTo(targetPx)
+                indicatorInitialized = true
+            } else {
+                traveling = kotlin.math.abs(indicatorX.value - targetPx) > 1f
+                indicatorX.animateTo(
+                    targetValue = targetPx,
+                    animationSpec = if (refraction) {
+                        spring(dampingRatio = 0.75f, stiffness = 240f)
+                    } else {
+                        tween(durationMillis = GlassVisuals.segmentedAnimationMs(glassMode))
+                    },
+                )
+                traveling = false
+            }
+        }
+
+        val lensActive = refraction && !reduced && (dragging || traveling)
+        val swellX by animateFloatAsState(
+            targetValue = if (lensActive) 1.08f else 1f,
+            animationSpec = tween(CCMotion.duration(150, reduced)),
+            label = "seg-swell-x",
+        )
+        val swellY by animateFloatAsState(
+            targetValue = if (lensActive) 1.18f else 1f,
+            animationSpec = tween(CCMotion.duration(150, reduced)),
+            label = "seg-swell-y",
         )
 
-        // 选中指示器：折射档用白→浅靛渐变 + 模糊光晕（玻璃透镜近似），轻量档是实心白胶囊
-        if (index in options.indices) {
-            if (refraction) {
-                // 光晕层：同形状渐变 + blur，低版本 blur 自动忽略，不影响布局
+        val dragModifier = if (count > 1) {
+            Modifier.pointerInput(count, stepPx, maxOffsetPx) {
+                detectHorizontalDragGestures(
+                    onDragStart = { start ->
+                        dragging = true
+                        val clamped = (start.x - slotWidthPx * 0.5f).coerceIn(0f, maxOffsetPx)
+                        dragX = clamped
+                        dragHoverIndex = (clamped / stepPx).let { kotlin.math.round(it).toInt() }
+                            .coerceIn(0, count - 1)
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        val next = (dragX + dragAmount).coerceIn(0f, maxOffsetPx)
+                        dragX = next
+                        val hovered = if (stepPx > 0f) {
+                            kotlin.math.round(next / stepPx).toInt().coerceIn(0, count - 1)
+                        } else {
+                            0
+                        }
+                        if (hovered != dragHoverIndex) {
+                            dragHoverIndex = hovered
+                            haptics.light()
+                        }
+                    },
+                    onDragEnd = {
+                        val finalIdx = dragHoverIndex.coerceIn(0, latestOptions.lastIndex.coerceAtLeast(0))
+                        dragging = false
+                        val chosen = latestOptions.getOrNull(finalIdx)?.first
+                        if (chosen != null && chosen != latestSelected) {
+                            latestOnSelect(chosen)
+                        }
+                    },
+                    onDragCancel = {
+                        dragging = false
+                    },
+                )
+            }
+        } else {
+            Modifier
+        }
+
+        Box(modifier = Modifier.fillMaxWidth().then(dragModifier)) {
+            if (index in options.indices) {
+                if (refraction) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                translationX = indicatorX.value
+                                scaleX = swellX
+                                scaleY = swellY
+                            }
+                            .width(slotWidth)
+                            .height(buttonHeight)
+                            .blur(if (dark) 10.dp else 8.dp)
+                            .clip(trackShape)
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        if (dark) CCDarkColor.TabPillTop else CCColor.TabPillTop,
+                                        if (dark) CCDarkColor.TabPillBottom else CCColor.TabPillBottom,
+                                    ),
+                                ),
+                            ),
+                    )
+                }
                 Box(
                     modifier = Modifier
-                        .offset(x = indicatorOffset)
+                        .graphicsLayer {
+                            translationX = indicatorX.value
+                            scaleX = swellX
+                            scaleY = swellY
+                        }
                         .width(slotWidth)
                         .height(buttonHeight)
-                        .blur(if (dark) 10.dp else 8.dp)
-                        .clip(trackShape)
+                        .then(
+                            if (refraction) {
+                                Modifier
+                                    .shadow(
+                                        elevation = 3.dp,
+                                        shape = trackShape,
+                                        ambientColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
+                                        spotColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
+                                    )
+                                    .clip(trackShape)
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                if (dark) CCDarkColor.TabPillTop else CCColor.TabPillTop,
+                                                if (dark) CCDarkColor.TabPillBottom else CCColor.TabPillBottom,
+                                            ),
+                                        ),
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (dark) CCDarkColor.TabPillBorder else CCColor.TabPillBorder,
+                                        trackShape,
+                                    )
+                            } else {
+                                Modifier
+                                    .shadow(
+                                        elevation = 2.dp,
+                                        shape = trackShape,
+                                        ambientColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
+                                        spotColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
+                                    )
+                                    .clip(trackShape)
+                                    .background(activeBg)
+                            },
+                        ),
+                )
+            }
+
+            // 折射档顶部内高光（refraction 专属，lite 不画；深色降透明以免刺眼）
+            if (GlassVisuals.drawsInnerHighlight(glassMode)) {
+                val segHighlight = if (dark) Color(0x2EFFFFFF) else CCGlass.InnerHighlight
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp)
+                        .height(1.dp)
                         .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    if (dark) CCDarkColor.TabPillTop else CCColor.TabPillTop,
-                                    if (dark) CCDarkColor.TabPillBottom else CCColor.TabPillBottom,
-                                ),
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, segHighlight, Color.Transparent),
                             ),
                         ),
                 )
             }
-            Box(
-                modifier = Modifier
-                    .offset(x = indicatorOffset)
-                    .width(slotWidth)
-                    .height(buttonHeight)
-                    .then(
-                        if (refraction) {
-                            Modifier
-                                .shadow(
-                                    elevation = 3.dp,
-                                    shape = trackShape,
-                                    ambientColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
-                                    spotColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
-                                )
-                                .clip(trackShape)
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            if (dark) CCDarkColor.TabPillTop else CCColor.TabPillTop,
-                                            if (dark) CCDarkColor.TabPillBottom else CCColor.TabPillBottom,
-                                        ),
-                                    ),
-                                )
-                                .border(
-                                    1.dp,
-                                    if (dark) CCDarkColor.TabPillBorder else CCColor.TabPillBorder,
-                                    trackShape,
-                                )
-                        } else {
-                            // `.lg-lite-seg button.is-active { background: var(--surface);
-                            //   color: var(--text); box-shadow: 0 2px 8px rgba(15,23,42,.08) }`
-                            // 源码里 --surface 未定义（浏览器回退为 transparent，
-                            // 选中态实际只靠投影可见）。§10 校准说明写「选中 = 白色胶囊」，
-                            // 所以这里补成 Card 白底 —— 这是修源码缺陷，不是改设计。
-                            Modifier
-                                .shadow(
-                                    elevation = 2.dp,
-                                    shape = trackShape,
-                                    ambientColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
-                                    spotColor = if (dark) Color.Transparent else CCColor.SegActiveShadow,
-                                )
-                                .background(activeBg)
-                        },
-                    ),
-            )
-        }
 
-        // 折射档顶部内高光（refraction 专属，lite 不画）
-        if (GlassVisuals.drawsInnerHighlight(glassMode)) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp)
-                    .height(1.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(Color.Transparent, CCGlass.InnerHighlight, Color.Transparent),
-                        ),
-                    ),
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(itemGap),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            options.forEach { (value, label) ->
-                val active = value == selected
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(buttonHeight)
-                        .clip(trackShape)
-                        .clickablePressable(onClick = {
-                            if (!active) {
-                                haptics.light()
-                                onSelect(value)
-                            }
-                        }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        color = if (active) activeFg else inactiveFg,
-                        fontSize = fontSize,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(itemGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                options.forEachIndexed { idx, (value, label) ->
+                    val highlighted = if (dragging) idx == dragHoverIndex else value == selected
+                    val textColor by animateColorAsState(
+                        targetValue = if (highlighted) activeFg else inactiveFg,
+                        animationSpec = tween(CCMotion.duration(200, reduced)),
+                        label = "seg-fg-$idx",
                     )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(buttonHeight)
+                            .clip(trackShape)
+                            .clickablePressable(onClick = {
+                                if (value != selected) {
+                                    haptics.light()
+                                    onSelect(value)
+                                }
+                            }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            color = textColor,
+                            fontSize = fontSize,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         }
@@ -544,6 +681,12 @@ fun CCPrimaryButton(
     Box(
         modifier = base
             .height(height)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .pressScale(
+                interaction = interaction,
+                animate = enabled,
+                targetScale = CCMotion.FLOAT_PRESS_SCALE,
+            )
             .shadow(
                 elevation = CCShadow.IrisElevation,
                 shape = shape,
@@ -551,13 +694,13 @@ fun CCPrimaryButton(
                 spotColor = GlassVisuals.irisShadowColor(dark),
             )
             .clip(shape)
-            .background(
-                Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)),
-                alpha = if (enabled) 1f else 0.4f,
+            .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
+            .clickableNoRipple(
+                enabled = enabled,
+                interactionSource = interaction,
+                onClick = onClick,
             )
-            .pressScale(interaction = interaction, targetScale = CCMotion.FLOAT_PRESS_SCALE)
-            .clickableNoRipple(enabled = enabled, onClick = onClick)
-            .padding(horizontal = if (fullWidth) 20.dp else 20.dp, vertical = 0.dp),
+            .padding(horizontal = 20.dp, vertical = 0.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -643,6 +786,7 @@ fun CCFloatingAction(
     Box(
         modifier = modifier
             .size(CCSpace.Float)
+            .pressScale(interaction = interaction, targetScale = CCMotion.FLOAT_PRESS_SCALE)
             .shadow(
                 elevation = CCShadow.IrisElevation,
                 shape = RoundedCornerShape(CCRadius.Full),
@@ -652,8 +796,7 @@ fun CCFloatingAction(
             .clip(RoundedCornerShape(CCRadius.Full))
             .background(Brush.verticalGradient(listOf(CCColor.IrisTop, CCColor.Iris)))
             .border(1.dp, CCColor.IrisInnerKeyline, RoundedCornerShape(CCRadius.Full))
-            .pressScale(interaction = interaction, targetScale = CCMotion.FLOAT_PRESS_SCALE)
-            .clickableNoRipple(onClick = onClick),
+            .clickableNoRipple(interactionSource = interaction, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -706,10 +849,27 @@ fun CCPageHeader(
     extra: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
     val ink = if (dark) Color(0xFFF3F5F9) else Color(0xFF141720)
     val grey = if (dark) Color(0xFF8E95A5) else Color(0xFF646C7E)
-    val surface = if (dark) Color(0xFF000000) else Color(0xFFF4F6FA)
+    // 深色下与 `#121118 -> #15141D` 画布柔和衔接，消除硬黑断层
+    val surface = if (dark) CCDarkColor.GroundTop else Color(0xFFF4F6FA)
     val titleSize = if (subAbove) GlassVisuals.headerTitleRootSp else GlassVisuals.headerTitleSp
+
+    val spinAngle = if (refreshBusy && !reduced) {
+        val transition = rememberInfiniteTransition(label = "header-refresh-spin")
+        val angle by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 800, easing = LinearEasing),
+            ),
+            label = "header-refresh-angle",
+        )
+        angle
+    } else {
+        0f
+    }
 
     Column(
         modifier = modifier
@@ -787,6 +947,11 @@ fun CCPageHeader(
                         contentDescription = if (refreshBusy) "正在刷新" else "刷新数据",
                         onClick = onRefresh,
                         enabled = !refreshBusy,
+                        iconModifier = if (refreshBusy && !reduced) {
+                            Modifier.graphicsLayer { rotationZ = spinAngle }
+                        } else {
+                            Modifier
+                        },
                     )
                 }
                 if (onAction != null) {
@@ -801,6 +966,12 @@ fun CCPageHeader(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(top = 7.dp, end = 7.dp)
+                                    .shadow(
+                                        elevation = 3.dp,
+                                        shape = RoundedCornerShape(CCRadius.Full),
+                                        ambientColor = CCColor.NoticesDotShadow,
+                                        spotColor = CCColor.NoticesDotShadow,
+                                    )
                                     .size(7.dp)
                                     .clip(RoundedCornerShape(CCRadius.Full))
                                     .background(CCColor.HueRose),

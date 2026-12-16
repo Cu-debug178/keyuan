@@ -105,7 +105,9 @@ class DeviceCapabilityManager(private val probe: PlatformProbe) {
     companion object {
         // 系统 API 的引入版本。这些常量本身就是「版本存在性」的唯一事实源。
         private const val API_DYNAMIC_COLOR = 31
+        private const val API_BACKDROP_BLUR = 31
         private const val API_PREDICTIVE_BACK = 33
+        private const val API_AGSL_REFRACTION = 33
         private const val API_PHOTO_PICKER = 33
         private const val API_LIVE_UPDATES = 36
         private const val API_PROGRESS_STYLE = 36
@@ -161,6 +163,24 @@ class DeviceCapabilityManager(private val probe: PlatformProbe) {
         vendorDiff = "AOSP / 原生系统可用；部分国内 ROM 取不到 wallpaper colors",
         fallback = "契约 §3 的中性黑白灰固定色（状态语义色永不替换）",
         available = probe.sdkInt >= API_DYNAMIC_COLOR,
+    )
+
+    /** 实时背景毛玻璃（RenderEffect，API 31+）。降级为高不透明度半透明玻璃层。 */
+    fun backdropBlur(): Capability = Capability(
+        id = "backdropBlur",
+        minApi = API_BACKDROP_BLUR,
+        vendorDiff = "Android 12+ 硬件加速窗口支持 RenderEffect 实时采样模糊；旧系统不生效",
+        fallback = "高不透明度半透明底 + 顶部内高光描边（LITE 近似）",
+        available = probe.sdkInt >= API_BACKDROP_BLUR,
+    )
+
+    /** AGSL 液态折射着色器（RuntimeShader + RenderEffect，API 33+）。 */
+    fun agslRefraction(): Capability = Capability(
+        id = "agslRefraction",
+        minApi = API_AGSL_REFRACTION,
+        vendorDiff = "Android 13+ 支持 RuntimeShader；Android 12 退回纯模糊 RenderEffect",
+        fallback = "API 31–32 纯模糊+饱和度增强；API 26–30 半透明静态玻璃",
+        available = probe.sdkInt >= API_AGSL_REFRACTION,
     )
 
     /** Predictive Back（API 33）。 */

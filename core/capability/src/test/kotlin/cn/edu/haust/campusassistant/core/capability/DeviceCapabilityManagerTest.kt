@@ -66,11 +66,23 @@ class DeviceCapabilityManagerTest {
         assertFalse(c.available)
     }
 
-    // ---------- 动态取色 ----------
+    // ---------- 动态取色与毛玻璃 ----------
     @Test
     fun `dynamicColor boundary at 31`() {
         assertFalse(mgr(30).dynamicColor().available)
         assertTrue(mgr(31).dynamicColor().available)
+    }
+
+    @Test
+    fun `backdropBlur boundary at 31`() {
+        assertFalse(mgr(30).backdropBlur().available)
+        assertTrue(mgr(31).backdropBlur().available)
+    }
+
+    @Test
+    fun `agslRefraction boundary at 33`() {
+        assertFalse(mgr(32).agslRefraction().available)
+        assertTrue(mgr(33).agslRefraction().available)
     }
 
     // ---------- Predictive Back ----------
@@ -110,6 +122,7 @@ class DeviceCapabilityManagerTest {
         val m = mgr(36, features = setOf("android.software.live_updates"))
         val all = listOf(
             m.liveUpdates(), m.progressNotification(), m.dynamicColor(),
+            m.backdropBlur(), m.agslRefraction(),
             m.predictiveBack(), m.photoPicker(), m.widgets(), m.notifications(),
             m.typedForegroundService(),
         )

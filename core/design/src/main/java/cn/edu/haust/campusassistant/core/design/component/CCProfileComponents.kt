@@ -1,9 +1,12 @@
 package cn.edu.haust.campusassistant.core.design.component
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,15 +28,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -48,11 +58,13 @@ import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
 import cn.edu.haust.campusassistant.core.design.theme.LocalGlassMode
 import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalModalBlur
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
-import cn.edu.haust.campusassistant.core.design.token.CCShadow
+import kotlinx.coroutines.launch
 
 /**
  * 开关 —— 逐项对应参考端 `AppGlassKit.tsx` 的 `<AppSwitch>`（`app-glass-kit.css:271-309`）。
@@ -81,36 +93,52 @@ fun CCSwitch(
     enabled: Boolean = true,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
-    val interaction = remember { MutableInteractionSource() }
-    val offset by animateFloatAsState(
+    val density = LocalDensity.current
+    val animDuration = CCMotion.duration(220, reduced)
+    val thumbOffsetDp by animateFloatAsState(
         targetValue = if (checked) 20f else 0f,
-        animationSpec = tween(durationMillis = 240, easing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)),
+        animationSpec = tween(durationMillis = CCMotion.duration(240, reduced), easing = CCMotion.SpringEasing),
         label = "switch-thumb",
     )
-    val track = GlassVisuals.switchTrack(checked, dark)
-    val glow = GlassVisuals.switchGlow(checked, dark)
+    val thumbOffsetPx = with(density) { thumbOffsetDp.dp.toPx() }
+    val trackTarget = GlassVisuals.switchTrack(checked, dark)
+    val trackColor by animateColorAsState(
+        targetValue = trackTarget,
+        animationSpec = tween(durationMillis = animDuration, easing = CCMotion.SpringEasing),
+        label = "switch-track",
+    )
+    val glowAlpha by animateFloatAsState(
+        targetValue = if (checked && enabled) 1f else 0f,
+        animationSpec = tween(durationMillis = animDuration),
+        label = "switch-glow",
+    )
+    val glow = GlassVisuals.switchGlow(checked = true, dark = dark)
     val highlight = GlassVisuals.switchInnerHighlight(checked)
     val shape = RoundedCornerShape(CCRadius.Full)
+    val thumbShape = RoundedCornerShape(CCRadius.Full)
 
     Box(
         modifier = modifier
+            .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
             .width(50.dp)
             .height(30.dp)
-            .clip(shape)
-            .background(track.copy(alpha = if (enabled) track.alpha else track.alpha * 0.42f))
             .then(
-                if (glow != null && enabled) {
+                if (glow != null && glowAlpha > 0.01f) {
+                    val glowTint = glow.copy(alpha = glow.alpha * glowAlpha)
                     Modifier.shadow(
-                        elevation = 4.dp,
+                        elevation = 5.dp * glowAlpha,
                         shape = shape,
-                        ambientColor = glow,
-                        spotColor = glow,
+                        ambientColor = glowTint,
+                        spotColor = glowTint,
                     )
                 } else {
                     Modifier
                 },
             )
+            .clip(shape)
+            .background(trackColor)
             .border(1.dp, Color(0x14FFFFFF), shape)
             .semantics {
                 role = Role.Switch
@@ -124,7 +152,6 @@ fun CCSwitch(
             .padding(2.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        // `inset 0 1px 0 rgba(255,255,255,.24)`（仅选中态）
         if (highlight != null) {
             Box(
                 modifier = Modifier
@@ -137,16 +164,16 @@ fun CCSwitch(
         }
         Box(
             modifier = Modifier
-                .padding(start = offset.dp)
+                .graphicsLayer { translationX = thumbOffsetPx }
                 .size(24.dp)
-                .clip(RoundedCornerShape(CCRadius.Full))
-                .background(Color.White)
                 .shadow(
                     elevation = 2.dp,
-                    shape = RoundedCornerShape(CCRadius.Full),
+                    shape = thumbShape,
                     ambientColor = Color(0x47000000),
                     spotColor = Color(0x47000000),
-                ),
+                )
+                .clip(thumbShape)
+                .background(Color.White),
         )
     }
 }
@@ -185,7 +212,12 @@ fun <T> CCActionSheet(
     if (!open) return
     val dark = LocalIsDark.current
     val glassMode = LocalGlassMode.current
+    val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
+    val modalBlur = LocalModalBlur.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
     val ink = if (dark) Color(0xFFF3F5F9) else Color(0xFF141720)
     val grey = if (dark) Color(0xFF8E95A5) else Color(0xFF646C7E)
     val card = GlassVisuals.sheetBackground(glassMode, dark)
@@ -195,19 +227,63 @@ fun <T> CCActionSheet(
     val refraction = GlassVisuals.drawsGlow(glassMode)
     val sheetShape = RoundedCornerShape(28.dp)
 
+    val progress = remember { Animatable(if (reduced) 1f else 0f) }
+    var closing by remember { mutableStateOf(false) }
+
+    DisposableEffect(modalBlur) {
+        modalBlur?.acquire()
+        onDispose { modalBlur?.release() }
+    }
+
+    LaunchedEffect(reduced) {
+        if (reduced) {
+            progress.snapTo(1f)
+        } else {
+            progress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 260, easing = CCMotion.SpringEasing),
+            )
+        }
+    }
+
+    fun triggerClose(afterSelected: (() -> Unit)? = null) {
+        if (closing) return
+        closing = true
+        if (reduced) {
+            afterSelected?.invoke()
+            onClose()
+        } else {
+            scope.launch {
+                afterSelected?.invoke()
+                progress.animateTo(0f, animationSpec = tween(durationMillis = 160))
+                onClose()
+            }
+        }
+    }
+
     Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        onDismissRequest = { triggerClose() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
     ) {
-        // 遮罩：rgba(0,0,0,.46) + blur(8px) 的近似（整屏薄雾）
+        val p = progress.value
+        val sheetOffsetPx = with(density) { (28.dp * (1f - p)).toPx() }
+        val sheetScale = 0.98f + 0.02f * p
+
         Box(
             Modifier
                 .fillMaxSize()
-                .background(GlassVisuals.sheetScrim)
-                .clickableNoRipple(enabled = true) {
+                .background(GlassVisuals.sheetScrim.copy(alpha = GlassVisuals.sheetScrim.alpha * p))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) {
                     haptics.light()
-                    onClose()
-                },
+                    triggerClose()
+                }
+                .navigationBarsPadding(),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Box(
@@ -216,9 +292,15 @@ fun <T> CCActionSheet(
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 contentAlignment = Alignment.BottomCenter,
             ) {
-                Box {
-                    // 折射档：抽屉背后叠一层模糊光晕（sheet 的「液态折射」近似），lite 档不画
-                    if (refraction) {
+                Box(
+                    modifier = Modifier.graphicsLayer {
+                        alpha = p
+                        translationY = sheetOffsetPx
+                        scaleX = sheetScale
+                        scaleY = sheetScale
+                    },
+                ) {
+                    if (refraction && !reduced) {
                         Box(
                             modifier = Modifier
                                 .matchParentSize()
@@ -244,10 +326,16 @@ fun <T> CCActionSheet(
                                 if (dark) Color(0x1FFFFFFF) else Color(0x140F172A),
                                 sheetShape,
                             )
+                            // 消费内部点击，防止点击抽屉空白区域误关闭
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                            ) {}
                             .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
                     ) {
                         Box(
                             Modifier
+                                .align(Alignment.CenterHorizontally)
                                 .padding(bottom = 10.dp)
                                 .size(width = 36.dp, height = 4.dp)
                                 .clip(RoundedCornerShape(CCRadius.Full))
@@ -266,11 +354,10 @@ fun <T> CCActionSheet(
                                     Text(subtitle, color = grey, fontSize = 12.5.sp, lineHeight = 17.sp)
                                 }
                             }
-                            CCIconButton(
+                            CCGlassIconButton(
                                 icon = CCIcons.Close,
                                 contentDescription = "关闭",
-                                onClick = onClose,
-                                modifier = Modifier.size(34.dp),
+                                onClick = { triggerClose() },
                             )
                         }
                         Column(
@@ -293,8 +380,7 @@ fun <T> CCActionSheet(
                                         )
                                         .clickablePressable {
                                             haptics.light()
-                                            onSelect(option.value)
-                                            onClose()
+                                            triggerClose { onSelect(option.value) }
                                         }
                                         .padding(horizontal = 14.dp, vertical = 13.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -330,21 +416,7 @@ fun <T> CCActionSheet(
 }
 
 /**
- * 底部悬浮液态玻璃主 CTA（对应参考端 `FloatingGlassCta` / `.ag-btn-floatingCta`，
- * `app-glass-kit.css:136-150`，DS-16）。
- *
- * ```
- * height 52px; border-radius 999px; font-size .95rem; font-weight 640;
- * background: var(--ag-cta-bg);
- *   light: linear-gradient(180deg, rgba(88,108,224,.88), rgba(66,84,196,.92))
- *   dark:  linear-gradient(180deg, rgba(72,92,146,.64), rgba(46,60,102,.72))
- * color: var(--ag-cta-text); border: 1px solid rgba(255,255,255,.22);
- * box-shadow: inset 0 1px 0 rgba(255,255,255,.34), 0 12px 32px rgba(15,23,42,.28);
- * backdrop-filter: blur(22px) saturate(175%)
- * ```
- *
- * Android 没有 backdrop-filter，用「半透明渐变 + 顶部 22dp blur 高光 + 内高光描边」
- * 近似 `blur(22px)` 的湿润质感；lite 档保留同色渐变但去掉模糊层。
+ * 底部悬浮液态玻璃主 CTA —— 统一委托 [CCGlassButton] (`FloatingCta` 变体)。
  */
 @Composable
 fun CCFloatingCta(
@@ -353,69 +425,18 @@ fun CCFloatingCta(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    pending: Boolean = false,
 ) {
-    val dark = LocalIsDark.current
-    val glassMode = LocalGlassMode.current
-    val haptics = LocalHaptics.current
-    val shape = RoundedCornerShape(CCRadius.Full)
-    val refraction = GlassVisuals.ctaGlows(glassMode)
-    val gradient = GlassVisuals.ctaGradient(dark)
-    val textColor = GlassVisuals.ctaTextColor(dark)
-    val shadowColor = if (dark) Color(0x73000000) else Color(0x47181E38)
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .shadow(
-                elevation = if (enabled) 12.dp else 0.dp,
-                shape = shape,
-                ambientColor = shadowColor,
-                spotColor = shadowColor,
-            )
-            .clip(shape)
-            .background(Brush.verticalGradient(gradient), alpha = if (enabled) 1f else 0.56f)
-            .border(1.dp, GlassVisuals.ctaBorder, shape)
-            .clickableNoRipple(enabled = enabled, onClick = {
-                haptics.light()
-                onClick()
-            }),
-        contentAlignment = Alignment.Center,
-    ) {
-        // `inset 0 1px 0 rgba(255,255,255,.34)` 顶部内高光（始终保留）
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(1.dp)
-                .padding(horizontal = 14.dp)
-                .background(GlassVisuals.ctaInnerHighlight),
-        )
-        // 折射档：顶部叠一层 blur 高光（近似 backdrop-filter: blur(22px) saturate(175%)）
-        if (refraction) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(22.dp)
-                    .padding(horizontal = 28.dp)
-                    .blur(10.dp)
-                    .background(Color(0x33FFFFFF), shape),
-            )
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) {
-                Icon(icon, contentDescription = null, tint = textColor, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(7.dp))
-            }
-            Text(
-                text = label,
-                color = textColor.copy(alpha = if (enabled) 1f else 0.6f),
-                fontSize = 15.2.sp,
-                fontWeight = FontWeight(640),
-            )
-        }
-    }
+    CCGlassButton(
+        onClick = { onClick() },
+        modifier = modifier,
+        variant = CCGlassVariant.FloatingCta,
+        enabled = enabled,
+        block = true,
+        icon = icon,
+        text = label,
+        pending = pending,
+    )
 }
 
 /**

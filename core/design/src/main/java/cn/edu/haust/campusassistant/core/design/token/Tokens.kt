@@ -1,5 +1,7 @@
 package cn.edu.haust.campusassistant.core.design.token
 
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -1010,6 +1012,15 @@ object CCMotion {
     const val PRESS_Y1 = 0.9f
     const val PRESS_X2 = 0.3f
     const val PRESS_Y2 = 1f
+
+    /** `--ik-spring`: cubic-bezier(0.22, 1, 0.36, 1) */
+    val SpringEasing: Easing = CubicBezierEasing(SPRING_X1, SPRING_Y1, SPRING_X2, SPRING_Y2)
+    /** `--press`: cubic-bezier(0.2, 0.9, 0.3, 1) */
+    val PressEasing: Easing = CubicBezierEasing(PRESS_X1, PRESS_Y1, PRESS_X2, PRESS_Y2)
+    /** 课表/周次抽屉过冲缓动 cubic-bezier(0.25, 1.45, 0.4, 1) */
+    val ScheduleSpringEasing: Easing = CubicBezierEasing(0.25f, 1.45f, 0.4f, 1f)
+
+    fun duration(ms: Int, reduced: Boolean): Int = if (reduced) REDUCED_MS else ms
 
     /** DESIGN.md §6：悬浮圆钮按压缩到 0.94；卡片/按钮 0.97 */
     const val TAP_SCALE = 0.97f
