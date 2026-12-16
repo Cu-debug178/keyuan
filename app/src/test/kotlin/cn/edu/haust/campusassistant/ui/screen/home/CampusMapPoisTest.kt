@@ -703,5 +703,41 @@ class CampusMapPoisTest {
             CampusMapPois.ALL_CALIBRATED_CHARGER_CENTERS,
         )
         assertTrue(CampusMapPois.ALL_CALIBRATED_CHARGER_CENTERS.containsKey("乾园8号楼"))
+        assertEquals(112.411112 to 34.605456, CampusMapPois.CHARGER_CENTERS["嘉园4号楼"])
+    }
+
+    @Test
+    fun `v036 map fixes update xiyuan matching and campus geojson buildings`() {
+        val canteen = xiyuanBuilding("w-370032657", "南院食堂（南苑餐厅）", 112.3670 to 34.6620)
+        assertEquals("南院食堂（南苑餐厅）", CampusMapPois.matchXiyuanRoomToPlace("西苑南院食堂", listOf(canteen))?.name)
+        assertEquals("南院食堂（南苑餐厅）", CampusMapPois.matchXiyuanRoomToPlace("西苑大学生活动中心", listOf(canteen))?.name)
+
+        fun assetText(name: String): String {
+            val direct = java.io.File("src/main/assets/$name")
+            val file = if (direct.isFile) direct else java.io.File("app/src/main/assets/$name")
+            return file.readText()
+        }
+        val kyJson = kotlinx.serialization.json.Json.parseToJsonElement(assetText("kaiyuan-campus.json"))
+        val xyJson = kotlinx.serialization.json.Json.parseToJsonElement(assetText("xiyuan-campus.json"))
+        fun centerLngOf(root: kotlinx.serialization.json.JsonElement, targetName: String): Double? {
+            val obj = root as kotlinx.serialization.json.JsonObject
+            val feats = (obj["buildings"] as kotlinx.serialization.json.JsonObject)["features"] as kotlinx.serialization.json.JsonArray
+            for (el in feats) {
+                val props = (el as kotlinx.serialization.json.JsonObject)["properties"] as kotlinx.serialization.json.JsonObject
+                val n = (props["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+                if (n == targetName) {
+                    val c = props["center"] as kotlinx.serialization.json.JsonArray
+                    return (c[0] as kotlinx.serialization.json.JsonPrimitive).content.toDouble()
+                }
+            }
+            return null
+        }
+        val jy4Lng = centerLngOf(kyJson, "嘉园4号楼")
+        val jy8Lng = centerLngOf(kyJson, "嘉园8号楼")
+        assertNotNull(jy4Lng)
+        assertNotNull(jy8Lng)
+        assertTrue("v0.3.6 嘉园4号楼应在东侧、嘉园8号楼应在西侧", jy4Lng!! > jy8Lng!!)
+        assertNull(centerLngOf(xyJson, "12号公寓楼"))
+        assertNotNull(centerLngOf(xyJson, "南院食堂（南苑餐厅）"))
     }
 }

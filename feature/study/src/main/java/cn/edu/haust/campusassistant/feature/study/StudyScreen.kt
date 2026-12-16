@@ -213,7 +213,7 @@ fun StudyScreen(
     }
     fun refresh() {
         if (demo) android.widget.Toast.makeText(appContext, "当前为演示模式，登录校园账号后可同步实时数据", android.widget.Toast.LENGTH_SHORT).show()
-        else scope.launch { if (activeTab == StudyTab.CHAOXING) repository.refreshChaoxing() else repository.refreshEams() }
+        else scope.launch { if (activeTab == StudyTab.CHAOXING) repository.refreshChaoxing(bypassCooldown = true) else repository.refreshEams() }
     }
     var classroomSubtitle by remember { mutableStateOf("自习空教室查询") }
     var classroomRefreshTick by remember { mutableIntStateOf(0) }
@@ -275,7 +275,7 @@ fun StudyScreen(
                 scope.launch {
                     when (activeTab) {
                         StudyTab.SCHEDULE, StudyTab.EXAMS -> repository.refreshEams()
-                        StudyTab.CHAOXING -> repository.refreshChaoxing()
+                        StudyTab.CHAOXING -> repository.refreshChaoxing(bypassCooldown = true)
                         StudyTab.CLASSROOMS -> Unit
                     }
                 }

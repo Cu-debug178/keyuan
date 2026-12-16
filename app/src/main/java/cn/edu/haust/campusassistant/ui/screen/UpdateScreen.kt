@@ -1612,8 +1612,15 @@ internal data class RemoteManifest(
 
 internal data class ChangelogEntry(val versionName: String, val notes: String, val channel: String = "stable")
 
-/** 离线兜底历史发布日志 —— 取自参考端 `changelog-snapshot.ts` 的 10 条（stable）。 */
+/** 离线兜底历史发布日志 —— 取自参考端 `changelog-snapshot.ts` / `update-manifest.json`（stable）。 */
 private val BUNDLED_CHANGELOG = listOf(
+    ChangelogEntry(
+        "0.3.6",
+        "1. 地图纠偏：修正开元嘉园 4/5/7/8 号楼，以及西苑 4 号楼、南九音乐厅、中国轴承陈列馆、10 号楼连体、南院食堂与 1~2 号公寓标注\n" +
+            "2. 学习通修复：自动过滤已结束历史考试，优化考试倒计时排版，修复首页待办数与手动完成不同步及偶发「考试列表未能识别」\n" +
+            "3. 续登与刷新优化：教务与学习通自动续登冷却缩短至 60 秒，手动刷新或点「立即重试」直接生效\n" +
+            "4. 宿舍电费提速：选寝室新增高优先级认证、后台预热与 7 天选项缓存，选寝与切换更流畅",
+    ),
     ChangelogEntry(
         "0.3.5",
         "1. 全新「四平台聚合充电桩」与充电灵动岛重磅升级（致谢社区贡献者 QianZe0628）：充电桩升级为底栏独立入口，聚合双新电器、充电桩平台、乐摇摇与大功率快充四平台实时数据；支持按楼栋查看单插口状态与已充时长、实时步行测距与高德/百度导航、站点收藏与后台空闲提醒，并在 Android 16 支持状态栏充电灵动岛实况胶囊（旧版系统自动适配常驻进度通知）\n" +

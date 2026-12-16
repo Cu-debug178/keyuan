@@ -143,7 +143,7 @@ fun dashboardAllTodos(
         ignored,
     )
     val hideNonTask = prefs.chaoxingHideNonTaskActivities
-    val todos = ChaoxingParser.buildTodos(works, exams).toMutableList()
+    val todos = ChaoxingParser.buildTodos(works, exams, now = now).toMutableList()
     for (item in activities) {
         if (item.ongoing && hideNonTask && ChaoxingParser.isNonTaskActivity(item)) continue
         ChaoxingRules.activityToTodo(item, now)?.let { todos += it }
@@ -170,14 +170,10 @@ fun dashboardCourses(state: StudyUiState): List<ChaoxingCourse> {
 /** 页头副标题（D10，`Dashboard.tsx:671-679`）。 */
 fun chaoxingSubtitle(state: StudyUiState, prefs: UserPreferences, now: Long = System.currentTimeMillis()): String {
     val dash = state.chaoxing
-    val loggedIn = dash.loggedIn || dash.fetchedAt > 0L
+    val loggedIn = dash.loggedIn || dash.fetchedAt > 0L || dash.works.isNotEmpty() || dash.exams.isNotEmpty() || dash.stale
     if (!loggedIn) return "连接学习通后自动汇总待办作业与考试"
     val count = dashboardAllTodos(state, prefs, now).count { it.key !in prefs.manualDoneTodos }
-    val ignored = prefs.ignoredChaoxingCourses.size
-    return buildString {
-        append(count).append(" 项待办")
-        if (ignored > 0) append(" · 已忽略 ").append(ignored).append(" 门课")
-    }
+    return "$count 项待办"
 }
 
 private fun cBrand(dark: Boolean): Color = if (dark) CCDarkColor.Iris else CCColor.Iris
@@ -299,13 +295,13 @@ fun DashboardPanel(
         ignored,
     )
     val activeExams = exams.filter {
-        !it.finished && !it.expired && ChaoxingParser.examKey(it) !in userPrefs.manualDoneTodos
+        !it.finished && !ChaoxingRules.isExamExpired(it, now) && ChaoxingParser.examKey(it) !in userPrefs.manualDoneTodos
     }
     val inProgressExams = activeExams.filter { ChaoxingRules.isExamInProgress(it, now) }
     val manualDoneExams = exams.filter {
-        !it.finished && !it.expired && ChaoxingParser.examKey(it) in userPrefs.manualDoneTodos
+        !it.finished && !ChaoxingRules.isExamExpired(it, now) && ChaoxingParser.examKey(it) in userPrefs.manualDoneTodos
     }
-    val doneExams = exams.filter { it.finished || it.expired }
+    val doneExams = exams.filter { it.finished || ChaoxingRules.isExamExpired(it, now) }
     val manualDoneWorks = works.filter {
         it.uncommitted && !ChaoxingParser.isWorkExpired(it) && ChaoxingParser.workKey(it) in userPrefs.manualDoneTodos
     }
@@ -355,7 +351,7 @@ fun DashboardPanel(
     val urgentTodos = visibleTodos.filter { it.urgent }
     val normalTodos = visibleTodos.filter { !it.urgent }
     val hero = todos.firstOrNull()
-    val heroCountdown = hero?.let { ChaoxingRules.formatCountdown(it.minutesLeft, it.timeText) }
+    val heroCountdown = hero?.let { ChaoxingRules.formatCountdown(it.minutesLeft, it.timeText, now) }
     val updating = loading
     val incomplete = dash.error != null || dash.authRequired ||
         (autoLoadActivities && state.chaoxingActivities?.error != null)
@@ -880,7 +876,7 @@ fun DashboardPanel(
                                         DashCardList {
                                             urgentTodos.forEachIndexed { index, item ->
                                                 val key = item.key
-                                                val cd = ChaoxingRules.formatCountdown(item.minutesLeft, item.timeText)
+                                                val cd = ChaoxingRules.formatCountdown(item.minutesLeft, item.timeText, now)
                                                 DashTodoRow(
                                                     showDivider = index > 0,
                                                     title = item.title,
@@ -908,7 +904,7 @@ fun DashboardPanel(
                                         DashCardList {
                                             normalTodos.forEachIndexed { index, item ->
                                                 val key = item.key
-                                                val cd = ChaoxingRules.formatCountdown(item.minutesLeft, item.timeText)
+                                                val cd = ChaoxingRules.formatCountdown(item.minutesLeft, item.timeText, now)
                                                 DashTodoRow(
                                                     showDivider = index > 0,
                                                     title = item.title,
@@ -1881,7 +1877,11 @@ private fun DashTodoRow(
                 }
                 if (badgeText.isNotBlank()) {
                     val (bg, fg) = badgeColors(badgeLevel, dark)
-                    Surface(color = bg, shape = RoundedCornerShape(10.dp)) {
+                    Surface(
+                        color = bg,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.widthIn(max = 112.dp),
+                    ) {
                         Text(
                             badgeText,
                             fontSize = 11.sp,
@@ -1889,6 +1889,7 @@ private fun DashTodoRow(
                             color = fg,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

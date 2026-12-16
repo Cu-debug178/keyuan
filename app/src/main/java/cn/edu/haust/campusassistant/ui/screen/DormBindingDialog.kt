@@ -302,7 +302,7 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
     var saving by remember { mutableStateOf(false) }
     var saveIssue by remember { mutableStateOf("") }
     suspend fun fetch(key: String, a: String = "-1", b: String = "-1"): BindingOptions =
-        try { BindingOptions(repository.list(key, a, b), busy = false) }
+        try { BindingOptions(repository.list(key, a, b, force = revision > 0), busy = false) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (e: Exception) { BindingOptions(busy = false, auth = e is PowerLoginRequired, error = e.message) }
 

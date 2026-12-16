@@ -69,18 +69,20 @@ internal object SponsorsStore {
             listOf("raw.githubusercontent.com", "cdn.jsdelivr.net")
         ).toSet()
 
-    /** 对齐参考仓 `sponsors.json` @ 2127f30 的内置兜底（已归一化排序）。 */
+    /** 对齐参考仓 `sponsors.json` @ 2df3752 的内置兜底（已归一化排序）。 */
     val BUNDLED_MANIFEST: SponsorsManifest = SponsorsManifest(
         schemaVersion = 1,
         published = true,
-        updatedAt = "2026-12-15T10:20:22Z",
+        updatedAt = "2026-12-16T15:28:31Z",
         title = DEFAULT_TITLE,
         subtitle = DEFAULT_SUBTITLE,
         entries = listOf(
             SponsorEntry("匿名同学", 10.0, date = "2026-11-27", note = "软件好用捏"),
             SponsorEntry("落", 10.0, date = "2026-11-28"),
             SponsorEntry("雨与卡布奇诺", 10.0, date = "2026-12-09", note = "软件做的好耶😘"),
+            SponsorEntry(": )", 10.0, date = "2026-12-16", note = "软件很好用^̳•ᴗ•^̳੭"),
             SponsorEntry("匿名同学", 5.0, date = "2026-12-06", note = "扎口扎口"),
+            SponsorEntry("匿名同学", 5.0, date = "2026-12-16"),
             SponsorEntry("匿名同学", 4.0, date = "2026-12-15", note = "请大佬喝可乐 / 请老大吃辣条"),
             SponsorEntry("安逸沦也", 1.0, date = "2026-11-26"),
         ),

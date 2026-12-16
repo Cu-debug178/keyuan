@@ -751,7 +751,7 @@ class ChaoxingDashboardTest {
         assertEquals("2 项待办", subtitle)
 
         val ignoredPrefs = prefs.copy(ignoredChaoxingCourses = setOf("操作系统"))
-        assertEquals("0 项待办 · 已忽略 1 门课", chaoxingSubtitle(state, ignoredPrefs, now))
+        assertEquals("0 项待办", chaoxingSubtitle(state, ignoredPrefs, now))
 
         // 未登录文案
         assertEquals(
@@ -880,5 +880,74 @@ class ChaoxingDashboardTest {
                 manualDone = mapOf(doneKey to start),
             ),
         )
+    }
+
+    @Test
+    fun v036ChaoxingExamExpiryCountdownAndParserFixes() {
+        val now = java.time.LocalDateTime.of(2026, 12, 16, 16, 45)
+            .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val pastExam = ChaoxingExam(
+            title = "2022-2023-1试题(A)",
+            courseId = "c1",
+            examId = "old-1",
+            classId = "cl1",
+            url = "https://mooc1.chaoxing.com/exam/1",
+            status = "进行中",
+            finished = false,
+            expired = false,
+            course = "程序设计",
+            timeLeft = "2026-01-05 16:38 至 2026-01-06 23:38",
+        )
+        val activeExam = ChaoxingExam(
+            title = "《C语言程序设计》模拟试卷",
+            courseId = "c1",
+            examId = "cur-1",
+            classId = "cl1",
+            url = "https://mooc1.chaoxing.com/exam/2",
+            status = "进行中",
+            finished = false,
+            expired = false,
+            course = "C语言",
+            timeLeft = "2026-12-13 08:45 至 2026-12-18 08:45",
+        )
+        assertTrue(ChaoxingRules.isExamExpired(pastExam, now))
+        assertFalse(ChaoxingRules.isExamExpired(activeExam, now))
+        val todos = ChaoxingParser.buildTodos(emptyList(), listOf(pastExam, activeExam), now = now)
+        assertEquals(1, todos.size)
+        assertEquals(activeExam.title, todos[0].title)
+        assertEquals(40 * 60, todos[0].minutesLeft)
+
+        // 开考前倒计时格式 + 超长 fallback 截断
+        val soonStart = ChaoxingRules.formatCountdown(null, "2026-12-16 17:15 至 2026-12-16 19:00", now)!!
+        assertEquals("分后开考", soonStart.unit)
+        assertEquals("30", soonStart.main)
+        val laterStart = ChaoxingRules.formatCountdown(null, "2026-12-25 09:00 至 2026-12-25 11:00", now)!!
+        assertEquals("12/25", laterStart.main)
+        assertEquals("开考", laterStart.unit)
+        val longText = ChaoxingRules.formatCountdown(null, "这是一个非常长非常长的无期限描述状态", now)!!
+        assertEquals(10, longText.short.length)
+        assertTrue(longText.short.endsWith("…"))
+
+        // 考试表 6 列与单列空行过滤 + 空 ul.ks_list 识别为已识别
+        val emptyTableHtml = """<html><body><table class="dataTable"><tr class="dataTr"><td>暂无相关考试记录</td></tr></table></body></html>"""
+        val emptyTableRes = ChaoxingParser.parseExamTableHtml(emptyTableHtml)
+        assertTrue(emptyTableRes.recognized)
+        assertTrue(emptyTableRes.items.isEmpty())
+
+        val sixColTableHtml = """
+            <html><body><table class="dataTable"><tr class="dataTr">
+              <td>1</td><td>期末模拟考</td><td>2026-12-18 09:00~11:00</td><td></td>
+              <td>进行中</td><td>未答</td><td><a onclick="go('/exam/x?examId=e9&courseId=c9')">进入</a></td>
+            </tr></table></body></html>
+        """.trimIndent()
+        val sixColRes = ChaoxingParser.parseExamTableHtml(sixColTableHtml)
+        assertTrue(sixColRes.recognized)
+        assertEquals(1, sixColRes.items.size)
+        assertEquals("期末模拟考", sixColRes.items[0].title)
+
+        val emptyListHtml = """<html><body><ul class="ks_list"><li class="no-data">空空如也</li></ul></body></html>"""
+        val emptyListRes = ChaoxingParser.parseExamListHtml(emptyListHtml)
+        assertTrue(emptyListRes.recognized)
+        assertTrue(emptyListRes.items.isEmpty())
     }
 }

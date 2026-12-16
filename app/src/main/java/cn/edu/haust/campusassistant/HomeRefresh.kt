@@ -3,6 +3,7 @@ package cn.edu.haust.campusassistant
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
@@ -50,6 +51,7 @@ internal data class HomeSnapshot(
 internal class HomeRefresh(private val app: Campus) {
     private val run = RefreshQueue()
     private val restored = AtomicBoolean(false)
+    private val dormPrewarmed = AtomicBoolean(false)
 
     suspend fun clearCache() = withContext(Dispatchers.IO) {
         app.db.remove(KEY)
@@ -79,6 +81,11 @@ internal class HomeRefresh(private val app: Campus) {
                 val selected = settings.subscribedColleges.sorted().joinToString(",")
                 val school = app.campusCookies.hasCookieForHost("haust.edu.cn") ||
                     app.campusLogin.load(CampusAccount.SCHOOL) != null
+                if (force) {
+                    app.campusLogin.clearCooldown(CampusAccount.SCHOOL)
+                    app.campusLogin.clearCooldown(CampusAccount.CHAOXING)
+                    app.casTokenAuth.clearFailCooldown()
+                }
                 coroutineScope {
                     if (force) launch { app.charge.refresh() }
                     if (force || state.stale(state.noticeAt, now) || selected != state.noticeSchools) {
@@ -91,6 +98,14 @@ internal class HomeRefresh(private val app: Campus) {
                     if (force || state.stale(state.dormAt, now)) launch { app.dormPower.refresh() }
                     if (school && (force || state.stale(state.airconAt, now))) launch { app.aircon.refresh() }
                     if (!settings.demoMode) launch { app.study.refreshChaoxingIfStale(force = force) }
+                }
+                if (!settings.demoMode && school && app.dormPower.state.value.room == null &&
+                    dormPrewarmed.compareAndSet(false, true)
+                ) {
+                    app.appScope.launch {
+                        delay(1500L)
+                        app.dormPower.prewarmAreas()
+                    }
                 }
                 val study = app.study.state.value
                 val notices = app.notices.state.value

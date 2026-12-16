@@ -26,11 +26,12 @@ class CampusAuthPolicyTest {
         assertTrue(AuthProblem.CAPTCHA.stopRecovery)
     }
 
-    @Test fun automaticRecoveryHonorsFiveMinuteCooldownAndCircuitBreaker() {
+    @Test fun automaticRecoveryHonorsSixtySecondCooldownAndCircuitBreaker() {
         assertTrue(CampusLoginMemory.mayRecover(null, 1000L))
-        assertFalse(CampusLoginMemory.mayRecover("1000", 300999L))
-        assertTrue(CampusLoginMemory.mayRecover("1000", 301000L))
+        assertFalse(CampusLoginMemory.mayRecover("1000", 60_999L))
+        assertTrue(CampusLoginMemory.mayRecover("1000", 61_000L))
         assertFalse(CampusLoginMemory.mayRecover("blocked", Long.MAX_VALUE))
+        assertEquals(60_000L, CampusLoginMemory.AUTO_LOGIN_COOLDOWN_MS)
     }
 
     @Test fun upgradeChaoxingHttpUpgradesOnlyCleartextChaoxingHosts() {

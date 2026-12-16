@@ -288,7 +288,7 @@ class StudyRepository(
         if (isExamSafeMode()) return@withContext
         val now = System.currentTimeMillis()
         if (!force && now - chaoxingLastSuccessAt < CHAOXING_REFRESH_TTL_MS) return@withContext
-        refreshChaoxing()
+        refreshChaoxing(bypassCooldown = force)
         val dash = _state.value.chaoxing
         chaoxingLastSuccessAt = if (dash.loggedIn && !dash.stale && dash.error == null) {
             System.currentTimeMillis()
@@ -342,8 +342,13 @@ class StudyRepository(
      * - 仅单路失败：按 `network`/`parse` 分类，并用上次缓存补回失败分区（`mergeDashboardCache`）；
      * - 双路均失败（P0-4 修复）：严禁写空缓存覆盖磁盘，保留原缓存并标 `stale=true` + `recovery`。
      */
-    suspend fun refreshChaoxing() = refreshes.run("chaoxing") {
-        loadChaoxingDashboard()
+    suspend fun refreshChaoxing(bypassCooldown: Boolean = false) {
+        if (bypassCooldown) {
+            loginMemory.clearCooldown(cn.edu.haust.campusassistant.core.datastore.CampusAccount.CHAOXING)
+        }
+        refreshes.run("chaoxing") {
+            loadChaoxingDashboard()
+        }
     }
 
     private suspend fun loadChaoxingDashboard() = withContext(Dispatchers.IO) {
@@ -522,8 +527,13 @@ class StudyRepository(
      * 先取课程列表（15 秒内存缓存）→ 过滤忽略课程 → 并发（3 路、每批间隔 80ms）
      * 拉每门课的 `activelist`；结果缓存 60 秒（`Dashboard.tsx:65/128-132`）。
      */
-    suspend fun refreshChaoxingActivities(force: Boolean = false) = refreshes.run("activities") {
-        loadActivities(force)
+    suspend fun refreshChaoxingActivities(force: Boolean = false) {
+        if (force) {
+            loginMemory.clearCooldown(cn.edu.haust.campusassistant.core.datastore.CampusAccount.CHAOXING)
+        }
+        refreshes.run("activities") {
+            loadActivities(force)
+        }
     }
 
     private suspend fun loadActivities(force: Boolean) = withContext(Dispatchers.IO) {
@@ -609,8 +619,13 @@ class StudyRepository(
      * 每门课先抓 `study-data/index`；页面直接给「已完成 M / N」就用它，否则解析 `pEnc`
      * 再请求 `stat2/study-data/job`。结果缓存 10 分钟（`COURSE_CACHE_TTL_MS`）。
      */
-    suspend fun refreshChaoxingProgress(force: Boolean = false) = refreshes.run("progress") {
-        loadProgress(force)
+    suspend fun refreshChaoxingProgress(force: Boolean = false) {
+        if (force) {
+            loginMemory.clearCooldown(cn.edu.haust.campusassistant.core.datastore.CampusAccount.CHAOXING)
+        }
+        refreshes.run("progress") {
+            loadProgress(force)
+        }
     }
 
     private suspend fun loadProgress(force: Boolean) = withContext(Dispatchers.IO) {

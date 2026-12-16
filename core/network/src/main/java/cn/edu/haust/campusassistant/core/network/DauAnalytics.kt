@@ -33,7 +33,6 @@ const val UMAMI_WEBSITE_ID = "ff2f33c4-5a34-4789-b055-b695148e5eb8"
 const val UMAMI_HOSTNAME = "kexiaomiao.app"
 internal const val DAU_TIMEOUT_MS = 8_000L
 private const val DAILY_RETRY_MS = 60_000L
-private const val EVENT_DEDUP_MS = 3_000L
 private val VERSION_TAG = Regex("[0-9][0-9A-Za-z.+-]*")
 
 data class AppEventMeta internal constructor(val path: String, val title: String, val name: String? = null)
@@ -251,16 +250,20 @@ class DauReporter(
 ) {
     private val daily = Mutex()
     private var lastAttempt: Long? = null
-    private val events = mutableMapOf<AppEventName, Long>()
+    private var trackedEventsDay = ""
+    private val trackedEventsInSession = mutableSetOf<AppEventName>()
 
     suspend fun track(name: AppEventName): Boolean {
         val ticket = consent.ticket() ?: return false
-        val at = now()
-        synchronized(events) {
-            val previous = events[name]
-            if (previous != null && at - previous < EVENT_DEDUP_MS) return false
-            events[name] = at
+        val day = today()
+        val allowed = synchronized(trackedEventsInSession) {
+            if (trackedEventsDay != day) {
+                trackedEventsDay = day
+                trackedEventsInSession.clear()
+            }
+            trackedEventsInSession.add(name)
         }
+        if (!allowed) return false
         return send(ticket, name.meta)
     }
 

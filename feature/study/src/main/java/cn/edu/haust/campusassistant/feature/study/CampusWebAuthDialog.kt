@@ -502,11 +502,23 @@ fun CampusWebAuthDialog(
                                         )
                                         if (memory != null) {
                                             Box(Modifier.fillMaxWidth().height(1.dp).background(hairline))
-                                            CCSwitch(
-                                                checked = savePassword,
-                                                onChange = { savePassword = it },
-                                                label = "记住密码 · 仅加密保存在本机",
-                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(
+                                                    text = "记住密码 · 仅加密保存在本机",
+                                                    fontSize = 13.5.sp,
+                                                    color = ink,
+                                                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                                                )
+                                                CCSwitch(
+                                                    checked = savePassword,
+                                                    onChange = { savePassword = it },
+                                                    label = "记住密码 · 仅加密保存在本机",
+                                                )
+                                            }
                                         }
                                     } else if (mode == AuthMode.SMS) {
                                         AuthInputField(

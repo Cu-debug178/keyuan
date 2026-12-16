@@ -12,6 +12,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import cn.edu.haust.campusassistant.core.database.Snapshots
 import cn.edu.haust.campusassistant.core.datastore.CampusLoginMemory
 
 class AirconElectricityTest {
@@ -110,7 +111,7 @@ class AirconElectricityTest {
         assertEquals(CasTokenResult.Success(nextJwt, "221401"), fallback)
         assertEquals(3, calls)
 
-        // Clear cache and hit 10-minute cooldown after failure -> 0 extra calls
+        // Clear cache and hit 2-minute cooldown after failure -> 0 extra calls at +60s, retries after +120s and clearFailCooldown
         auth.clearCache()
         val fail1 = auth.fetchIdToken()
         assertTrue(fail1 is CasTokenResult.Error)
@@ -119,6 +120,65 @@ class AirconElectricityTest {
         val cooledDown = auth.fetchIdToken()
         assertTrue(cooledDown is CasTokenResult.Error)
         assertEquals(4, calls)
+        clockMs += 60_000L
+        val retried = auth.fetchIdToken()
+        assertTrue(retried is CasTokenResult.Error)
+        assertEquals(5, calls)
+        runBlocking { auth.clearFailCooldown() }
+        val forcedRetry = auth.fetchIdToken()
+        assertTrue(forcedRetry is CasTokenResult.Error)
+        assertEquals(6, calls)
+    }
+
+    @Test
+    fun dormOptionsStoreCachesForSevenDaysAndSupportsForceBypass() = runBlocking {
+        val backing = LinkedHashMap<String, String>()
+        val snapshots = object : Snapshots {
+            override fun load(key: String): String? = backing[key]
+            override fun save(key: String, data: String) { backing[key] = data }
+            override fun remove(key: String) { backing.remove(key) }
+            override fun removeCampus() = backing.clear()
+            override fun keysStartingWith(prefix: String): List<String> = backing.keys.filter { it.startsWith(prefix) }
+        }
+        val store = DormOptionsStore(snapshots)
+        var remoteCalls = 0
+        var nowMs = 1_700_000_000_000L
+
+        val first = store.getOrFetch("area", "-1", "-1", force = false, now = nowMs) {
+            remoteCalls++
+            listOf(RoomOption("1", "开元嘉园"))
+        }
+        assertEquals(listOf(RoomOption("1", "开元嘉园")), first)
+        assertEquals(1, remoteCalls)
+
+        // Fresh copy simulating cold process hit via Snapshots disk persistence
+        val coldStore = DormOptionsStore(snapshots)
+        val cached = coldStore.getOrFetch("area", "-1", "-1", force = false, now = nowMs + 86_400_000L) {
+            remoteCalls++
+            listOf(RoomOption("2", "不应请求"))
+        }
+        assertEquals(listOf(RoomOption("1", "开元嘉园")), cached)
+        assertEquals(1, remoteCalls)
+
+        // force=true bypasses 7-day cache
+        val forced = coldStore.getOrFetch("area", "-1", "-1", force = true, now = nowMs + 86_400_000L) {
+            remoteCalls++
+            listOf(RoomOption("1", "开元嘉园（刷新）"))
+        }
+        assertEquals("开元嘉园（刷新）", forced.single().name)
+        assertEquals(2, remoteCalls)
+
+        // Expired 7 days after forced write
+        val expiredNow = nowMs + 86_400_000L + DORM_OPTIONS_CACHE_TTL_MS + 1000L
+        val expired = coldStore.getOrFetch("area", "-1", "-1", force = false, now = expiredNow) {
+            remoteCalls++
+            listOf(RoomOption("1", "过期重拉"))
+        }
+        assertEquals("过期重拉", expired.single().name)
+        assertEquals(3, remoteCalls)
+
+        coldStore.clear()
+        assertNull(coldStore.read("areas", expiredNow + 1000L))
     }
 
     @Test

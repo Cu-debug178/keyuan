@@ -222,6 +222,10 @@ class CasTokenAuth(
         vault.write(Vault.KEY_AIRCON_FAIL_AT, null)
     }
 
+    suspend fun clearFailCooldown() {
+        vault.write(Vault.KEY_AIRCON_FAIL_AT, null)
+    }
+
     private suspend fun getOrCreateDeviceId(): String {
         val saved = vault.read(Vault.KEY_AIRCON_DEVICE_ID)
         if (CasTokenCrypto.isValidDeviceId(saved)) return saved!!
@@ -257,6 +261,6 @@ class CasTokenAuth(
     companion object {
         const val CAS_PUBLIC_KEY_URL = "https://cas.haust.edu.cn/cas/jwt/publicKey"
         const val CAS_TOKEN_LOGIN_URL = "https://cas.haust.edu.cn/token/password/passwordLogin"
-        const val FAIL_COOLDOWN_MS = 10 * 60_000L
+        const val FAIL_COOLDOWN_MS = 2 * 60_000L
     }
 }

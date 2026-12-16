@@ -25,20 +25,49 @@ object ChaoxingRules {
         val level: String,
     )
 
-    /** `formatCountdown`（`Dashboard.tsx:95-126`）。 */
-    fun formatCountdown(minutes: Int?, fallbackText: String = ""): CountdownBadge? {
-        if (minutes == null) {
+    /** `formatCountdown`（`Dashboard.tsx:95-146`）。 */
+    fun formatCountdown(
+        minutes: Int?,
+        fallbackText: String = "",
+        now: Long = System.currentTimeMillis(),
+    ): CountdownBadge? {
+        var resolvedMinutes = minutes
+        val window = parseExamWindow(fallbackText)
+        if (window != null) {
+            if (now < window.startMs) {
+                val waitMins = ceil((window.startMs - now) / 60_000.0).toInt().coerceAtLeast(1)
+                if (waitMins < 60) {
+                    return CountdownBadge(waitMins.toString(), "分后开考", "${waitMins}分后开考", "soon")
+                }
+                if (waitMins < 24 * 60) {
+                    val h = waitMins / 60
+                    return CountdownBadge(h.toString(), "小时后", "${h}h 后开考", "soon")
+                }
+                val days = waitMins / 1440
+                if (days <= 3) {
+                    return CountdownBadge(days.toString(), "天后开考", "${days}天后开考", "normal")
+                }
+                val d = Instant.ofEpochMilli(window.startMs).atZone(ZoneId.systemDefault()).toLocalDate()
+                val md = "${d.monthValue}/${d.dayOfMonth}"
+                return CountdownBadge(md, "开考", "$md 开考", "normal")
+            }
+            if (window.endMs != null && resolvedMinutes == null) {
+                resolvedMinutes = ceil((window.endMs - now) / 60_000.0).toInt().coerceAtLeast(0)
+            }
+        }
+        if (resolvedMinutes == null) {
             val clean = fallbackText.replace(Regex("^剩余[：:]?"), "").trim()
             if (clean.isEmpty()) return null
-            return CountdownBadge(main = clean.take(6), unit = "", short = clean, level = "normal")
+            val compact = if (clean.length > 10) "${clean.take(9)}…" else clean
+            return CountdownBadge(main = compact.take(6), unit = "", short = compact, level = "normal")
         }
-        if (minutes <= 0) return CountdownBadge(main = "即将", unit = "截止", short = "即将截止", level = "urgent")
-        if (minutes < 60) {
-            return CountdownBadge(main = minutes.toString(), unit = "分钟", short = "剩 $minutes 分钟", level = "urgent")
+        if (resolvedMinutes <= 0) return CountdownBadge(main = "即将", unit = "截止", short = "即将截止", level = "urgent")
+        if (resolvedMinutes < 60) {
+            return CountdownBadge(main = resolvedMinutes.toString(), unit = "分钟", short = "剩 $resolvedMinutes 分钟", level = "urgent")
         }
-        if (minutes < 24 * 60) {
-            val h = minutes / 60
-            val m = minutes % 60
+        if (resolvedMinutes < 24 * 60) {
+            val h = resolvedMinutes / 60
+            val m = resolvedMinutes % 60
             return CountdownBadge(
                 main = h.toString(),
                 unit = if (m >= 30) "小时+" else "小时",
@@ -46,8 +75,8 @@ object ChaoxingRules {
                 level = "urgent",
             )
         }
-        val days = minutes / 1440
-        val remH = (minutes % 1440) / 60
+        val days = resolvedMinutes / 1440
+        val remH = (resolvedMinutes % 1440) / 60
         return if (days <= 3) {
             CountdownBadge(
                 main = days.toString(),
@@ -58,6 +87,18 @@ object ChaoxingRules {
         } else {
             CountdownBadge(main = days.toString(), unit = "天后", short = "$days 天后", level = "normal")
         }
+    }
+
+    private val EXPIRED_EXAM_RE = Regex("已过期|已截止|已结束|超时|逾期|无法提交|不能提交")
+
+    /** 检查考试是否已结束或超出作答时间窗（`chaoxing.ts:137-148`）。 */
+    fun isExamExpired(exam: ChaoxingExam, now: Long = System.currentTimeMillis()): Boolean {
+        if (exam.expired) return true
+        val status = exam.status.trim()
+        val timeLeft = exam.timeLeft.trim()
+        if (EXPIRED_EXAM_RE.containsMatchIn(status) || EXPIRED_EXAM_RE.containsMatchIn(timeLeft)) return true
+        val window = parseExamWindow(timeLeft)
+        return window?.endMs != null && now > window.endMs
     }
 
     /** `formatFileSize`（`Dashboard.tsx:48-53`）。 */

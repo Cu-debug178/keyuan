@@ -41,10 +41,19 @@ class CampusLoginMemory(private val vault: Vault) {
     }
 
     companion object {
+        const val AUTO_LOGIN_COOLDOWN_MS = 60_000L
+
         fun mayRecover(marker: String?, now: Long): Boolean {
             if (marker == "blocked") return false
             val last = marker?.toLongOrNull() ?: return true
-            return now - last >= 5 * 60_000L
+            return now - last >= AUTO_LOGIN_COOLDOWN_MS
+        }
+    }
+
+    /** 手动刷新或点击重试时清掉时间冷却（锁定/密码错误熔断 `"blocked"` 保留）。 */
+    suspend fun clearCooldown(realm: CampusAccount) = mutex.withLock {
+        if (vault.read(realm.retryKey) != "blocked") {
+            vault.write(realm.retryKey, null)
         }
     }
 

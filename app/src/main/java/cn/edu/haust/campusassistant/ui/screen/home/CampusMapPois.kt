@@ -187,7 +187,7 @@ object CampusMapPois {
             "横跨西苑路连接南院（7 号楼旁）与北院（北院南门旁）的快捷步行天桥。",
             "南北院通道", 112.36633 to 34.66456, height = 8f, isPoi = true),
         MapPlace("poi-xiyuan-bath-south", "西苑澡堂", "bath",
-            "位于西苑南院 4 号公寓楼北侧、1 号公寓楼西侧，支持校园一卡通或扫码洗浴。",
+            "位于西苑南院 4 号公寓楼北侧、3 号公寓楼南侧，支持校园一卡通或扫码洗浴。",
             "南院浴池", 112.366549 to 34.660787, height = 12f, isPoi = true),
         MapPlace("poi-xiyuan-express-south-south", "菜鸟驿站（南院南门）", "express",
             "位于西苑南院体育馆南侧、南门门卫旁（高德地图实测标注）。",
@@ -199,7 +199,7 @@ object CampusMapPois {
             "位于西苑北院 10 号楼南侧停车处东侧、北苑餐厅北侧。",
             "北院", 112.36745 to 34.66638, isPoi = true),
         MapPlace("poi-xiyuan-service-south", "南院商业服务区", "other",
-            "集中分布移动营业厅、理发店、超市与开水房，位于 3 号公寓楼西侧、南苑餐厅南侧。",
+            "集中分布移动营业厅、理发店、超市与开水房，位于 3 号公寓楼西侧、南院食堂南侧。",
             "超市/开水/营业厅", 112.36661 to 34.66128, isPoi = true),
     )
 
@@ -277,7 +277,7 @@ object CampusMapPois {
     val CHARGER_CENTERS: Map<String, Pair<Double, Double>> = linkedMapOf(
         "乾园1号楼" to (112.42082 to 34.60305),
         "乾园8号楼" to (112.422179 to 34.60178),
-        "嘉园4号楼" to (112.409512 to 34.60618),
+        "嘉园4号楼" to (112.411112 to 34.605456),
         "菁园1号楼" to (112.411856 to 34.597912),
         "菁园12号楼" to (112.414658 to 34.598374),
         "德园1号楼" to (112.420791 to 34.611819),
@@ -503,7 +503,9 @@ object CampusMapPois {
         if (Regex("体育|操场|田径|球场|篮球|足球|排球|羽毛球|乒乓").containsMatchIn(text)) {
             return findByName(Regex("^体育馆$"))
         }
-        if (Regex("大学生活动|学生活动").containsMatchIn(text)) return findByName(Regex("大学生活动中心"))
+        if (Regex("大学生活动|学生活动").containsMatchIn(text)) {
+            return findByName(Regex("南院食堂|南苑餐厅|大学生活动中心"))
+        }
         if (Regex("宾馆").containsMatchIn(text)) return findByName(Regex("科大宾馆"))
         if (Regex("澡堂|浴池").containsMatchIn(text)) return findByName(Regex("西苑澡堂"))
 
@@ -516,7 +518,7 @@ object CampusMapPois {
         val isNorth = Regex("北院").containsMatchIn(text)
         if (Regex("食堂|餐厅").containsMatchIn(text)) {
             if (isNorth) return findByName(Regex("北苑餐厅"))
-            return findByName(Regex("南苑餐厅")) ?: findByName(Regex("餐厅"))
+            return findByName(Regex("南院食堂|南苑餐厅")) ?: findByName(Regex("餐厅"))
         }
 
         // 公寓匹配：西苑1号公寓 / 南院4号公寓楼 / 北院11号宿舍 / 12号公寓楼

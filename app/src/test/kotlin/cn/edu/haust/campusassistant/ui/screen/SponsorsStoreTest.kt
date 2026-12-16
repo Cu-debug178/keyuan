@@ -182,14 +182,14 @@ class SponsorsStoreTest {
     }
 
     @Test
-    fun `bundled manifest matches reference 6 entries sorted descending`() {
+    fun `bundled manifest matches reference 8 entries sorted descending`() {
         val bundled = SponsorsStore.BUNDLED_MANIFEST
         assertTrue(bundled.published)
-        assertEquals(6, bundled.entries.size)
+        assertEquals(8, bundled.entries.size)
         assertEquals(
-            listOf("匿名同学", "落", "雨与卡布奇诺", "匿名同学", "匿名同学", "安逸沦也"),
+            listOf("匿名同学", "落", "雨与卡布奇诺", ": )", "匿名同学", "匿名同学", "匿名同学", "安逸沦也"),
             bundled.entries.map { it.name },
         )
-        assertEquals(listOf(10.0, 10.0, 10.0, 5.0, 4.0, 1.0), bundled.entries.map { it.amount })
+        assertEquals(listOf(10.0, 10.0, 10.0, 10.0, 5.0, 5.0, 4.0, 1.0), bundled.entries.map { it.amount })
     }
 }

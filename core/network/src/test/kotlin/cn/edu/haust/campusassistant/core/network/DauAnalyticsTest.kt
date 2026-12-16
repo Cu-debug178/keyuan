@@ -137,14 +137,14 @@ class DauAnalyticsTest {
         assertEquals(1, sent.get())
     }
 
-    @Test fun sameEventDeduplicatesForThreeSecondsWithoutAffectingOtherFeatures() = runBlocking {
+    @Test fun sameEventDeduplicatesOncePerDayPerFeatureAcrossSession() = runBlocking {
         val f = Fixture()
         f.consent.setEnabled(true)
         assertTrue(f.reporter.track(AppEventName.HK_PREVIEW))
-        f.now = 2_999L
+        f.now = 5_000L
         assertFalse(f.reporter.track(AppEventName.HK_PREVIEW))
         assertTrue(f.reporter.track(AppEventName.OPEN_FASTCODE))
-        f.now = 3_000L
+        f.today = "2026-12-16"
         assertTrue(f.reporter.track(AppEventName.HK_PREVIEW))
         assertEquals(3, f.calls.size)
     }

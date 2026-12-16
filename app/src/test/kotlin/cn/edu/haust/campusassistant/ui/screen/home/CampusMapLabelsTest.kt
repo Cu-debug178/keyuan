@@ -51,6 +51,7 @@ class CampusMapLabelsTest {
         assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("10号楼"))
         assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("南九音乐厅"))
         assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("中国轴承陈列馆"))
+        assertTrue(CampusMapLabels.KEY_LANDMARK_NAMES.contains("南院食堂（南苑餐厅）"))
         assertEquals(16.2, CampusMapLabels.DETAIL_ZOOM, 0.0001)
     }
 

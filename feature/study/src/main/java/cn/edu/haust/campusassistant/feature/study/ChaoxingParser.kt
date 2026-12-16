@@ -11,6 +11,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import java.net.URLEncoder
 import java.text.Normalizer
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 data class ChaoxingPageResult<T>(
@@ -110,6 +111,7 @@ object ChaoxingParser {
         works: List<ChaoxingWork>,
         exams: List<ChaoxingExam>,
         ignoredCourses: Collection<String> = emptySet(),
+        now: Long = System.currentTimeMillis(),
     ): List<ChaoxingTodo> {
         val ignored = ignoredCourses.map(::normalizeCourseName).filter { it.isNotEmpty() }
         fun isIgnored(course: String): Boolean {
@@ -135,9 +137,21 @@ object ChaoxingParser {
                 )
             }
         val examTodos = exams
-            .filter { !it.finished && !it.expired && !isIgnored(it.course) }
+            .filter { !it.finished && !ChaoxingRules.isExamExpired(it, now) && !isIgnored(it.course) }
             .map { e ->
-                val mins = parseLeftTimeMinutes(e.timeLeft)
+                var mins = parseLeftTimeMinutes(e.timeLeft)
+                if (mins == null) {
+                    val window = ChaoxingRules.parseExamWindow(e.timeLeft)
+                    if (window != null) {
+                        mins = if (now < window.startMs) {
+                            ceil((window.startMs - now) / 60_000.0).toInt().coerceAtLeast(1)
+                        } else if (window.endMs != null) {
+                            ceil((window.endMs - now) / 60_000.0).toInt().coerceAtLeast(0)
+                        } else {
+                            null
+                        }
+                    }
+                }
                 ChaoxingTodo(
                     key = examKey(e),
                     kind = "exam",
@@ -164,7 +178,7 @@ object ChaoxingParser {
         val rows = list?.children()?.filter { row ->
             row.hasAttr("data") || row.hasAttr("data-url") ||
                 row.selectFirst("[role=option], .ks_state") != null ||
-                (norm(row.text()).isNotEmpty() && !row.hasClass("loading") && !row.hasClass("loadmore") && !row.hasClass("placeholder") && !row.hasClass("empty"))
+                (norm(row.text()).isNotEmpty() && !row.hasClass("loading") && !row.hasClass("loadmore") && !row.hasClass("placeholder") && !row.hasClass("empty") && !row.hasClass("no-data") && !row.hasClass("nodata") && !row.hasClass("zw_box") && !row.hasClass("empty-box"))
         }.orEmpty()
         val items = mutableListOf<ChaoxingWork>()
 
@@ -217,13 +231,13 @@ object ChaoxingParser {
         val body = norm(doc.body()?.text())
         val hasPwd = doc.selectFirst("input[type=password]") != null
         val login = LOGIN_BODY_RE.containsMatchIn(body) || (doc.title().contains("登录") && hasPwd) || isLoginUrl(url)
-        val empty = Regex("(?:暂无|没有)(?:相关|未完成|任何)?考试|暂无数据").containsMatchIn(body)
+        val empty = Regex("(?:暂无|没有|无)(?:相关|未完成|进行中|任何)?(?:考试|记录)|暂无数据|空空如也|当前无考试").containsMatchIn(body)
         val lists = doc.select("ul.ks_list")
         val list = lists.firstOrNull { it.selectFirst("li[data], li[data-url], [role=option], .ks_state") != null } ?: lists.firstOrNull()
         val rows = list?.children()?.filter { row ->
             row.hasAttr("data") || row.hasAttr("data-url") ||
                 row.selectFirst("[role=option], .ks_state") != null ||
-                (norm(row.text()).isNotEmpty() && !row.hasClass("loading") && !row.hasClass("loadmore") && !row.hasClass("placeholder") && !row.hasClass("empty"))
+                (norm(row.text()).isNotEmpty() && !row.hasClass("loading") && !row.hasClass("loadmore") && !row.hasClass("placeholder") && !row.hasClass("empty") && !row.hasClass("no-data") && !row.hasClass("nodata") && !row.hasClass("zw_box") && !row.hasClass("empty-box"))
         }.orEmpty()
         val items = mutableListOf<ChaoxingExam>()
 
@@ -261,7 +275,7 @@ object ChaoxingParser {
                 ),
             )
         }
-        val recognized = if (rows.isNotEmpty()) items.size == rows.size else empty
+        val recognized = if (rows.isNotEmpty()) items.size == rows.size else (empty || list != null)
         return ChaoxingPageResult(loginRequired = login, recognized = recognized, items = items)
     }
 
@@ -277,14 +291,19 @@ object ChaoxingParser {
         val body = norm(doc.body()?.text())
         val hasPwd = doc.selectFirst("input[type=password]") != null
         val login = LOGIN_BODY_RE.containsMatchIn(body) || (doc.title().contains("登录") && hasPwd) || isLoginUrl(url)
-        val empty = Regex("(?:暂无|没有)(?:相关|未完成|任何)?考试|暂无数据").containsMatchIn(body)
+        val empty = Regex("(?:暂无|没有|无)(?:相关|未完成|进行中|任何)?(?:考试|记录)|暂无数据|空空如也|当前无考试").containsMatchIn(body)
         val baseUrl = url.toHttpUrlOrNull() ?: EXAM_TABLE_URL.toHttpUrlOrNull()
-        val rows = doc.select("table.dataTable tr.dataTr")
+        val table = doc.selectFirst("table.dataTable")
+        val rawRows = table?.select("tr.dataTr").orEmpty()
+        val rows = rawRows.filterNot { row ->
+            val cells = row.select("td")
+            cells.size == 1 && Regex("(?:暂无|没有|无)(?:相关|未完成|任何)?(?:考试|数据|记录)").containsMatchIn(norm(row.text()))
+        }
         val items = mutableListOf<ChaoxingExam>()
 
         for (row in rows) {
             val cells = row.select("td")
-            if (cells.size != 9) continue
+            if (cells.size < 6) continue
             val title = norm(cells[1].text())
             if (title.isBlank()) continue
             val examStatus = norm(cells[4].text())
@@ -334,7 +353,7 @@ object ChaoxingParser {
                 ),
             )
         }
-        val recognized = if (rows.isNotEmpty()) items.size == rows.size else empty
+        val recognized = if (rows.isNotEmpty()) items.size == rows.size else (empty || table != null)
         return ChaoxingPageResult(loginRequired = login, recognized = recognized, items = items)
     }
 

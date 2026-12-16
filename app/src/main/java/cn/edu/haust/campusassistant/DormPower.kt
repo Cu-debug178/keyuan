@@ -20,6 +20,9 @@ internal const val DORM_ORIGIN = "https://cwpay.haust.edu.cn"
 private const val DORM_REFERER = DORM_ORIGIN + "/xysf/aAppPage/index.aspx?type=3"
 private const val DORM_BINDING_KEY = "dorm_power_room"
 private const val DORM_READING_CACHE = "school:dorm_power"
+private const val DORM_OPTIONS_CACHE = "dorm:options_cache_v1"
+internal const val DORM_OPTIONS_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000L
+private const val DORM_OPTIONS_CACHE_MAX_ENTRIES = 32
 
 data class RoomOption(val id: String, val name: String)
 data class PowerRoom(val area: RoomOption, val building: RoomOption, val room: RoomOption) {
@@ -80,6 +83,106 @@ internal object DormPowerFormat {
     }
 }
 
+internal class DormOptionsStore(private val snapshots: Snapshots) {
+    private data class CachedDormOptions(val at: Long, val options: List<RoomOption>)
+    private val lock = Any()
+    private val mem = LinkedHashMap<String, CachedDormOptions>()
+
+    fun cacheKey(key: String, areaId: String, buildingId: String): String = when (key) {
+        "area" -> "areas"
+        "build" -> "buildings:$areaId"
+        else -> "rooms:$areaId:$buildingId"
+    }
+
+    fun read(cacheKey: String, now: Long): List<RoomOption>? = synchronized(lock) {
+        mem[cacheKey]?.let { entry ->
+            if (now - entry.at in 0L until DORM_OPTIONS_CACHE_TTL_MS && entry.options.isNotEmpty()) {
+                return@synchronized entry.options
+            }
+        }
+        val raw = snapshots.load(DORM_OPTIONS_CACHE) ?: return@synchronized null
+        val obj = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return@synchronized null
+        val entryObj = obj[cacheKey] as? JsonObject ?: return@synchronized null
+        val at = entryObj["at"]?.jsonPrimitive?.longOrNull ?: return@synchronized null
+        if (now - at !in 0L until DORM_OPTIONS_CACHE_TTL_MS) return@synchronized null
+        val opts = (entryObj["options"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val id = o.str("id")
+            val name = o.str("name").trim()
+            if (DormPowerFormat.validId(id) && name.isNotBlank()) RoomOption(id, name) else null
+        }
+        if (opts.isEmpty()) return@synchronized null
+        mem[cacheKey] = CachedDormOptions(at, opts)
+        opts
+    }
+
+    fun write(cacheKey: String, options: List<RoomOption>, now: Long) {
+        if (options.isEmpty()) return
+        synchronized(lock) {
+            mem[cacheKey] = CachedDormOptions(now, options)
+            val prev = snapshots.load(DORM_OPTIONS_CACHE)?.let { raw ->
+                runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+            }
+            val map = LinkedHashMap<String, CachedDormOptions>()
+            prev?.forEach { (k, v) ->
+                val entryObj = v as? JsonObject ?: return@forEach
+                val at = entryObj["at"]?.jsonPrimitive?.longOrNull ?: return@forEach
+                val opts = (entryObj["options"] as? JsonArray).orEmpty().mapNotNull { el ->
+                    val o = el as? JsonObject ?: return@mapNotNull null
+                    val id = o.str("id")
+                    val name = o.str("name").trim()
+                    if (id.isNotBlank() && name.isNotBlank()) RoomOption(id, name) else null
+                }
+                if (opts.isNotEmpty()) map[k] = CachedDormOptions(at, opts)
+            }
+            map[cacheKey] = CachedDormOptions(now, options)
+            if (map.size > DORM_OPTIONS_CACHE_MAX_ENTRIES) {
+                map.entries.sortedBy { it.value.at }
+                    .take(map.size - DORM_OPTIONS_CACHE_MAX_ENTRIES)
+                    .forEach { old ->
+                        map.remove(old.key)
+                        mem.remove(old.key)
+                    }
+            }
+            val encoded = buildJsonObject {
+                map.forEach { (k, entry) ->
+                    putJsonObject(k) {
+                        put("at", entry.at)
+                        putJsonArray("options") {
+                            entry.options.forEach { opt ->
+                                add(buildJsonObject { put("id", opt.id); put("name", opt.name) })
+                            }
+                        }
+                    }
+                }
+            }.toString()
+            snapshots.save(DORM_OPTIONS_CACHE, encoded)
+        }
+    }
+
+    suspend fun getOrFetch(
+        key: String,
+        areaId: String,
+        buildingId: String,
+        force: Boolean,
+        now: Long,
+        fetchRemote: suspend () -> List<RoomOption>,
+    ): List<RoomOption> {
+        val k = cacheKey(key, areaId, buildingId)
+        if (!force) {
+            read(k, now)?.let { return it }
+        }
+        val parsed = fetchRemote()
+        write(k, parsed, now)
+        return parsed
+    }
+
+    fun clear() {
+        synchronized(lock) { mem.clear() }
+        snapshots.remove(DORM_OPTIONS_CACHE)
+    }
+}
+
 class DormPowerRepository(
     private val http: CampusHttpClient,
     private val vault: Vault,
@@ -91,6 +194,7 @@ class DormPowerRepository(
     private val _state = MutableStateFlow(DormPowerState())
     val state = _state.asStateFlow()
     private var csrf = ""
+    private val optionsStore = DormOptionsStore(snapshots)
 
     suspend fun restore() = withContext(Dispatchers.IO) {
         val room = vault.read(DORM_BINDING_KEY)?.let(::decodeRoom) ?: return@withContext
@@ -103,15 +207,26 @@ class DormPowerRepository(
         if (_state.value.room == null) _state.value = DormPowerState(room, cached)
     }
 
-    suspend fun list(key: String, areaId: String = "-1", buildingId: String = "-1"): List<RoomOption> = withContext(Dispatchers.IO) {
+    suspend fun list(
+        key: String,
+        areaId: String = "-1",
+        buildingId: String = "-1",
+        force: Boolean = false,
+        now: Long = System.currentTimeMillis(),
+    ): List<RoomOption> = withContext(Dispatchers.IO) {
         require(key in setOf("area", "build", "room"))
         require(listOf(areaId, buildingId).all { it == "-1" || DormPowerFormat.validId(it) })
-        val json = buildJsonObject {
-            put("key", key)
-            put("option", selection(areaId, buildingId, "-1"))
+        optionsStore.getOrFetch(key, areaId, buildingId, force, now) {
+            val json = buildJsonObject {
+                put("key", key)
+                put("option", selection(areaId, buildingId, "-1"))
+            }
+            DormPowerFormat.options(post("/xysf/api/user/ElecRoom/GetOption", json))
         }
-        DormPowerFormat.options(post("/xysf/api/user/ElecRoom/GetOption", json))
     }
+
+    /** 首次未绑定宿舍时后台静默预热校区列表（v0.3.6）。 */
+    suspend fun prewarmAreas() = runCatching { list("area", force = false) }
 
     suspend fun bind(room: PowerRoom) = withContext(Dispatchers.IO) {
         require(listOf(room.area, room.building, room.room).all { DormPowerFormat.validId(it.id) && it.name.isNotBlank() })
@@ -134,6 +249,7 @@ class DormPowerRepository(
 
     suspend fun clearCache() = withContext(Dispatchers.IO) {
         transport.withLock { csrf = "" }
+        optionsStore.clear()
         snapshots.remove(DORM_READING_CACHE)
         val room = _state.value.room
         _state.value = if (room != null) DormPowerState(room = room) else DormPowerState()
