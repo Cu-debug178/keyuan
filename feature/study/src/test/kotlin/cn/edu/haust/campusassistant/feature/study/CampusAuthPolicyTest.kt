@@ -32,4 +32,28 @@ class CampusAuthPolicyTest {
         assertTrue(CampusLoginMemory.mayRecover("1000", 301000L))
         assertFalse(CampusLoginMemory.mayRecover("blocked", Long.MAX_VALUE))
     }
+
+    @Test fun upgradeChaoxingHttpUpgradesOnlyCleartextChaoxingHosts() {
+        assertEquals("https://i.chaoxing.com/base?a=1", upgradeChaoxingHttp("http://i.chaoxing.com/base?a=1"))
+        assertEquals("https://chaoxing.com/login", upgradeChaoxingHttp("http://chaoxing.com/login"))
+        assertNull(upgradeChaoxingHttp("https://i.chaoxing.com/base"))
+        assertNull(upgradeChaoxingHttp("http://evil.chaoxing.com.attacker.net/x"))
+        assertNull(upgradeChaoxingHttp("http://www.xueyinonline.com/x"))
+        assertNull(upgradeChaoxingHttp(""))
+    }
+
+    @Test fun decodeDataUrlBytesAcceptsValidBase64ImageOnly() {
+        val raw = CampusAuthPolicy.decodeDataUrlBytes("data:image/png;base64,aGVsbG8=")
+        assertNotNull(raw)
+        assertEquals("hello", raw!!.decodeToString())
+        assertNull(CampusAuthPolicy.decodeDataUrlBytes("https://cas.haust.edu.cn/captcha.jpg"))
+        assertNull(CampusAuthPolicy.decodeDataUrlBytes("data:text/plain;base64,aGVsbG8="))
+    }
+
+    @Test fun resolveDaySwipeDeltaRequiresThresholdAndHorizontalDominance() {
+        assertEquals(1, resolveDaySwipeDelta(dx = -80f, dy = 20f, thresholdPx = 60f))
+        assertEquals(-1, resolveDaySwipeDelta(dx = 80f, dy = -20f, thresholdPx = 60f))
+        assertEquals(0, resolveDaySwipeDelta(dx = 80f, dy = 70f, thresholdPx = 60f))
+        assertEquals(0, resolveDaySwipeDelta(dx = 45f, dy = 0f, thresholdPx = 60f))
+    }
 }

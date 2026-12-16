@@ -52,6 +52,7 @@ data class NoticesUiState(
     /** N-07：认证失败的来源 id 列表。 */
     val authFailedSources: List<String> = emptyList(),
     val failedSources: List<String> = emptyList(),
+    val stale: Boolean = false,
     val lastSyncedAt: Long = 0L,
     /** N-01：正文图片远程拉取器（由 app 层注入 CampusHttpClient；测试可为 null）。 */
     val imageFetcher: suspend (String, String?) -> ByteArray? = { _, _ -> null },
@@ -106,7 +107,12 @@ class NoticeRepository(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                _state.update { it.copy(error = "暂时无法刷新校园通知，请检查网络连接") }
+                _state.update {
+                    it.copy(
+                        stale = it.items.isNotEmpty(),
+                        error = "暂时无法刷新校园通知，请检查网络连接",
+                    )
+                }
             } finally {
                 _state.update { it.copy(busy = false) }
             }
@@ -194,6 +200,7 @@ class NoticeRepository(
                 portalAuthRequired = portalAuth,
                 authFailedSources = authFailed.distinct(),
                 failedSources = failed,
+                stale = latest.isNotEmpty() && (succeeded == 0 || failed.isNotEmpty() || anyAuth),
                 lastSyncedAt = if (succeeded > 0) System.currentTimeMillis() else it.lastSyncedAt,
             )
         }

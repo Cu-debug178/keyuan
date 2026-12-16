@@ -160,6 +160,11 @@ class CardRepository(
         }
     }
 
+    suspend fun clearCache() = withContext(Dispatchers.IO) {
+        snapshots.remove(KEY_CARD)
+        _state.value = CardUiState()
+    }
+
     private fun encode(info: CardInfo): String =
         """{"balance":${info.balance?.let { "\"$it\"" } ?: "null"},"fetchedAt":${info.fetchedAt}}"""
 

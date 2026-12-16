@@ -973,19 +973,27 @@ fun ScheduleTabContent(
                         modifier = Modifier
                             .fillMaxWidth()
                             .pointerInput(selectedDay, selectedWeek) {
-                                var total = 0f
+                                var totalX = 0f
+                                var totalY = 0f
                                 detectHorizontalDragGestures(
-                                    onDragStart = { total = 0f },
+                                    onDragStart = {
+                                        totalX = 0f
+                                        totalY = 0f
+                                    },
                                     onDragEnd = {
-                                        if (abs(total) >= threshold) {
-                                            val next = (selectedDay + if (total < 0) 1 else -1).coerceIn(1, 7)
+                                        val delta = resolveDaySwipeDelta(totalX, totalY, threshold)
+                                        if (delta != 0) {
+                                            val next = (selectedDay + delta).coerceIn(1, 7)
                                             if (next != selectedDay) {
                                                 haptics.light()
                                                 selectedDay = next
                                             }
                                         }
                                     },
-                                    onHorizontalDrag = { _, dragAmount -> total += dragAmount },
+                                    onHorizontalDrag = { change, dragAmount ->
+                                        totalX += dragAmount
+                                        totalY += abs(change.position.y - change.previousPosition.y)
+                                    },
                                 )
                             },
                     ) {
@@ -3090,7 +3098,6 @@ private fun ChaoxingTabContent(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var webRequest by remember { mutableStateOf<ChaoxingWebPayload?>(null) }
-    var materialCourse by remember { mutableStateOf<ChaoxingCourse?>(null) }
 
     DashboardPanel(
         state = state,
@@ -3113,12 +3120,7 @@ private fun ChaoxingTabContent(
                     ).show()
                 }
                 else -> {
-                    val selected = if (downloadSubDir.isNullOrBlank()) null else
-                        (state.chaoxing.courses + state.chaoxingExtraCourses).firstOrNull {
-                            ChaoxingParser.courseMaterialsUrl(it) == url
-                        }
-                    if (selected != null) materialCourse = selected
-                    else webRequest = ChaoxingWebPayload(url, title.ifBlank { "学习通任务" }, downloadSubDir)
+                    webRequest = ChaoxingWebPayload(url, title.ifBlank { "学习通任务" }, downloadSubDir)
                 }
             }
         },
@@ -3167,12 +3169,6 @@ private fun ChaoxingTabContent(
         onLoadActivities = { force -> if (!demo) scope.launch { repository.refreshChaoxingActivities(force) } },
         onLoadProgress = { force -> if (!demo) scope.launch { repository.refreshChaoxingProgress(force) } },
     )
-
-    materialCourse?.let { course ->
-        CourseMaterialsDialog(course, repository, onLogin = { materialCourse = null; onLogin() },
-            onOpenOfficialPage = { webRequest = ChaoxingWebPayload(it, course.courseName, course.courseName) },
-            onDismiss = { materialCourse = null })
-    }
 
     webRequest?.let { payload ->
         ChaoxingWebViewDialog(
@@ -3229,4 +3225,13 @@ private fun AuthBannerCard(
             TextButton(onClick = onAction) { Text(buttonLabel) }
         }
     }
+}
+
+/**
+ * 课表日视图横滑判别（对齐 `Schedule.tsx`：超过位移阈值且横向主导 `|dx| >= 1.5 * |dy|` 才切天）。
+ */
+internal fun resolveDaySwipeDelta(dx: Float, dy: Float, thresholdPx: Float): Int {
+    if (abs(dx) < thresholdPx) return 0
+    if (abs(dx) < abs(dy) * 1.5f) return 0
+    return if (dx < 0f) 1 else -1
 }

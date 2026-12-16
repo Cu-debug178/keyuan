@@ -82,7 +82,6 @@ import cn.edu.haust.campusassistant.core.design.component.CCGlassIconButton
 import cn.edu.haust.campusassistant.core.design.component.CCModal
 import cn.edu.haust.campusassistant.core.design.component.CCPageHeader
 import cn.edu.haust.campusassistant.core.design.component.CCPrimaryButton
-import cn.edu.haust.campusassistant.core.design.component.CCPullToRefresh
 import cn.edu.haust.campusassistant.core.design.component.CCSecondaryButton
 import cn.edu.haust.campusassistant.core.design.component.CCShimmerBox
 import cn.edu.haust.campusassistant.core.design.component.SolidCard
@@ -400,57 +399,41 @@ fun NoticesContent(
             channels.forEach { (id, label, isCollege) ->
                 val selected = filter == id
                 val bg by animateColorAsState(
-                    targetValue = if (selected) CCThemeColor.iris else CCThemeColor.card,
+                    targetValue = if (selected) CCThemeColor.irisTint else Color.Transparent,
                     animationSpec = tween(CCMotion.duration(160, reduced)),
                     label = "notice-ch-bg",
                 )
                 val fg by animateColorAsState(
-                    targetValue = when {
-                        selected && dark -> CCDarkColor.BrandInk
-                        selected -> Color.White
-                        else -> grey
-                    },
+                    targetValue = if (selected) CCThemeColor.iris else grey,
                     animationSpec = tween(CCMotion.duration(160, reduced)),
                     label = "notice-ch-fg",
-                )
-                val border by animateColorAsState(
-                    targetValue = if (selected) CCThemeColor.iris else CCThemeColor.hairline,
-                    animationSpec = tween(CCMotion.duration(160, reduced)),
-                    label = "notice-ch-border",
                 )
                 val pillShape = RoundedCornerShape(CCRadius.Full)
                 Row(
                     modifier = Modifier
-                        .height(34.dp)
+                        .height(36.dp)
                         .clip(pillShape)
                         .background(bg, pillShape)
-                        .border(1.dp, border, pillShape)
                         .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
                             haptics.light()
                             filter = id
                         }
-                        .padding(horizontal = 13.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     if (isCollege) {
                         Box(
                             modifier = Modifier
                                 .size(5.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    when {
-                                        selected && dark -> CCDarkColor.BrandInk
-                                        selected -> Color.White
-                                        else -> CCThemeColor.iris
-                                    },
-                                ),
+                                .background(CCThemeColor.iris),
                         )
                     }
                     Text(
                         text = label,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.SemiBold,
                         color = fg,
                         maxLines = 1,
                     )
@@ -458,8 +441,8 @@ fun NoticesContent(
             }
         }
 
-        // N-07：认证过期横幅（portal 与其它来源分开说明）
-        if (state.error != null) {
+        // N-07：认证过期与离线缓存横幅（Subs.tsx:182-193）
+        if (!state.busy && (state.authRequired || state.portalAuthRequired)) {
             Surface(
                 color = CCThemeColor.chargingBg,
                 shape = RoundedCornerShape(CCRadius.Tile),
@@ -473,41 +456,47 @@ fun NoticesContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = state.error.orEmpty(),
+                        text = "校园网认证已过期，当前显示离线缓存；已缓存正文仍可直接阅读",
                         color = CCThemeColor.chargingText,
                         fontSize = 12.5.sp,
                         modifier = Modifier.weight(1f),
                     )
-                    if (state.authRequired) {
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(CCRadius.Full))
-                                .background(CCThemeColor.chargingText.copy(alpha = 0.14f))
-                                .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
-                                    haptics.light()
-                                    onRequestSchoolLogin()
-                                }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Text("去登录", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CCThemeColor.chargingText)
-                        }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .background(CCThemeColor.chargingText.copy(alpha = 0.14f))
+                            .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                                haptics.light()
+                                onRequestSchoolLogin()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text("去登录", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CCThemeColor.chargingText)
                     }
                 }
             }
+        } else if (!state.busy && (state.stale || state.error != null)) {
+            SolidCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = CCSpace.Side, vertical = 4.dp),
+            ) {
+                Text(
+                    text = if (state.stale) "当前显示的是本地离线缓存，刚才刷新失败。" else state.error.orEmpty(),
+                    color = grey,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
         }
 
-        CCPullToRefresh(
-            refreshing = state.busy,
-            onRefresh = onRefresh,
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxSize(),
-            ) {
                 if (filtered.isEmpty() && !state.busy) {
                     item {
                         SolidCard(modifier = Modifier.fillMaxWidth()) {
@@ -637,7 +626,6 @@ fun NoticesContent(
                     )
                 }
             }
-        }
     }
 
     if (showCollegePicker) {
@@ -667,24 +655,32 @@ fun NoticesContent(
     }
 }
 
-@Composable
-private fun noticeSourceStyle(item: NoticeItem): Triple<String, Color, Color> {
-    val college = NoticeRegistry.getById(item.source)
-    val coreLabel = when (item.source) {
+internal fun resolveNoticeSourceStyle(
+    source: String,
+    sourceName: String,
+    dark: Boolean,
+): Triple<String, Color, Color> {
+    val college = NoticeRegistry.getById(source)
+    val coreLabel = when (source) {
         "jwc" -> "教务处"
         "school" -> "全校通知"
         "news" -> "校园新闻"
         else -> null
     }
-    val sourceName = item.sourceName.trim().ifBlank { college?.shortName ?: coreLabel ?: item.source }
+    val label = sourceName.trim().ifBlank { college?.shortName ?: coreLabel ?: source }
     val (bg, fg) = when {
-        college != null -> CCThemeColor.hueTealTint to CCThemeColor.hueTeal
-        item.source == "school" -> CCThemeColor.roseTintSoft to CCThemeColor.roseInk
-        item.source == "news" -> CCThemeColor.hueBlueTint to CCThemeColor.hueBlue
-        else -> CCThemeColor.irisTint to CCThemeColor.iris
+        college != null -> if (dark) Color(0xFF30273D) to Color(0xFFCCB6E5) else Color(0xFFF1EDF7) to Color(0xFF654989)
+        source == "jwc" -> if (dark) Color(0xFF242E48) to Color(0xFFB3C2ED) else Color(0xFFEDF0FA) to Color(0xFF374982)
+        source == "school" -> if (dark) Color(0xFF203732) to Color(0xFFA4CFC3) else Color(0xFFE9F3EF) to Color(0xFF2D6457)
+        source == "news" -> if (dark) Color(0xFF362D21) to Color(0xFFE1C49C) else Color(0xFFF7F0E5) to Color(0xFF77562C)
+        else -> if (dark) CCDarkColor.Chip to CCDarkColor.Grey else CCColor.Chip to CCColor.Grey
     }
-    return Triple(sourceName, bg, fg)
+    return Triple(label, bg, fg)
 }
+
+@Composable
+private fun noticeSourceStyle(item: NoticeItem): Triple<String, Color, Color> =
+    resolveNoticeSourceStyle(item.source, item.sourceName, LocalIsDark.current)
 
 /** N-13：一条通知行（`.notice-item-row`，置于同一分组卡内）。 */
 @Composable
@@ -1147,48 +1143,11 @@ fun NoticeDetailDialog(
     val targetUrl = body?.sourceUrl?.takeIf { it.isNotBlank() } ?: item.url
 
     CCModal(
-        title = null,
-        showCloseButton = false,
+        title = "通知正文",
+        showCloseButton = true,
         onClose = onDismiss,
         maxHeightFraction = 0.90f,
-    ) { requestDismiss ->
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = sourceName,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = badgeFg,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(CCRadius.Full))
-                    .background(badgeBg)
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (targetUrl.isNotBlank()) {
-                    CCGlassIconButton(
-                        icon = CCIcons.External,
-                        contentDescription = "打开原文",
-                        onClick = {
-                            haptics.light()
-                            openNoticeOriginal(context, item, targetUrl)
-                        },
-                    )
-                }
-                CCGlassIconButton(
-                    icon = CCIcons.Close,
-                    contentDescription = "关闭",
-                    onClick = {
-                        haptics.light()
-                        requestDismiss()
-                    },
-                )
-            }
-        }
-        Spacer(Modifier.height(10.dp))
+    ) { _ ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1197,17 +1156,25 @@ fun NoticeDetailDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
+                text = sourceName,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = badgeFg,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(CCRadius.Full))
+                    .background(badgeBg)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+            Text(
                 text = body?.title?.ifBlank { item.title } ?: item.title,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = ink,
                 lineHeight = 28.sp,
             )
+            val dateText = body?.date?.ifBlank { item.date } ?: item.date
             Text(
-                text = listOf(item.sourceName, item.dept, body?.date?.ifBlank { item.date } ?: item.date)
-                    .distinct()
-                    .filter(String::isNotBlank)
-                    .joinToString(" · "),
+                text = if (dateText.isNotBlank()) "$dateText · 已读" else "已读",
                 fontSize = 13.sp,
                 color = grey,
             )
@@ -1302,10 +1269,10 @@ fun NoticeDetailDialog(
                 }
             }
         }
-        if (targetUrl.isNotBlank()) {
+        if (failure == null && targetUrl.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
             CCPrimaryButton(
-                text = "打开原文网页",
+                text = if (shouldOpenNoticeInApp(item, targetUrl)) "在应用内打开原文" else "打开原文",
                 onClick = {
                     haptics.light()
                     openNoticeOriginal(context, item, targetUrl)
@@ -1497,10 +1464,6 @@ private fun NoticeImage(
                 ZoomableNoticeImageDialog(
                     bitmap = bitmap!!,
                     alt = alt,
-                    onSave = {
-                        if (media.needsWritePermission(context)) requestSave.launch(media.LEGACY_STORAGE_PERMISSION)
-                        else saveImage()
-                    },
                     onDismiss = { lightboxOpen = false },
                 )
             }
@@ -1512,7 +1475,6 @@ private fun NoticeImage(
 private fun ZoomableNoticeImageDialog(
     bitmap: android.graphics.Bitmap,
     alt: String,
-    onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val haptics = LocalHaptics.current
@@ -1529,39 +1491,43 @@ private fun ZoomableNoticeImageDialog(
                 .fillMaxSize()
                 .background(Color(0xEB07080D))
                 .pointerInput(Unit) {
-                    detectTransformGestures { _, pan, zoom, _ ->
-                        val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                        scale = nextScale
-                        if (nextScale > 1f) {
-                            offsetX += pan.x
-                            offsetY += pan.y
-                        } else {
-                            offsetX = 0f
-                            offsetY = 0f
-                        }
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            if (scale > 1.2f) {
-                                scale = 1f
-                                offsetX = 0f
-                                offsetY = 0f
-                            } else {
-                                scale = 2.5f
-                            }
-                        },
-                        onTap = { onDismiss() },
-                    )
+                    detectTapGestures(onTap = { onDismiss() })
                 },
+            contentAlignment = Alignment.Center,
         ) {
             androidx.compose.foundation.Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = alt,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                            scale = nextScale
+                            if (nextScale > 1f) {
+                                offsetX += pan.x
+                                offsetY += pan.y
+                            } else {
+                                offsetX = 0f
+                                offsetY = 0f
+                            }
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (scale > 1.1f) {
+                                    scale = 1f
+                                    offsetX = 0f
+                                    offsetY = 0f
+                                } else {
+                                    scale = 2.2f
+                                }
+                            },
+                            onTap = { /* 点击图片本体不关闭灯箱，仅点背景空白处关闭（App.tsx:293-296,397） */ },
+                        )
+                    }
                     .graphicsLayer {
                         scaleX = scale
                         scaleY = scale
@@ -1575,34 +1541,38 @@ private fun ZoomableNoticeImageDialog(
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(Color(0x80181922))
-                        .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
-                            haptics.light()
-                            onSave()
-                        }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                ) {
-                    Text("保存图片", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-                }
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color(0x80181922))
+                        .background(Color(0x24FFFFFF))
+                        .border(1.dp, Color(0x38FFFFFF), CircleShape)
                         .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE) {
                             haptics.light()
                             onDismiss()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(CCIcons.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(CCIcons.Close, contentDescription = "关闭预览", tint = Color.White, modifier = Modifier.size(18.dp))
                 }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(bottom = 16.dp)
+                    .clip(RoundedCornerShape(CCRadius.Full))
+                    .background(Color(0x1FFFFFFF))
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            ) {
+                Text(
+                    text = "双指捏合或双击放大 · 点击空白处关闭",
+                    fontSize = 12.sp,
+                    color = Color(0xD9FFFFFF),
+                )
             }
         }
     }

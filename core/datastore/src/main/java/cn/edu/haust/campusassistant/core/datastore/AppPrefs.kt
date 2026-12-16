@@ -61,6 +61,8 @@ data class UserPreferences(
     val chaoxingExamSafeMode: Boolean = false,
     /** 学习通资料下载历史（`chaoxing.ts:211-280`，最多 50 条）。 */
     val chaoxingDownloadHistory: List<ChaoxingDownloadRecord> = emptyList(),
+    /** 学习通最近一次登录账号（仅账号/手机号，不含密码，`chaoxing-auth.ts:9-19`）。 */
+    val chaoxingLastAccount: String = "",
     val weekAnchorWeek: Int = 0,
     val weekAnchorMonday: String = "",
     /** 课表周末显示偏好（参考端 `haust:schedule_weekends_v1`：`auto` / `7` / `5`）。 */
@@ -126,6 +128,7 @@ class AppPrefs internal constructor(
             chaoxingHideNonTaskActivities = p[K_CX_HIDE_NON_TASK] ?: true,
             chaoxingExamSafeMode = p[K_CX_EXAM_SAFE] ?: false,
             chaoxingDownloadHistory = decodeChaoxingDownloadHistory(p[K_CX_DOWNLOAD_HISTORY]),
+            chaoxingLastAccount = p[K_CX_LAST_ACCOUNT].orEmpty(),
             weekAnchorWeek = p[K_ANCHOR_WEEK]?.toIntOrNull() ?: 0,
             weekAnchorMonday = p[K_ANCHOR_MONDAY].orEmpty(),
             scheduleWeekendPref = when (p[K_SCHEDULE_WEEKEND]) {
@@ -348,6 +351,12 @@ class AppPrefs internal constructor(
         store.edit { it[K_RELEASE_WELCOME_SEEN] = version }
     }
 
+    suspend fun setChaoxingLastAccount(account: String) {
+        val clean = sanitizeChaoxingAccount(account)
+        if (clean.isEmpty()) return
+        store.edit { it[K_CX_LAST_ACCOUNT] = clean }
+    }
+
     /** 清空本机业务偏好（「清除登录凭据」会调用；保留引导完成标记与主题）。 */
     suspend fun clearBusinessPrefs() {
         store.edit {
@@ -381,6 +390,7 @@ class AppPrefs internal constructor(
         val K_CX_HIDE_NON_TASK = booleanPreferencesKey("chaoxing_hide_non_task_activities")
         val K_CX_EXAM_SAFE = booleanPreferencesKey("chaoxing_exam_safe_mode")
         val K_CX_DOWNLOAD_HISTORY = stringPreferencesKey("chaoxing_download_history")
+        val K_CX_LAST_ACCOUNT = stringPreferencesKey("haust:chaoxing_last_account_v1")
         val K_ANCHOR_WEEK = stringPreferencesKey("week_anchor_week")
         val K_ANCHOR_MONDAY = stringPreferencesKey("week_anchor_monday")
         val K_SCHEDULE_WEEKEND = stringPreferencesKey("schedule_weekend_pref")
@@ -394,3 +404,5 @@ class AppPrefs internal constructor(
         val K_POWER_TAB = stringPreferencesKey("haust_power_tab")
     }
 }
+
+fun sanitizeChaoxingAccount(raw: String): String = raw.trim().take(64)

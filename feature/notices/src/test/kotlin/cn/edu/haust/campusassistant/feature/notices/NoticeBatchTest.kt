@@ -1,8 +1,14 @@
 package cn.edu.haust.campusassistant.feature.notices
 
+import androidx.compose.ui.graphics.toArgb
+import cn.edu.haust.campusassistant.core.database.Snapshots
+import cn.edu.haust.campusassistant.core.network.CampusCookieJar
+import cn.edu.haust.campusassistant.core.network.CampusHttpClient
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -360,5 +366,39 @@ class NoticeBatchTest {
         // fetchNoticeImage 是 suspend；这里只验证协议/域判定的纯逻辑常量存在
         assertNotNull(NoticeRepository.MAX_NOTICE_IMAGE_BYTES)
         assertTrue(NoticeRepository.MAX_NOTICE_IMAGE_BYTES in 1..10_000_000)
+    }
+
+    @Test
+    fun `notice source badges match light and dark tokens`() {
+        assertEquals(0xFFEDF0FA.toInt() to 0xFF374982.toInt(), resolveNoticeSourceStyle("jwc", "", dark = false).let { it.second.toArgb() to it.third.toArgb() })
+        assertEquals(0xFFE9F3EF.toInt() to 0xFF2D6457.toInt(), resolveNoticeSourceStyle("school", "", dark = false).let { it.second.toArgb() to it.third.toArgb() })
+        assertEquals(0xFFF7F0E5.toInt() to 0xFF77562C.toInt(), resolveNoticeSourceStyle("news", "", dark = false).let { it.second.toArgb() to it.third.toArgb() })
+        assertEquals(0xFFF1EDF7.toInt() to 0xFF654989.toInt(), resolveNoticeSourceStyle("rj", "", dark = false).let { it.second.toArgb() to it.third.toArgb() })
+
+        assertEquals(0xFF242E48.toInt() to 0xFFB3C2ED.toInt(), resolveNoticeSourceStyle("jwc", "", dark = true).let { it.second.toArgb() to it.third.toArgb() })
+        assertEquals(0xFF203732.toInt() to 0xFFA4CFC3.toInt(), resolveNoticeSourceStyle("school", "", dark = true).let { it.second.toArgb() to it.third.toArgb() })
+        assertEquals(0xFF362D21.toInt() to 0xFFE1C49C.toInt(), resolveNoticeSourceStyle("news", "", dark = true).let { it.second.toArgb() to it.third.toArgb() })
+        assertEquals(0xFF30273D.toInt() to 0xFFCCB6E5.toInt(), resolveNoticeSourceStyle("rj", "", dark = true).let { it.second.toArgb() to it.third.toArgb() })
+    }
+
+    @Test
+    fun `card repository clearCache deletes snapshot and resets state`() = runBlocking {
+        val store = linkedMapOf(CardRepository.KEY_CARD to """{"balance":"86.40","fetchedAt":1700000000000}""")
+        val fakeSnapshots = object : Snapshots {
+            override fun load(key: String): String? = store[key]
+            override fun save(key: String, data: String) { store[key] = data }
+            override fun remove(key: String) { store.remove(key) }
+            override fun removeCampus() = store.clear()
+            override fun keysStartingWith(prefix: String): List<String> = store.keys.filter { it.startsWith(prefix) }
+        }
+        val repo = CardRepository(CampusHttpClient(CampusCookieJar()), fakeSnapshots)
+        repo.loadCached()
+        assertEquals("86.40", repo.state.value.info?.balance)
+        assertTrue(repo.state.value.hasCache)
+
+        repo.clearCache()
+        assertNull(repo.state.value.info)
+        assertFalse(repo.state.value.hasCache)
+        assertFalse(store.containsKey(CardRepository.KEY_CARD))
     }
 }

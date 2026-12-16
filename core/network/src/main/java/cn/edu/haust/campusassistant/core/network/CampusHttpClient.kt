@@ -46,9 +46,7 @@ object CampusDomainGuard {
         return host == "haust.edu.cn" ||
             host.endsWith(".haust.edu.cn") ||
             host == "chaoxing.com" ||
-            host.endsWith(".chaoxing.com") ||
-            host == "xueyinonline.com" ||
-            host.endsWith(".xueyinonline.com")
+            host.endsWith(".chaoxing.com")
     }
 
     fun assertAllowed(rawUrl: String): HttpUrl {

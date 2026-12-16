@@ -28,7 +28,7 @@ object CampusWebSession {
         CHAOXING("campus-web-chaoxing", listOf(
             "chaoxing.com", "passport2.chaoxing.com", "i.chaoxing.com", "mooc1.chaoxing.com",
             "mooc1-api.chaoxing.com", "mooc2-ans.chaoxing.com", "mobilelearn.chaoxing.com",
-            "stat2-ans.chaoxing.com", "xueyinonline.com",
+            "stat2-ans.chaoxing.com",
         )),
     }
 

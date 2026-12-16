@@ -1213,6 +1213,8 @@ fun CampusChargeApp() {
             memory = application.campusLogin,
             silentRecovery = silentCampusRecovery,
             silentRecoveryBlocked = target == CampusAuthTarget.CHAOXING && chaoxingReloginBlock != null,
+            initialChaoxingAccount = userPrefs.chaoxingLastAccount,
+            onRememberChaoxingAccount = { acct -> scope.launch { prefs.setChaoxingLastAccount(acct) } },
             onDismiss = { globalAuthTarget = null; silentCampusRecovery = false },
             onAuthenticated = { classroomToken ->
                 globalAuthTarget = null

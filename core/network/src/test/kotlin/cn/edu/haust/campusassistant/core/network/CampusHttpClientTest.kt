@@ -25,6 +25,7 @@ class CampusHttpClientTest {
         assertFalse(CampusDomainGuard.isAllowedUrl("https://charge.qianze.top/api/v1/stations".toHttpUrl()))
         assertFalse(CampusDomainGuard.isAllowedUrl("https://evil.example.com/steal".toHttpUrl()))
         assertFalse(CampusDomainGuard.isAllowedUrl("https://haust.edu.cn.evil.com/phish".toHttpUrl()))
+        assertFalse(CampusDomainGuard.isAllowedUrl("https://www.xueyinonline.com/login".toHttpUrl()))
         assertThrows(IOException::class.java) {
             CampusDomainGuard.assertAllowed("https://charge.qianze.top/api/v1/favorites")
         }

@@ -1208,6 +1208,11 @@ fun MineScreen(
                             withContext(Dispatchers.IO) {
                                 app.study.clearAllCampusData()
                                 app.notices.clearAllCache()
+                                app.card.clearCache()
+                                app.dormPower.clearAll()
+                                app.aircon.clearAll()
+                                app.casTokenAuth.clearCache()
+                                app.homeRefresh.clearCache()
                                 app.prefs.clearBusinessPrefs()
                                 cn.edu.haust.campusassistant.PushRuntime.cancelAllStored(context, clearNotifications = true)
                             }

@@ -26,4 +26,11 @@ class SavedTabPolicyTest {
         assertEquals("home", SavedTabPolicy.normalize(""))
         assertEquals("home", SavedTabPolicy.normalize(null))
     }
+
+    @Test
+    fun `chaoxing last account trims and caps length`() {
+        assertEquals("13800138000", sanitizeChaoxingAccount("  13800138000 \n"))
+        assertEquals("", sanitizeChaoxingAccount("   "))
+        assertEquals(64, sanitizeChaoxingAccount("a".repeat(80)).length)
+    }
 }

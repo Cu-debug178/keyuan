@@ -69,10 +69,46 @@ internal object CampusAuthPolicy {
           const signals = [...document.querySelectorAll('[role=alert],#msg,#errMsg,#error,.err-tip,.error-msg,.toast')]
             .filter(visible).map(node => (node.innerText || '').trim()).join(' ');
           const body = (document.body?.innerText || '').slice(0, 5000);
+          const slideChallenge = /完成安全验证|拖动滑块|拼图验证/.test(body) ||
+            !![...document.querySelectorAll('[class*=slider],[id*=slider],[class*=captcha-drag]')].find(visible);
+          const toDataUrl = (el) => {
+            if (!el) return '';
+            try {
+              if (el.tagName === 'CANVAS') {
+                const u = el.toDataURL('image/png');
+                return u && u.length <= 524288 ? u : '';
+              }
+              if (el.tagName === 'IMG') {
+                const src = el.currentSrc || el.src || '';
+                if (src.startsWith('data:image/') && src.length <= 524288) return src;
+                const w = el.naturalWidth || el.width || 0;
+                const h = el.naturalHeight || el.height || 0;
+                if (w > 16 && h > 16 && w <= 640 && h <= 640) {
+                  const c = document.createElement('canvas');
+                  c.width = w; c.height = h;
+                  c.getContext('2d').drawImage(el, 0, 0, w, h);
+                  const u = c.toDataURL('image/png');
+                  return u && u.length <= 524288 ? u : '';
+                }
+              }
+            } catch (e) {}
+            return '';
+          };
+          const capImg = [...document.querySelectorAll('img')].find(img =>
+            visible(img) && /captcha|validate|verify|kaptcha|checkcode|yzm|code/i.test([img.id,img.className,img.src,img.alt].join(' '))
+          );
+          const qrEl = [...document.querySelectorAll('canvas,img')].find(el => {
+            if (!visible(el)) return false;
+            const r = el.getBoundingClientRect();
+            const minSide = Math.min(r.width, r.height);
+            return minSide >= 80 && minSide <= 420 && (/qr|ecode/i.test([el.id,el.className,el.src || '',el.alt || ''].join(' ')) || !!el.closest('[id*=qr],[class*=qr]'));
+          });
           return JSON.stringify({
             password: inputs.some(i => i.type === 'password'),
-            challenge: inputs.some(i => /captcha|validatecode|verifycode|短信|验证码/i.test([i.name,i.id,i.placeholder].join(' '))) ||
-                       /完成安全验证|拖动滑块|拼图验证/.test(body),
+            challenge: inputs.some(i => /captcha|validatecode|verifycode|验证码/i.test([i.name,i.id,i.placeholder].join(' '))) || slideChallenge,
+            slide: slideChallenge,
+            captchaImage: capImg ? toDataUrl(capImg) : '',
+            qrImage: qrEl ? toDataUrl(qrEl) : '',
             message: signals,
             title: document.title || '',
             qr: /二维码.{0,10}(失效|过期)|请刷新二维码/.test(body) ? 'expired' :
@@ -123,4 +159,75 @@ internal object CampusAuthPolicy {
           return true;
         })()
     """
+
+    fun requestSmsCodeScript(phone: String) = """
+        ((phone) => {
+          const visible = el => !!el && el.getClientRects().length > 0 && !el.disabled && !el.readOnly;
+          const inputs = [...document.querySelectorAll('input')].filter(visible);
+          const phoneEl = inputs.find(i => /phone|mobile|tel|username|uname|account/i.test([i.name,i.id,i.placeholder].join(' ')) ||
+            (i.type === 'tel' || i.type === 'text') && /手机|账号/.test(i.placeholder || ''));
+          if (!phoneEl) return 'missing';
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(phoneEl, phone);
+          phoneEl.dispatchEvent(new Event('input',{bubbles:true}));
+          phoneEl.dispatchEvent(new Event('change',{bubbles:true}));
+          const btn = [...document.querySelectorAll('button,a,input[type=button]')].find(el =>
+            el.getClientRects().length > 0 && /获取验证码|发送验证码/.test((el.innerText || el.value || '').trim())
+          );
+          if (!btn || btn.disabled) return 'missing';
+          btn.click();
+          return 'sent';
+        })(
+    """.trimIndent() + JsonPrimitive(phone) + ")"
+
+    fun submitSmsCodeScript(phone: String, code: String) = """
+        ((phone, code) => {
+          const visible = el => !!el && el.getClientRects().length > 0 && !el.disabled && !el.readOnly;
+          const inputs = [...document.querySelectorAll('input')].filter(visible);
+          const phoneEl = inputs.find(i => /phone|mobile|tel|username|uname|account/i.test([i.name,i.id,i.placeholder].join(' ')));
+          const codeEl = inputs.find(i => /code|vercode|msg|短信|验证码/i.test([i.name,i.id,i.placeholder].join(' ')));
+          if (!codeEl) return 'missing';
+          if (phoneEl && phone) {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(phoneEl, phone);
+            phoneEl.dispatchEvent(new Event('input',{bubbles:true}));
+            phoneEl.dispatchEvent(new Event('change',{bubbles:true}));
+          }
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(codeEl, code);
+          codeEl.dispatchEvent(new Event('input',{bubbles:true}));
+          codeEl.dispatchEvent(new Event('change',{bubbles:true}));
+          const submit = [...document.querySelectorAll('#loginBtn,#loginButton,button[type=submit],input[type=submit],button.login-btn')].find(visible) ||
+            [...document.querySelectorAll('button')].find(e => visible(e) && /^(登录|立即登录|验证并登录)$/.test((e.innerText || '').trim()));
+          if (!submit) return 'missing';
+          submit.click();
+          return 'submitted';
+        })(
+    """.trimIndent() + JsonPrimitive(phone) + "," + JsonPrimitive(code) + ")"
+
+    fun submitCaptchaScript(answer: String) = """
+        ((answer) => {
+          const visible = el => !!el && el.getClientRects().length > 0 && !el.disabled && !el.readOnly;
+          const inputs = [...document.querySelectorAll('input')].filter(visible);
+          const capEl = inputs.find(i => /captcha|validatecode|verifycode|验证码/i.test([i.name,i.id,i.placeholder].join(' ')));
+          if (!capEl) return 'missing';
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(capEl, answer);
+          capEl.dispatchEvent(new Event('input',{bubbles:true}));
+          capEl.dispatchEvent(new Event('change',{bubbles:true}));
+          const form = capEl.form;
+          const submit = [...(form || document).querySelectorAll('#loginBtn,#loginButton,button[type=submit],input[type=submit],button.login-btn')].find(visible) ||
+            [...document.querySelectorAll('button')].find(e => visible(e) && /^(登录|确认|提交|确定|统一身份认证登录|立即登录)$/.test((e.innerText || '').trim()));
+          if (!submit) return 'missing';
+          submit.click();
+          return 'submitted';
+        })(
+    """.trimIndent() + JsonPrimitive(answer) + ")"
+
+    internal fun decodeDataUrlBytes(dataUrl: String): ByteArray? {
+        if (!dataUrl.startsWith("data:image/", ignoreCase = true)) return null
+        val comma = dataUrl.indexOf(',')
+        if (comma <= 0 || comma >= dataUrl.length - 1) return null
+        val meta = dataUrl.substring(0, comma)
+        if (!meta.contains(";base64", ignoreCase = true)) return null
+        return runCatching {
+            java.util.Base64.getDecoder().decode(dataUrl.substring(comma + 1))
+        }.getOrNull()
+    }
 }

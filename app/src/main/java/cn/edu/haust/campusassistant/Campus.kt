@@ -187,7 +187,13 @@ class Campus : Application() {
     val reminders by lazy { Reminders(this) }
     val charge by lazy { Charging(this) }
     val study by lazy { StudyRepository(campusHttp, db, vault, prefs) }
-    val notices by lazy { NoticeRepository(campusHttp, noticeStore) }
+    val notices by lazy {
+        NoticeRepository(campusHttp, noticeStore).apply {
+            webviewBodyLoader = { url, title ->
+                loadNoticeBodyWithWebView(this@Campus, campusCookies, url, title)
+            }
+        }
+    }
 
     /** N-02：校园卡余额（i 科大首页卡片，只读，不发起任何支付）。 */
     val card by lazy { CardRepository(campusHttp, db) }

@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import cn.edu.haust.campusassistant.core.design.component.CCEmpty
 import cn.edu.haust.campusassistant.core.design.component.CCPageHeader
-import cn.edu.haust.campusassistant.core.design.component.CCPullToRefresh
 import cn.edu.haust.campusassistant.core.design.component.CCSecondaryButton
 import cn.edu.haust.campusassistant.core.design.component.SolidCard
 import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
@@ -100,18 +99,14 @@ fun CardContent(
             refreshBusy = state.busy,
         )
 
-        CCPullToRefresh(
-            refreshing = state.busy,
-            onRefresh = onRefresh,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = CCSpace.Side),
+            verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = CCSpace.Side),
-                verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
-            ) {
                 // 认证失效 / 网络失败提示
                 if (state.error != null) {
                     SolidCard(modifier = Modifier.fillMaxWidth()) {
@@ -208,7 +203,6 @@ fun CardContent(
                         .padding(top = 26.dp, bottom = 12.dp),
                 )
             }
-        }
     }
 }
 

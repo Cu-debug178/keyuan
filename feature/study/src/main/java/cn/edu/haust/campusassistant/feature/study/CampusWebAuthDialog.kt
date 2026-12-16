@@ -1,6 +1,7 @@
 package cn.edu.haust.campusassistant.feature.study
 
 import android.annotation.SuppressLint
+import android.graphics.BitmapFactory
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -16,6 +17,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,6 +48,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -116,6 +120,8 @@ fun CampusWebAuthDialog(
     memory: CampusLoginMemory? = null,
     silentRecovery: Boolean = false,
     silentRecoveryBlocked: Boolean = false,
+    initialChaoxingAccount: String = "",
+    onRememberChaoxingAccount: (String) -> Unit = {},
 ) {
     val cx = target == CampusAuthTarget.CHAOXING
     val realm = if (cx) CampusWebSession.Realm.CHAOXING else CampusWebSession.Realm.SCHOOL
@@ -128,9 +134,21 @@ fun CampusWebAuthDialog(
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val hairline = if (dark) CCDarkColor.Hairline else CCColor.Hairline
 
-    var username by remember(target) { mutableStateOf("") }
+    var username by remember(target) { mutableStateOf(if (cx) initialChaoxingAccount else "") }
     var password by remember(target) { mutableStateOf("") }
     var savePassword by remember(target) { mutableStateOf(false) }
+    var smsPhone by remember(target) { mutableStateOf(if (cx) initialChaoxingAccount else "") }
+    var smsCode by remember(target) { mutableStateOf("") }
+    var attempt by remember(target) { mutableIntStateOf(0) }
+    var smsSent by remember(target, attempt) { mutableStateOf(false) }
+    var smsCooldownSec by remember(target, attempt) { mutableIntStateOf(0) }
+    var smsSendRequested by remember(target, attempt) { mutableStateOf(false) }
+    var smsSubmitting by remember(target, attempt) { mutableStateOf(false) }
+    var captchaImageBytes by remember(target, attempt) { mutableStateOf<ByteArray?>(null) }
+    var captchaInput by remember(target, attempt) { mutableStateOf("") }
+    var captchaDismissedToOfficial by remember(target, attempt) { mutableStateOf(false) }
+    var qrImageBytes by remember(target, attempt) { mutableStateOf<ByteArray?>(null) }
+    var qrStatus by remember(target, attempt) { mutableStateOf("waiting") }
     var credentials by remember(target) { mutableStateOf<CampusLoginMemory.Credentials?>(null) }
     var mode by remember(target) { mutableStateOf(if (target == CampusAuthTarget.CLASSROOM) AuthMode.OFFICIAL else AuthMode.PASSWORD) }
     var opened by remember(target) { mutableStateOf(target == CampusAuthTarget.CLASSROOM) }
@@ -140,11 +158,16 @@ fun CampusWebAuthDialog(
     var revealed by remember(target) { mutableStateOf(!silentRecovery) }
     var finished by remember(target) { mutableStateOf(false) }
     var message by remember(target) { mutableStateOf("") }
-    var attempt by remember(target) { mutableIntStateOf(0) }
     val filledHosts = remember(target, attempt) { mutableSetOf<String>() }
     var submitted by remember(target, attempt) { mutableStateOf(false) }
     var qrOpened by remember(target, attempt) { mutableStateOf(false) }
     var morphState by remember(target) { mutableStateOf<AuthMorphState?>(null) }
+
+    LaunchedEffect(smsCooldownSec) {
+        if (smsCooldownSec <= 0) return@LaunchedEffect
+        delay(1_000L)
+        smsCooldownSec = (smsCooldownSec - 1).coerceAtLeast(0)
+    }
 
     LaunchedEffect(target, silentRecovery, silentRecoveryBlocked) {
         if (target == CampusAuthTarget.CLASSROOM) return@LaunchedEffect
@@ -161,10 +184,15 @@ fun CampusWebAuthDialog(
             savePassword = true
             opened = true
         } else {
-            memory?.load(accountRealm)?.let {
-                username = it.account
-                password = it.password
+            val saved = memory?.load(accountRealm)
+            if (saved != null) {
+                username = saved.account
+                if (cx) smsPhone = saved.account
+                password = saved.password
                 savePassword = true
+            } else if (cx && initialChaoxingAccount.isNotBlank()) {
+                if (username.isBlank()) username = initialChaoxingAccount
+                if (smsPhone.isBlank()) smsPhone = initialChaoxingAccount
             }
         }
     }
@@ -177,10 +205,22 @@ fun CampusWebAuthDialog(
         loading = true
         message = ""
         address = ""
+        smsCode = ""
+        smsSent = false
+        smsCooldownSec = 0
+        smsSendRequested = false
+        smsSubmitting = false
+        captchaImageBytes = null
+        captchaInput = ""
+        captchaDismissedToOfficial = false
+        qrImageBytes = null
+        qrStatus = "waiting"
         attempt += 1
         opened = true
-        if (selected == AuthMode.PASSWORD && credentials != null && !silentRecovery) {
+        if ((selected == AuthMode.PASSWORD && credentials != null || selected == AuthMode.SMS || selected == AuthMode.QR) && !silentRecovery) {
             revealed = false
+        } else if (selected == AuthMode.OFFICIAL) {
+            revealed = true
         }
     }
 
@@ -201,6 +241,10 @@ fun CampusWebAuthDialog(
         urls.filter(String::isNotBlank).forEach { url -> cookieJar.importHeader(url, cookies.getCookie(url)) }
         scope.launch {
             try {
+                if (cx) {
+                    val acct = username.trim().ifBlank { smsPhone.trim() }
+                    if (acct.isNotEmpty()) onRememberChaoxingAccount(acct)
+                }
                 if (target != CampusAuthTarget.CLASSROOM) {
                     memory?.confirmed(accountRealm, credentials.takeIf { submitted }, savePassword)
                 }
@@ -261,19 +305,42 @@ fun CampusWebAuthDialog(
             }
 
             val problem = CampusAuthPolicy.problem(str("message"))
+            val slideChallenge = flag("slide")
+            val capBytes = str("captchaImage").takeIf { it.isNotBlank() }?.let(CampusAuthPolicy::decodeDataUrlBytes)
+            val qrBytes = str("qrImage").takeIf { it.isNotBlank() }?.let(CampusAuthPolicy::decodeDataUrlBytes)
+            if (qrBytes != null) qrImageBytes = qrBytes
             if (problem != null && CampusAuthPolicy.isChallengeHost(address)) {
                 message = problem.userMessage
+                smsSubmitting = false
                 if (problem.stopRecovery && silentRecovery) memory?.blockRecovery(accountRealm)
                 revealed = true
+            } else if (flag("challenge") && !slideChallenge && capBytes != null && !captchaDismissedToOfficial && !silentRecovery) {
+                captchaImageBytes = capBytes
+                smsSubmitting = false
+                message = "请输入图形验证码"
             } else if (flag("challenge")) {
-                message = if (mode == AuthMode.SMS) "请在官方页面获取并输入短信验证码。" else "请在官方页面完成安全验证。"
+                message = if (mode == AuthMode.SMS) "请在官方页面完成安全验证。" else "请在官方页面完成安全验证。"
+                smsSubmitting = false
                 if (silentRecovery) memory?.blockRecovery(accountRealm)
                 revealed = true
             } else if (mode == AuthMode.QR) {
-                when (str("qr")) {
-                    "expired" -> message = "二维码已过期，请在官方页面刷新。"
-                    "scanned" -> message = "已扫码，请在学习通确认登录。"
-                    else -> if (!loading) message = "请用学习通扫描官方二维码。"
+                val qrState = str("qr").ifBlank { "waiting" }
+                qrStatus = qrState
+                when (qrState) {
+                    "expired" -> message = "二维码已过期，请刷新二维码"
+                    "scanned" -> message = "已扫码，请在学习通确认"
+                    else -> if (!loading) message = if (qrImageBytes != null) "等待扫码" else "请用学习通扫描官方二维码。"
+                }
+            } else if (cx && mode == AuthMode.SMS && !revealed && !smsSent && !smsSendRequested && !loading && smsPhone.trim().isNotEmpty()) {
+                val smsRes = web.runScript(CampusAuthPolicy.requestSmsCodeScript(smsPhone.trim())).trim('"')
+                if (smsRes == "sent") {
+                    smsSendRequested = true
+                    smsSent = true
+                    smsCooldownSec = 60
+                    message = "短信验证码已发送，请查收并输入。"
+                } else if (android.os.SystemClock.elapsedRealtime() - started > 8_000L) {
+                    revealed = true
+                    message = "请在官方页面获取并输入短信验证码。"
                 }
             }
 
@@ -289,7 +356,12 @@ fun CampusWebAuthDialog(
                     }
                     "verify", "filled" -> {
                         submitted = true
-                        revealed = true
+                        if (capBytes != null && !slideChallenge && !silentRecovery) {
+                            captchaImageBytes = capBytes
+                            message = "请输入图形验证码"
+                        } else {
+                            revealed = true
+                        }
                     }
                     else -> revealed = true
                 }
@@ -297,7 +369,12 @@ fun CampusWebAuthDialog(
                 qrOpened = web.runScript(CampusAuthPolicy.openQrTab) == "true"
             }
 
-            if (!revealed && android.os.SystemClock.elapsedRealtime() - started > 35_000L) {
+            val holdingNativeStep = !revealed && (
+                (mode == AuthMode.SMS && smsSent && !smsSubmitting) ||
+                    (captchaImageBytes != null && !captchaDismissedToOfficial) ||
+                    (mode == AuthMode.QR && qrImageBytes != null)
+                )
+            if (!revealed && !holdingNativeStep && android.os.SystemClock.elapsedRealtime() - started > 35_000L) {
                 message = "自动登录未完成，请在官方页面继续。"
                 revealed = true
             }
@@ -305,10 +382,22 @@ fun CampusWebAuthDialog(
         }
     }
 
+    val showingNativeChallenge = opened && !revealed && (
+        (mode == AuthMode.SMS && smsSent && !smsSubmitting) ||
+            (captchaImageBytes != null && !captchaDismissedToOfficial) ||
+            (mode == AuthMode.QR && qrImageBytes != null)
+        )
     val activeMorph: AuthMorphState? = when {
         morphState != null -> morphState
+        showingNativeChallenge -> null
         opened && !revealed -> AuthMorphState.Loading(
-            if (submitted) "正在验证账号…" else "正在恢复校园登录…",
+            when {
+                smsSubmitting -> "正在验证短信验证码…"
+                mode == AuthMode.SMS && !smsSent -> "正在发送短信验证码…"
+                mode == AuthMode.QR -> "正在获取学习通登录二维码…"
+                submitted -> "正在验证账号…"
+                else -> "正在恢复校园登录…"
+            },
         )
         silentRecovery && !opened -> AuthMorphState.Loading("正在准备校园认证…")
         else -> null
@@ -406,13 +495,24 @@ fun CampusWebAuthDialog(
                                                 label = "记住密码 · 仅加密保存在本机",
                                             )
                                         }
+                                    } else if (mode == AuthMode.SMS) {
+                                        AuthInputField(
+                                            value = smsPhone,
+                                            onValueChange = { smsPhone = it },
+                                            label = "手机号",
+                                            placeholder = "输入学习通绑定手机号",
+                                            keyboardType = KeyboardType.Phone,
+                                            isPassword = false,
+                                        )
+                                        Text(
+                                            text = "点击下方按钮向该手机号发送登录短信验证码；如遇图形验证将展示在本窗口内。",
+                                            fontSize = 12.5.sp,
+                                            color = grey,
+                                            lineHeight = 18.sp,
+                                        )
                                     } else {
                                         Text(
-                                            text = if (mode == AuthMode.SMS) {
-                                                "将打开官方短信验证码登录页面，验证完成后自动保存会话。"
-                                            } else {
-                                                "将打开官方扫码登录页面，使用学习通 App 扫码确认即可。"
-                                            },
+                                            text = "将自动加载官方学习通二维码，使用学习通 App 扫码确认即可。",
                                             fontSize = 13.sp,
                                             color = grey,
                                             lineHeight = 19.sp,
@@ -427,8 +527,17 @@ fun CampusWebAuthDialog(
                                             variant = CCGlassVariant.Primary,
                                             size = CCGlassSize.Lg,
                                             block = true,
-                                            enabled = mode != AuthMode.PASSWORD || (username.isNotBlank() && password.isNotEmpty()),
-                                            text = if (mode == AuthMode.PASSWORD) "登录" else "打开${mode.label}",
+                                            enabled = when (mode) {
+                                                AuthMode.PASSWORD -> username.isNotBlank() && password.isNotEmpty()
+                                                AuthMode.SMS -> smsPhone.trim().isNotEmpty()
+                                                else -> true
+                                            },
+                                            text = when (mode) {
+                                                AuthMode.PASSWORD -> "登录"
+                                                AuthMode.SMS -> "获取验证码"
+                                                AuthMode.QR -> "获取二维码"
+                                                AuthMode.OFFICIAL -> "打开官方页面"
+                                            },
                                         )
                                         CCGlassButton(
                                             onClick = { next(AuthMode.OFFICIAL) },
@@ -485,6 +594,11 @@ fun CampusWebAuthDialog(
 
                                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                                 val url = request.url.toString()
+                                                val upgraded = upgradeChaoxingHttp(url)
+                                                if (upgraded != null) {
+                                                    view.loadUrl(upgraded)
+                                                    return true
+                                                }
                                                 return url.toHttpUrlOrNull()?.let(CampusDomainGuard::isAllowedUrl) != true ||
                                                     CampusWebSession.realm(url) != realm
                                             }
@@ -501,7 +615,13 @@ fun CampusWebAuthDialog(
 
                                             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                                                 if (request.isForMainFrame) {
+                                                    val upgraded = upgradeChaoxingHttp(request.url.toString())
+                                                    if (upgraded != null) {
+                                                        view.loadUrl(upgraded)
+                                                        return
+                                                    }
                                                     message = AuthProblem.NETWORK.userMessage
+                                                    smsSubmitting = false
                                                     loading = false
                                                     revealed = true
                                                 }
@@ -513,6 +633,183 @@ fun CampusWebAuthDialog(
                                     }
                                 },
                             )
+                        }
+                        if (showingNativeChallenge) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(ground)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                            ) {
+                                CCCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                    ) {
+                                        when {
+                                            captchaImageBytes != null && !captchaDismissedToOfficial -> {
+                                                val bytes = captchaImageBytes!!
+                                                val capBitmap = remember(bytes) {
+                                                    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+                                                }
+                                                Text("安全验证", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ink, modifier = Modifier.fillMaxWidth())
+                                                if (capBitmap != null) {
+                                                    Image(
+                                                        bitmap = capBitmap,
+                                                        contentDescription = "图形验证码",
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(72.dp)
+                                                            .clip(RoundedCornerShape(12.dp))
+                                                            .background(Color.White),
+                                                    )
+                                                }
+                                                AuthInputField(
+                                                    value = captchaInput,
+                                                    onValueChange = { captchaInput = it },
+                                                    label = "图形验证码",
+                                                    placeholder = "输入图中字符",
+                                                    keyboardType = KeyboardType.Text,
+                                                    isPassword = false,
+                                                )
+                                                CCGlassButton(
+                                                    onClick = {
+                                                        val answer = captchaInput.trim()
+                                                        val web = view
+                                                        if (web != null && answer.isNotEmpty()) {
+                                                            captchaImageBytes = null
+                                                            scope.launch {
+                                                                val res = web.runScript(CampusAuthPolicy.submitCaptchaScript(answer)).trim('"')
+                                                                if (res != "submitted") revealed = true
+                                                            }
+                                                        }
+                                                    },
+                                                    variant = CCGlassVariant.Primary,
+                                                    size = CCGlassSize.Lg,
+                                                    block = true,
+                                                    enabled = captchaInput.trim().isNotEmpty(),
+                                                    text = "提交验证",
+                                                )
+                                                CCGlassButton(
+                                                    onClick = {
+                                                        captchaDismissedToOfficial = true
+                                                        revealed = true
+                                                    },
+                                                    variant = CCGlassVariant.Secondary,
+                                                    size = CCGlassSize.Md,
+                                                    block = true,
+                                                    text = "在官方页面完成",
+                                                )
+                                            }
+                                            mode == AuthMode.SMS && smsSent -> {
+                                                Text("输入短信验证码", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ink, modifier = Modifier.fillMaxWidth())
+                                                Text("验证码已发送至 ${smsPhone.trim()}", fontSize = 13.sp, color = grey, modifier = Modifier.fillMaxWidth())
+                                                AuthInputField(
+                                                    value = smsCode,
+                                                    onValueChange = { smsCode = it },
+                                                    label = "短信验证码",
+                                                    placeholder = "输入短信验证码",
+                                                    keyboardType = KeyboardType.Number,
+                                                    isPassword = false,
+                                                )
+                                                CCGlassButton(
+                                                    onClick = {
+                                                        val codeVal = smsCode.trim()
+                                                        val web = view
+                                                        if (web != null && codeVal.isNotEmpty()) {
+                                                            smsSubmitting = true
+                                                            scope.launch {
+                                                                val res = web.runScript(
+                                                                    CampusAuthPolicy.submitSmsCodeScript(smsPhone.trim(), codeVal),
+                                                                ).trim('"')
+                                                                if (res != "submitted") {
+                                                                    smsSubmitting = false
+                                                                    revealed = true
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    variant = CCGlassVariant.Primary,
+                                                    size = CCGlassSize.Lg,
+                                                    block = true,
+                                                    enabled = smsCode.trim().isNotEmpty(),
+                                                    text = "确认登录",
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                ) {
+                                                    CCGlassButton(
+                                                        onClick = {
+                                                            val web = view ?: return@CCGlassButton
+                                                            scope.launch {
+                                                                val res = web.runScript(CampusAuthPolicy.requestSmsCodeScript(smsPhone.trim())).trim('"')
+                                                                if (res == "sent") smsCooldownSec = 60
+                                                            }
+                                                        },
+                                                        variant = CCGlassVariant.Secondary,
+                                                        size = CCGlassSize.Md,
+                                                        enabled = smsCooldownSec == 0,
+                                                        text = if (smsCooldownSec > 0) "重新发送 (${smsCooldownSec}s)" else "重新发送",
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    CCGlassButton(
+                                                        onClick = { revealed = true },
+                                                        variant = CCGlassVariant.Clear,
+                                                        size = CCGlassSize.Md,
+                                                        text = "官方页面",
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
+                                            }
+                                            mode == AuthMode.QR && qrImageBytes != null -> {
+                                                val bytes = qrImageBytes!!
+                                                val qrBitmap = remember(bytes) {
+                                                    runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap() }.getOrNull()
+                                                }
+                                                val qrLabel = when (qrStatus) {
+                                                    "scanned" -> "已扫码，请在学习通确认"
+                                                    "expired" -> "二维码已过期"
+                                                    else -> "等待扫码"
+                                                }
+                                                Text("扫码登录学习通", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ink, modifier = Modifier.fillMaxWidth())
+                                                if (qrBitmap != null) {
+                                                    Image(
+                                                        bitmap = qrBitmap,
+                                                        contentDescription = "学习通登录二维码",
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier
+                                                            .size(196.dp)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .background(Color.White)
+                                                            .padding(8.dp),
+                                                    )
+                                                }
+                                                Text(qrLabel, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = CCThemeColor.iris)
+                                                if (qrStatus == "expired") {
+                                                    CCGlassButton(
+                                                        onClick = { next(AuthMode.QR) },
+                                                        variant = CCGlassVariant.Primary,
+                                                        size = CCGlassSize.Md,
+                                                        block = true,
+                                                        text = "刷新二维码",
+                                                    )
+                                                }
+                                                CCGlassButton(
+                                                    onClick = { revealed = true },
+                                                    variant = CCGlassVariant.Secondary,
+                                                    size = CCGlassSize.Md,
+                                                    block = true,
+                                                    text = "打开官方页面",
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                         if (revealed && target != CampusAuthTarget.CLASSROOM) {
                             Box(

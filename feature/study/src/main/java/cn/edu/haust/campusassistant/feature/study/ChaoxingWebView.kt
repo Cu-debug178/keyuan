@@ -191,11 +191,32 @@ fun ChaoxingWebViewDialog(
                                     request: WebResourceRequest,
                                 ): Boolean {
                                     val target = request.url.toString()
+                                    val upgraded = upgradeChaoxingHttp(target)
+                                    if (upgraded != null) {
+                                        currentUrl = upgraded
+                                        view.loadUrl(upgraded)
+                                        return true
+                                    }
                                     val parsed = target.toHttpUrlOrNull() ?: return true
                                     // 白名单之外的域名不外跳，也不在页内打开
                                     if (!CampusDomainGuard.isAllowedUrl(parsed)) return true
                                     currentUrl = target
                                     return false
+                                }
+
+                                override fun onReceivedError(
+                                    view: WebView,
+                                    request: WebResourceRequest,
+                                    error: android.webkit.WebResourceError,
+                                ) {
+                                    if (request.isForMainFrame) {
+                                        val upgraded = upgradeChaoxingHttp(request.url.toString())
+                                        if (upgraded != null) {
+                                            currentUrl = upgraded
+                                            view.loadUrl(upgraded)
+                                            return
+                                        }
+                                    }
                                 }
 
                                 override fun onPageFinished(view: WebView, url: String) {
@@ -253,3 +274,18 @@ internal fun sanitizeSubDir(raw: String): String = raw
     .replace(Regex("\\.{2,}"), "")
     .take(48)
     .trim()
+
+/**
+ * 超星登录后常 302 跳转明文 `http://i.chaoxing.com/base`，自动升级为 HTTPS，
+ * 避免 Android 9+ `ERR_CLEARTEXT_NOT_PERMITTED`（对齐参考端 `SchoolBrowserPlugin.java:187-197`）。
+ */
+internal fun upgradeChaoxingHttp(url: String): String? {
+    if (!url.startsWith("http://", ignoreCase = true)) return null
+    val parsed = url.toHttpUrlOrNull() ?: return null
+    val host = parsed.host.lowercase()
+    return if (host == "chaoxing.com" || host.endsWith(".chaoxing.com")) {
+        "https://" + url.substring(7)
+    } else {
+        null
+    }
+}
