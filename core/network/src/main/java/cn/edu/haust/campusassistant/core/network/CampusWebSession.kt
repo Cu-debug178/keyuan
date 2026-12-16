@@ -38,7 +38,11 @@ object CampusWebSession {
 
     private fun isolated() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
-    fun prepare(view: WebView, realm: Realm): CookieManager {
+    fun prepare(
+        view: WebView,
+        realm: Realm,
+        allowLoginCompatibility: Boolean = false,
+    ): CookieManager {
         val cookies = if (isolated()) {
             WebViewCompat.setProfile(view, realm.profile)
             WebViewCompat.getProfile(view).cookieManager
@@ -49,10 +53,14 @@ object CampusWebSession {
         }
         settings.allowFileAccess = false
         settings.allowContentAccess = false
-        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.mixedContentMode = if (allowLoginCompatibility) {
+            android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        } else {
+            android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
         settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
         cookies.setAcceptCookie(true)
-        cookies.setAcceptThirdPartyCookies(view, false)
+        cookies.setAcceptThirdPartyCookies(view, allowLoginCompatibility)
         return cookies
     }
 

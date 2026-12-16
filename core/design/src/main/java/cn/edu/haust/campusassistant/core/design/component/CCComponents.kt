@@ -962,7 +962,7 @@ fun CCPageHeader(
                 ),
             )
             .padding(horizontal = CCSpace.Side)
-            .padding(top = 6.dp, bottom = 12.dp),
+            .padding(top = 20.dp, bottom = 12.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),

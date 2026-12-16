@@ -33,10 +33,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import android.graphics.BlurMaskFilter
+import android.graphics.Paint
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -44,6 +46,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -176,19 +180,46 @@ fun GlassTabBar(
 
     val bg = GlassVisuals.tabBarBackground(glassMode, dark)
     val borderColor = GlassVisuals.tabBarBorder(glassMode, dark)
-    val shadowColor = if (dark) CCDarkColor.BackdropNavShadow else CCGlass.ShadowColor
+    val dropShadowArgb = (if (dark) Color(0x73000000) else CCGlass.ShadowColor).toArgb()
+    val contactShadowArgb = (if (dark) Color(0x26000000) else Color(0x0D181E38)).toArgb()
+    val dropPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
+    val contactPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val activeIndex = dragPos?.let { Math.round(it) } ?: selectedIndex
     val topBarHighlight = if (dark) Color(0x33FFFFFF) else CCGlass.InnerHighlight
 
     Box(
         modifier = modifier
             .width(barWidth)
-            .shadow(
-                elevation = CCGlass.ShadowElevation,
-                shape = shape,
-                ambientColor = shadowColor,
-                spotColor = shadowColor,
-            )
+            // 纯向下偏移软阴影（对齐 CSS `0 12px 32px rgba(24,30,56,.13)`），避免四周对称阴影把底栏上方 2px 压灰。
+            .drawBehind {
+                val r = size.height * 0.5f
+                val insetX = 2.dp.toPx()
+                val dropOffsetY = 8.dp.toPx()
+                val contactOffsetY = 1.dp.toPx()
+                dropPaint.color = dropShadowArgb
+                dropPaint.maskFilter = BlurMaskFilter(14.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
+                contactPaint.color = contactShadowArgb
+                contactPaint.maskFilter = BlurMaskFilter(2.dp.toPx(), BlurMaskFilter.Blur.NORMAL)
+                val canvas = drawContext.canvas.nativeCanvas
+                canvas.drawRoundRect(
+                    insetX,
+                    dropOffsetY,
+                    size.width - insetX,
+                    size.height + dropOffsetY,
+                    r,
+                    r,
+                    dropPaint,
+                )
+                canvas.drawRoundRect(
+                    insetX,
+                    contactOffsetY,
+                    size.width - insetX,
+                    size.height + contactOffsetY,
+                    r,
+                    r,
+                    contactPaint,
+                )
+            }
             // 不裁剪外层：选中透镜膨胀（+12% / +35%）允许略微溢出底栏，与参考 glass-lens 一致。
             .ccLiquidBackdrop(
                 shape = shape,
@@ -199,15 +230,6 @@ fun GlassTabBar(
                 refraction = refraction,
                 saturate = CCGlass.Saturate,
                 sourceWindowOrigin = LocalBackdropOrigin.current,
-            )
-            .then(
-                if (refraction) {
-                    Modifier.ccGlassLighting(
-                        shape = shape,
-                        dark = dark,
-                        strength = if (dark) 0.85f else 0.9f,
-                    )
-                } else Modifier,
             )
             .border(width = 1.dp, color = borderColor, shape = shape)
             .pointerInput(count, barWidthDpFloat, densityVal, padPx, slotWidthPx, reduced) {
@@ -281,23 +303,6 @@ fun GlassTabBar(
         }
         val pillShadowColor = if (dark) Color(0x5C000000) else Color(0x1F4F46E5)
 
-        if (refraction) {
-            // 透镜底层柔光（膨胀时跟着变大）；lite 档不绘制。
-            Box(
-                modifier = Modifier
-                    .graphicsLayer {
-                        translationX = holdLensPos ?: indicatorX.value
-                        scaleX = lensScaleX
-                        scaleY = lensScaleY
-                    }
-                    .width(slotWidth)
-                    .height(CCGlass.ButtonHeight)
-                    .blur(8.dp)
-                    .clip(shape)
-                    .background(indicatorBrush),
-            )
-        }
-
         Box(
             modifier = Modifier
                 .graphicsLayer {
@@ -315,15 +320,6 @@ fun GlassTabBar(
                 )
                 .clip(shape)
                 .background(indicatorBrush)
-                .then(
-                    if (refraction) {
-                        Modifier.ccGlassLighting(
-                            shape = shape,
-                            dark = dark,
-                            strength = 0.75f + 0.25f * (if (animateLens) lensSwell else 0f),
-                        )
-                    } else Modifier,
-                )
                 .border(
                     width = 1.dp,
                     color = if (dark) CCDarkColor.TabPillBorder else CCColor.TabPillBorder,

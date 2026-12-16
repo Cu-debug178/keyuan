@@ -106,19 +106,24 @@ class CampusCookieJar(
         val url = runCatching { CampusDomainGuard.assertAllowed(rawUrl) }.getOrNull() ?: return
         val pairs = cookieHeader.split(';').map { it.trim() }.filter { '=' in it }
         var changed = false
+        val shareSubdomains = url.host == "haust.edu.cn" || url.host == "chaoxing.com"
         for (pair in pairs) {
             val idx = pair.indexOf('=')
             val name = pair.substring(0, idx).trim()
             val value = pair.substring(idx + 1).trim()
             if (name.isEmpty()) continue
-            val cookie = Cookie.Builder()
+            val builder = Cookie.Builder()
                 .name(name)
                 .value(value)
-                .hostOnlyDomain(url.host)
                 .secure()
                 .path("/")
                 .expiresAt(System.currentTimeMillis() + 7L * 24 * 3600 * 1000)
-                .build()
+            if (shareSubdomains) {
+                builder.domain(url.host)
+            } else {
+                builder.hostOnlyDomain(url.host)
+            }
+            val cookie = builder.build()
             store[cookieKey(cookie)] = cookie
             changed = true
         }

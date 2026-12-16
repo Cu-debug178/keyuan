@@ -99,4 +99,32 @@ class CampusHttpClientTest {
         assertEquals(null, calls.last().header("Authorization"))
         assertEquals(null, calls.last().header("Cookie"))
     }
+
+    @Test
+    fun rootDomainCookieImportsShareAcrossOfficialSubdomainsWithoutLeaking() {
+        val jar = CampusCookieJar()
+        jar.importHeader("https://haust.edu.cn/", "wengine_vpn_ticket=ticket123")
+        jar.importHeader("https://cas.haust.edu.cn/", "CASTGC=casOnly")
+
+        assertEquals(
+            "wengine_vpn_ticket=ticket123",
+            jar.cookieHeaderFor("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/courseTableForStd.action"),
+        )
+        assertEquals(
+            "wengine_vpn_ticket=ticket123",
+            jar.cookieHeaderFor("https://vpn.haust.edu.cn/"),
+        )
+        assertTrue(jar.cookieHeaderFor("https://cas.haust.edu.cn/cas/login").contains("CASTGC=casOnly"))
+        assertEquals("", jar.cookieHeaderFor("https://charge.qianze.top/api/v1/stations"))
+
+        val restored = CampusCookieJar().apply { restoreJson(jar.exportJson()) }
+        assertTrue(
+            restored.cookieHeaderFor("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/")
+                .contains("wengine_vpn_ticket=ticket123"),
+        )
+        assertFalse(
+            restored.cookieHeaderFor("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/")
+                .contains("CASTGC"),
+        )
+    }
 }

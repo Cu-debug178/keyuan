@@ -21,6 +21,7 @@ internal object CampusAuthPolicy {
     private val casHosts = setOf("cas.haust.edu.cn", "cas-haust-edu-cn-s.haust.edu.cn")
     private val schoolTransit = casHosts + setOf("vpn.haust.edu.cn", "webvpn.haust.edu.cn")
     private val authPath = Regex("/(?:login|verify|captcha|auth)(?:[/._]|$)", RegexOption.IGNORE_CASE)
+    private val eamsLandingPath = Regex("/eams/(?:loginExt|.*login[^/]*\\.action)", RegexOption.IGNORE_CASE)
 
     fun passwordHost(url: String, chaoxing: Boolean): String? {
         val parsed = url.toHttpUrlOrNull() ?: return null
@@ -34,7 +35,15 @@ internal object CampusAuthPolicy {
     fun schoolHome(url: String): Boolean {
         val u = url.toHttpUrlOrNull() ?: return false
         return u.scheme == "https" && u.host == "jwgl-haust-edu-cn-s.haust.edu.cn" &&
-            u.encodedPath.startsWith("/eams/") && !authPath.containsMatchIn(u.encodedPath)
+            u.encodedPath.startsWith("/eams/") &&
+            !authPath.containsMatchIn(u.encodedPath) &&
+            !eamsLandingPath.containsMatchIn(u.encodedPath)
+    }
+
+    fun isEamsLanding(url: String): Boolean {
+        val u = url.toHttpUrlOrNull() ?: return false
+        return u.scheme == "https" && u.host == "jwgl-haust-edu-cn-s.haust.edu.cn" &&
+            eamsLandingPath.containsMatchIn(u.encodedPath)
     }
 
     fun chaoxingHome(url: String): Boolean {
@@ -113,8 +122,22 @@ internal object CampusAuthPolicy {
             title: document.title || '',
             qr: /二维码.{0,10}(失效|过期)|请刷新二维码/.test(body) ? 'expired' :
                 /已扫码|扫描成功|在.{0,9}手机.{0,9}确认/.test(body) ? 'scanned' : '',
-            school: /教务|课表|学籍|教学周|当前学期/.test(body) && !/统一身份认证登录|请先登录/.test(body)
+            school: /退出|个人信息|课表查询|考试安排|成绩查询|我的课程|教务|课表|学籍|教学周|当前学期/.test(body) &&
+              !/统一身份认证|用户登录|用户名|忘记密码|请先登录/.test(body)
           });
+        })()
+    """
+
+    const val landingClickScript = """
+        (() => {
+          const norm = (s) => (s || '').replace(/\s+/g, '');
+          const visible = el => !!el && el.getClientRects().length > 0;
+          const cands = [...document.querySelectorAll('button, a, input[type=submit], input[type=button], .el-button, div, span, [role=button]')]
+            .filter(visible)
+            .filter(el => /^(?:登录|统一身份认证登录|立即登录)$/.test(norm(el.innerText || el.value || '')));
+          if (!cands.length) return 'none';
+          cands[0].click();
+          return 'clicked';
         })()
     """
 
@@ -125,10 +148,11 @@ internal object CampusAuthPolicy {
           if (!(trusted === 'passport2.chaoxing.com' ? location.pathname === '/login' :
                 location.pathname.replace(/\/+$/, '') === '/cas/login')) return 'wrong-page';
           const visible = el => !!el && el.getClientRects().length > 0 && !el.disabled && !el.readOnly;
+          const norm = s => (s || '').replace(/\s+/g, '');
           const inputs = [...document.querySelectorAll('input')].filter(visible);
           const user = inputs.find(i => /^(username|phone|uname|account|mobile)$/i.test(i.name) ||
                                        /^(username|phone|uname|account|mobile)$/i.test(i.id) ||
-                                       (i.type === 'text' && /学工号|学号|工号|账号|手机号/.test(i.placeholder || '')));
+                                       ((!i.type || i.type === 'text') && /学工号|学号|工号|账号|手机号/.test(i.placeholder || '')));
           const secret = inputs.find(i => i.type === 'password');
           if (!user || !secret) return 'missing';
           const form = secret.form || user.form;
@@ -141,7 +165,7 @@ internal object CampusAuthPolicy {
           if (inputs.some(i => /captcha|validatecode|verifycode|短信|验证码/i.test([i.name,i.id,i.placeholder].join(' '))) ||
               /完成安全验证|拖动滑块|拼图验证/.test(document.body?.innerText || '')) return 'verify';
           const submit = [...(form || document).querySelectorAll('#loginBtn,#loginButton,button[type=submit],input[type=submit],button.login-btn')].find(visible) ||
-              [...document.querySelectorAll('button')].find(e => visible(e) && /^(登录|统一身份认证登录|立即登录)$/.test((e.innerText || '').trim()));
+              [...document.querySelectorAll('input[type=button],input[name=button],.el-button,button,a,[role=button]')].find(e => visible(e) && /^(?:登录|统一身份认证登录|立即登录)$/.test(norm(e.innerText || e.value || '')));
           if (!submit || !visible(submit)) return 'filled';
           submit.click();
           return 'submitted';

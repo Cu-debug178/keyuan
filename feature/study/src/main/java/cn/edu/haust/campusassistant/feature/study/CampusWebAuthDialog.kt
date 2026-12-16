@@ -90,7 +90,6 @@ import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import cn.edu.haust.campusassistant.core.network.CampusDomainGuard
-import cn.edu.haust.campusassistant.core.network.CampusHttpClient
 import cn.edu.haust.campusassistant.core.network.CampusWebSession
 import kotlin.coroutines.resume
 import kotlin.math.hypot
@@ -159,6 +158,7 @@ fun CampusWebAuthDialog(
     var finished by remember(target) { mutableStateOf(false) }
     var message by remember(target) { mutableStateOf("") }
     val filledHosts = remember(target, attempt) { mutableSetOf<String>() }
+    val clickedLandingUrls = remember(target, attempt) { mutableSetOf<String>() }
     var submitted by remember(target, attempt) { mutableStateOf(false) }
     var qrOpened by remember(target, attempt) { mutableStateOf(false) }
     var morphState by remember(target) { mutableStateOf<AuthMorphState?>(null) }
@@ -228,14 +228,23 @@ fun CampusWebAuthDialog(
         if (finished) return
         finished = true
         val cookies = CampusWebSession.cookiesFor(web)
+        cookies.flush()
         val urls = buildSet {
             add(web.url.orEmpty())
             realm.hosts.forEach { add("https://$it/") }
             if (!cx) {
+                add("https://haust.edu.cn/")
+                add("https://vpn.haust.edu.cn/")
+                add("https://webvpn.haust.edu.cn/")
                 add("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/")
                 add("https://cas-haust-edu-cn-s.haust.edu.cn/cas/")
                 add("https://cas.haust.edu.cn/cas/")
+                add("https://i-haust-edu-cn-s.haust.edu.cn/")
+                add("https://jwc-haust-edu-cn-s.haust.edu.cn/")
+                add("https://portal-haust-edu-cn-s.haust.edu.cn/")
                 add("https://cwpay.haust.edu.cn/xysf/")
+            } else {
+                add("https://chaoxing.com/")
             }
         }
         urls.filter(String::isNotBlank).forEach { url -> cookieJar.importHeader(url, cookies.getCookie(url)) }
@@ -298,6 +307,10 @@ fun CampusWebAuthDialog(
                 if (Regex("(?:^|;\\s*)(?:_uid|UID|uf|vc3)=").containsMatchIn(cookies)) {
                     verified(web)
                     return@LaunchedEffect
+                }
+            } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.isEamsLanding(address) && !flag("password")) {
+                if (clickedLandingUrls.add(address)) {
+                    web.runScript(CampusAuthPolicy.landingClickScript)
                 }
             } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.schoolHome(address) && flag("school") && !flag("password")) {
                 verified(web)
@@ -582,12 +595,12 @@ fun CampusWebAuthDialog(
                                 onRelease = { CampusWebSession.release(it, realm) },
                                 factory = { context ->
                                     WebView(context).apply {
-                                        val cookies = CampusWebSession.prepare(this, realm)
+                                        val cookies = CampusWebSession.prepare(this, realm, allowLoginCompatibility = true)
                                         settings.javaScriptEnabled = true
                                         settings.domStorageEnabled = true
                                         settings.useWideViewPort = true
                                         settings.loadWithOverviewMode = true
-                                        settings.userAgentString = CampusHttpClient.DESKTOP_UA
+                                        settings.userAgentString = null
                                         webViewClient = object : WebViewClient() {
                                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
                                                 CampusWebSession.blockedResource(request)

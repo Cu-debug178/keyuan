@@ -44,20 +44,25 @@ object GlassEffects {
             if (depth <= 0.0) return half4(0.0);
 
             float2 normal = rounded / max(distance, 0.001);
-            float upper = clamp(-p.y / halfSize.y, 0.0, 1.0);
-            float lower = clamp(p.y / halfSize.y, 0.0, 1.0);
+            float up = clamp(-normal.y, 0.0, 1.0);
+            float down = clamp(normal.y, 0.0, 1.0);
             float left = clamp(-normal.x, 0.0, 1.0);
             float right = clamp(normal.x, 0.0, 1.0);
-            float rimHeight = clamp(normal.y, 0.0, 1.0);
-            float innerDistance = (depth / radius - 0.25) / 0.24;
-            float innerShade = exp(-innerDistance * innerDistance);
-            float shade = 0.145 + 0.106 * upper + 0.085 * left * innerShade - 0.109 * lower;
-            shade += innerShade * (0.08 + 0.053 * right) * (1.0 - 0.7 * lower);
-            shade = clamp(shade * thickness, 0.0, 0.45);
+
+            float bevel = max(min(radius, 18.0 * pixelsPerDp), 1.0);
+            float innerBand = 1.0 - smoothstep(bevel * 0.024, bevel * 0.22, depth);
+            float deepBand = 1.0 - smoothstep(bevel * 0.13, bevel * 0.72, depth);
+            float hx = (depth - bevel * 0.42) / max(bevel * 0.26, 0.5);
+            float ring = exp(-hx * hx);
+
+            float shade = innerBand * (up * 0.11 + left * 0.07 + right * 0.035 + down * 0.018) +
+                deepBand * left * 0.055 +
+                ring * (right * 0.055 + up * 0.035 + left * 0.025 + down * 0.018);
+            shade = clamp(shade * mix(1.0, 0.85, dark) * thickness, 0.0, 0.26);
 
             float edge = abs(depth - 0.95 * pixelsPerDp);
             float rim = 1.0 - smoothstep(0.15 * pixelsPerDp, 1.65 * pixelsPerDp, edge);
-            float reflection = rim * (0.14 + 0.43 * rimHeight + 0.23 * right + 0.20 * left);
+            float reflection = rim * (0.14 + 0.43 * down + 0.23 * right + 0.20 * left);
             float reach = clamp(max(bounds.x, bounds.y) * 0.9, 36.0 * pixelsPerDp, 180.0 * pixelsPerDp);
             float touchDistance = length(point - press.xy) / reach;
             float touch = (1.0 - smoothstep(0.0, 1.0, touchDistance)) * press.z;

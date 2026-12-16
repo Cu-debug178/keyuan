@@ -294,66 +294,56 @@ fun StudyScreen(
             refreshBusy = currentRefreshBusy,
             extra = if (activeTab == StudyTab.CHAOXING) {
                 {
-                    // D9：学习页头两个按钮「设置(N)」「学习通」（`Dashboard.tsx:742-755`）
+                    // D9：学习页头两个按钮「设置(N)」「打开 App」（`Dashboard.tsx:742-755`）
                     val ignoredCount = userPrefs.ignoredChaoxingCourses.size
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CCThemeColor.irisTint)
-                            .clickablePressable {
-                                haptics.light()
-                                chaoxingSettingsOpen = true
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = if (ignoredCount > 0) "设置($ignoredCount)" else "设置",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = CCThemeColor.iris,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CCThemeColor.irisTint)
-                            .clickablePressable {
-                                haptics.light()
-                                launchChaoxingApp(appContext)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Text(
-                            text = "打开 App",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = CCThemeColor.iris,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(CCThemeColor.irisTint)
+                                .clickablePressable {
+                                    haptics.light()
+                                    chaoxingSettingsOpen = true
+                                }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (ignoredCount > 0) "设置($ignoredCount)" else "设置",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CCThemeColor.iris,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(CCThemeColor.irisTint)
+                                .clickablePressable {
+                                    haptics.light()
+                                    launchChaoxingApp(appContext)
+                                }
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "打开 App",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CCThemeColor.iris,
+                            )
+                        }
                     }
                 }
             } else {
                 null
             },
         )
-
-        if (onBack == null) Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = CCSpace.Side)
-                .padding(bottom = 12.dp),
-        ) {
-            // 分段页签：课表 / 考试 / 空闲教室 / 学习通
-            CCSegmented(
-                options = StudyTab.entries.map { it to it.label },
-                selected = activeTab,
-                onSelect = { tab ->
-                    haptics.light()
-                    if (onOpenSection != null) onOpenSection(tab) else activeTab = tab
-                },
-                size = CCSegmentSize.Md,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when (activeTab) {

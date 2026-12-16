@@ -96,6 +96,7 @@ import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
+import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import kotlin.math.max
@@ -448,7 +449,7 @@ fun DashboardPanel(
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 4.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 14.dp, bottom = 30.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
             if (banner != null) {
@@ -1385,7 +1386,22 @@ private fun BannerRow(
 @Composable
 private fun DashConnectCard(loading: Boolean, onLogin: () -> Unit, onLaunchApp: () -> Unit) {
     val dark = LocalIsDark.current
-    Surface(color = cCard(dark), shape = RoundedCornerShape(CCRadius.Card)) {
+    val cardShape = RoundedCornerShape(CCRadius.Card)
+    val cardShadow = if (dark) Color(0x66000000) else CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha)
+    val primaryShadow = CCThemeColor.iris.copy(alpha = 0.26f)
+    val btnShape = RoundedCornerShape(CCRadius.Full)
+    Surface(
+        color = cCard(dark),
+        shape = cardShape,
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(
+                elevation = CCShadow.CardElevation,
+                shape = cardShape,
+                ambientColor = cardShadow,
+                spotColor = cardShadow,
+            ),
+    ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 26.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1407,37 +1423,53 @@ private fun DashConnectCard(loading: Boolean, onLogin: () -> Unit, onLaunchApp: 
                 lineHeight = 21.sp,
                 color = cGrey(dark),
                 textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 320.dp),
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(16.dp))
             Surface(
                 onClick = onLogin,
-                shape = RoundedCornerShape(CCRadius.Full),
+                shape = btnShape,
                 color = CCThemeColor.iris,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shadow(
+                        elevation = if (loading) 0.dp else 9.dp,
+                        shape = btnShape,
+                        ambientColor = primaryShadow,
+                        spotColor = primaryShadow,
+                    ),
             ) {
                 Text(
                     if (loading) "正在连接…" else "登录超星学习通",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight(650),
+                    color = if (dark) CCDarkColor.BrandInk else Color.White,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 13.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 13.dp),
                 )
             }
             Surface(
                 onClick = onLaunchApp,
-                shape = RoundedCornerShape(CCRadius.Full),
+                shape = btnShape,
                 color = cRaised(dark),
+                border = BorderStroke(1.dp, CCThemeColor.hairline),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    "打开学习通 App",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cInk(dark),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 12.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 42.dp)
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "打开学习通 App",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cInk(dark),
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }

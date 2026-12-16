@@ -56,4 +56,26 @@ class CampusAuthPolicyTest {
         assertEquals(0, resolveDaySwipeDelta(dx = 80f, dy = 70f, thresholdPx = 60f))
         assertEquals(0, resolveDaySwipeDelta(dx = 45f, dy = 0f, thresholdPx = 60f))
     }
+
+    @Test fun eamsLandingDetectsLoginPagesWithoutConfusingHomeOrCas() {
+        assertTrue(CampusAuthPolicy.isEamsLanding("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/loginExt.action"))
+        assertTrue(CampusAuthPolicy.isEamsLanding("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/login.action?foo=1"))
+        assertFalse(CampusAuthPolicy.schoolHome("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/loginExt.action"))
+        assertFalse(CampusAuthPolicy.isEamsLanding(EamsParser.CAS_LOGIN_URL))
+        assertTrue(CampusAuthPolicy.schoolHome(EamsParser.CAS_LOGIN_URL))
+        assertFalse(CampusAuthPolicy.isEamsLanding("https://cas.haust.edu.cn/cas/login"))
+        assertFalse(CampusAuthPolicy.isEamsLanding("http://jwgl-haust-edu-cn-s.haust.edu.cn/eams/loginExt.action"))
+    }
+
+    @Test fun passwordAndLandingScriptsSupportMobileCasButtonsAndLoggedInCheck() {
+        val script = CampusAuthPolicy.passwordScript("cas.haust.edu.cn", "20240001", "secret")
+        assertTrue(script.contains("input[type=button]"))
+        assertTrue(script.contains("input[name=button]"))
+        assertTrue(script.contains(".el-button"))
+        assertTrue(script.contains("e.value"))
+        assertTrue(CampusAuthPolicy.landingClickScript.contains("立即登录"))
+        assertTrue(CampusAuthPolicy.landingClickScript.contains("click()"))
+        assertTrue(CampusAuthPolicy.inspectPage.contains("退出|个人信息|课表查询|考试安排|成绩查询|我的课程"))
+        assertTrue(CampusAuthPolicy.inspectPage.contains("统一身份认证|用户登录|用户名|忘记密码|请先登录"))
+    }
 }

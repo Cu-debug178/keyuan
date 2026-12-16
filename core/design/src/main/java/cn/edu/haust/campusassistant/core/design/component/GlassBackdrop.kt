@@ -74,8 +74,8 @@ fun Modifier.ccGlassLighting(
     val outline = Path().apply { addOutline(shape.createOutline(size, layoutDirection, this@drawWithCache)) }
     val shade = if (dark) Color.Black else Color(0xFF575C70)
     val finish = Brush.verticalGradient(
-        0f to shade.copy(alpha = 0.26f * strength),
-        0.52f to shade.copy(alpha = 0.17f * strength),
+        0f to shade.copy(alpha = 0.12f * strength),
+        0.45f to shade.copy(alpha = 0.05f * strength),
         1f to Color.Transparent,
     )
     val rim = Brush.verticalGradient(
@@ -88,7 +88,7 @@ fun Modifier.ccGlassLighting(
             drawRect(light(spot.x, spot.y, amount))
         } else {
             clipPath(outline) {
-                drawPath(outline, finish)
+                drawPath(outline, finish, style = Stroke(3.dp.toPx()))
                 drawPath(outline, rim, style = Stroke(2.dp.toPx()))
                 if (amount > 0f) {
                     drawRect(
