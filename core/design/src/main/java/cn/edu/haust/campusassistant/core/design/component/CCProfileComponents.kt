@@ -2,12 +2,17 @@ package cn.edu.haust.campusassistant.core.design.component
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,9 +44,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -440,19 +449,64 @@ fun CCFloatingCta(
 }
 
 /**
+ * `.pf-ios-icon[data-tone]` 9 套渐变色调（`profile-system.css:304-335`）。
+ */
+enum class CCIosIconTone(val topHex: Long, val bottomHex: Long, val iconHex: Long) {
+    Blue(0xFF3898FF, 0xFF007AFF, 0xFF007AFF),
+    Green(0xFF3CD070, 0xFF28B956, 0xFF30B956),
+    Amber(0xFFFFB340, 0xFFFF9500, 0xFFFF9500),
+    Violet(0xFF8B7BFF, 0xFF5856D6, 0xFF5856D6),
+    Teal(0xFF32D2C8, 0xFF00A89D, 0xFF00A89D),
+    Sky(0xFF5AC8FA, 0xFF0EA5E9, 0xFF0EA5E9),
+    Pink(0xFFFF5F87, 0xFFFF2D55, 0xFFFF2D55),
+    Red(0xFFFF5A5F, 0xFFFF3B30, 0xFFFF3B30),
+    Neutral(0xFF6B7280, 0xFF4B5563, 0xFF687082),
+    ;
+
+    fun iconTint(dark: Boolean): Color = when (this) {
+        Neutral -> if (dark) Color(0xD1F3F4F8) else Color(0xD1151822)
+        Red -> if (dark) Color(0xFFFF6B81) else Color(0xFFD9364E)
+        else -> Color(iconHex)
+    }
+}
+
+/** iOS 30×30 圆角 8dp 渐变方标（`profile-system.css:286-312`）。 */
+@Composable
+fun CCIosIconBadge(
+    icon: ImageVector,
+    tone: CCIosIconTone,
+    modifier: Modifier = Modifier,
+    iconModifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = modifier
+            .size(30.dp)
+            .clip(shape)
+            .background(Brush.verticalGradient(listOf(Color(tone.topHex), Color(tone.bottomHex))))
+            .drawWithContent {
+                drawContent()
+                val stroke = 0.5.dp.toPx()
+                drawLine(
+                    color = Color(0x47FFFFFF),
+                    start = Offset(2.dp.toPx(), stroke * 0.5f),
+                    end = Offset(size.width - 2.dp.toPx(), stroke * 0.5f),
+                    strokeWidth = stroke,
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = iconModifier.size(17.dp),
+        )
+    }
+}
+
+/**
  * 设置行（iOS Inset Grouped 风格）—— 对应 `profile-system.css:249-392` 的 `.pf-row`。
- *
- * ```
- * min-height 52px; padding 11px 16px; gap 13px;
- * 标题 15.4sp/580 Ink；描述与值 12.8sp Grey；chevron 14dp Faint；
- * 行间 0.5px 分隔线，带图标时从 52px 起。
- * ```
- *
- * @param iconTint  图标着色（对应 `.pf-icon[data-tone]`；null = 不画图标）
- * @param value    右侧尾随文字
- * @param dot      值前的在线小圆点（`.pf-online-dot`）
- * @param badge    值胶囊化（`.pf-pill-badge`）
- * @param syncing  显示旋转刷新图标并禁用点击
  */
 @Composable
 fun CCSettingRow(
@@ -460,48 +514,107 @@ fun CCSettingRow(
     modifier: Modifier = Modifier,
     description: String? = null,
     value: String? = null,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    icon: ImageVector? = null,
     iconTint: Color? = null,
     tone: CCSettingTone = CCSettingTone.Neutral,
     dot: Boolean = false,
     badge: Boolean = false,
     syncing: Boolean = false,
     enabled: Boolean = true,
+    iosTone: CCIosIconTone? = null,
+    trailingIcon: ImageVector = CCIcons.Arrow,
     onClick: (() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val faint = if (dark) CCDarkColor.Faint else CCColor.Faint
     val danger = if (dark) Color(0xFFFF6B81) else Color(0xFFD9364E)
     val titleColor = if (tone == CCSettingTone.Red) danger else ink
     val interactive = onClick != null && enabled && !syncing
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressedBg by animateColorAsState(
+        targetValue = if (pressed && interactive) {
+            if (dark) Color(0x0FFFFFFF) else Color(0x0B0F172A)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(CCMotion.duration(140, reduced)),
+        label = "pf-row-bg",
+    )
+
+    val syncSpinAngle = if (syncing && !reduced) {
+        val transition = rememberInfiniteTransition(label = "row-sync")
+        val deg by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing)),
+            label = "row-sync-deg",
+        )
+        deg
+    } else {
+        0f
+    }
+    val shownIcon = if (syncing) CCIcons.Sync else icon
+    val spinMod = if (syncing && !reduced) Modifier.graphicsLayer { rotationZ = syncSpinAngle } else Modifier
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 52.dp)
-            .then(if (interactive) Modifier.clickablePressable(onClick = onClick!!) else Modifier)
+            .background(pressedBg)
+            .then(
+                if (interactive) {
+                    Modifier
+                        .pressScale(
+                            interaction = interaction,
+                            animate = true,
+                            targetScale = 0.988f,
+                            durationMs = 150,
+                        )
+                        .clickableNoRipple(
+                            enabled = true,
+                            interactionSource = interaction,
+                        ) {
+                            haptics.light()
+                            onClick?.invoke()
+                        }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 16.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
-            Box(modifier = Modifier.width(30.dp), contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = if (syncing) CCIcons.Sync else icon,
-                    contentDescription = null,
-                    tint = iconTint ?: grey,
-                    modifier = Modifier.size(19.dp),
+        if (shownIcon != null) {
+            if (iosTone != null) {
+                CCIosIconBadge(
+                    icon = shownIcon,
+                    tone = iosTone,
+                    iconModifier = spinMod,
                 )
+                Spacer(Modifier.width(13.dp))
+            } else {
+                Box(modifier = Modifier.width(24.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = shownIcon,
+                        contentDescription = null,
+                        tint = iconTint ?: grey,
+                        modifier = spinMod.size(19.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
             }
-            Spacer(Modifier.width(9.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 color = if (enabled) titleColor else titleColor.copy(alpha = 0.45f),
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 15.4.sp,
+                fontWeight = FontWeight(580),
                 lineHeight = 21.sp,
             )
             if (!description.isNullOrBlank()) {
@@ -510,7 +623,7 @@ fun CCSettingRow(
                     text = description,
                     color = grey.copy(alpha = if (enabled) 1f else 0.5f),
                     fontSize = 12.8.sp,
-                    lineHeight = 17.sp,
+                    lineHeight = 17.5.sp,
                 )
             }
         }
@@ -531,7 +644,7 @@ fun CCSettingRow(
                         text = value,
                         color = if (dark) CCDarkColor.Iris else CCColor.Iris,
                         fontSize = 11.8.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight(650),
                         modifier = Modifier
                             .clip(RoundedCornerShape(CCRadius.Full))
                             .background(if (dark) CCDarkColor.IrisTint else Color(0x1C5548D9))
@@ -550,7 +663,7 @@ fun CCSettingRow(
         if (onClick != null) {
             Spacer(Modifier.width(5.dp))
             Icon(
-                imageVector = CCIcons.Arrow,
+                imageVector = trailingIcon,
                 contentDescription = null,
                 tint = faint,
                 modifier = Modifier.size(14.dp),
@@ -564,14 +677,22 @@ enum class CCSettingTone { Neutral, Red }
 
 /** 行间分隔线（`.pf-row + .pf-row::before`，0.5dp，起点随图标变化）。 */
 @Composable
-fun CCSettingDivider(hasIcon: Boolean = false) {
+fun CCSettingDivider(
+    hasIcon: Boolean = false,
+    iosIcon: Boolean = false,
+) {
     val dark = LocalIsDark.current
+    val startPad = when {
+        iosIcon -> 59.dp
+        hasIcon -> 52.dp
+        else -> 16.dp
+    }
     Box(
         Modifier
             .fillMaxWidth()
-            .padding(start = if (hasIcon) 55.dp else 16.dp)
-            .height(0.6.dp)
-            .background(if (dark) Color(0x12FFFFFF) else Color(0x0F0F172A)),
+            .padding(start = startPad)
+            .height(0.5.dp)
+            .background(if (dark) Color(0x14FFFFFF) else Color(0x0F0F172A)),
     )
 }
 

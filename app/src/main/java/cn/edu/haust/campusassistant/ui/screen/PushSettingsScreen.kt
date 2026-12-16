@@ -4,29 +4,33 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -37,12 +41,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,14 +66,19 @@ import cn.edu.haust.campusassistant.core.datastore.UserPreferences
 import cn.edu.haust.campusassistant.core.design.component.CCActionOption
 import cn.edu.haust.campusassistant.core.design.component.CCActionSheet
 import cn.edu.haust.campusassistant.core.design.component.CCFloatingCta
+import cn.edu.haust.campusassistant.core.design.component.CCGlassButton
+import cn.edu.haust.campusassistant.core.design.component.CCGlassSize
+import cn.edu.haust.campusassistant.core.design.component.CCGlassVariant
+import cn.edu.haust.campusassistant.core.design.component.CCPageHeader
 import cn.edu.haust.campusassistant.core.design.component.CCSettingGroupLabel
 import cn.edu.haust.campusassistant.core.design.component.CCSwitch
-import cn.edu.haust.campusassistant.core.design.component.SolidCard
-import cn.edu.haust.campusassistant.core.design.component.clickableNoRipple
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
+import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
 import cn.edu.haust.campusassistant.feature.study.PushSchedule
@@ -147,6 +164,18 @@ fun PushSettingsScreen(
     LaunchedEffect(Unit) {
         refresh()
         refreshNext()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refresh()
+                refreshNext()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // ── 交互逻辑（与 PushSettingsView.tsx 的 handle* 一一对应）──────────────
@@ -325,33 +354,12 @@ fun PushSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(horizontal = CCSpace.Side)
-                .padding(top = 6.dp, bottom = 96.dp),
+                .padding(top = 68.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // ── 页头（AppHeader title=推送与提醒 onBack）──────────────────
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(sheetBg)
-                        .border(1.dp, if (dark) Color(0x14FFFFFF) else Color(0x0A0F172A), RoundedCornerShape(CCRadius.Full))
-                        .clickableNoRipple(onClick = onBack),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(CCIcons.Left, contentDescription = "返回我的", tint = ink, modifier = Modifier.size(18.dp))
-                }
-                Text("推送与提醒", color = ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
-
             // ── 总开关卡 ────────────────────────────────────────────────
-            SolidCard(modifier = Modifier.fillMaxWidth()) {
+            PushGroup(title = null, dimmed = false, dark = dark) {
                 Column {
                     Row(
                         modifier = Modifier
@@ -382,13 +390,17 @@ fun PushSettingsScreen(
                         )
                     }
                     if (prefs.enabled && !nextText.isNullOrBlank()) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .height(0.6.dp)
+                                .background(if (dark) Color(0x12FFFFFF) else CCColor.Hairline),
+                        )
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                .background(if (dark) Color(0x08FFFFFF) else Color(0x050F172A))
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
@@ -402,7 +414,14 @@ fun PushSettingsScreen(
                                     .padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                             Spacer(Modifier.width(8.dp))
-                            Text(nextText.orEmpty(), color = ink, fontSize = 12.5.sp, maxLines = 2)
+                            Text(
+                                text = nextText.orEmpty(),
+                                color = grey,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
@@ -667,6 +686,17 @@ fun PushSettingsScreen(
             }
         }
 
+        // ── 吸顶页头 ────────────────────────────────────────────────────
+        CCPageHeader(
+            title = "推送与提醒",
+            subtitle = null,
+            onBack = onBack,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .padding(horizontal = CCSpace.Side, vertical = 6.dp),
+        )
+
         // ── 底部悬浮 CTA「测试实时活动」─────────────────────────────────
         CCFloatingCta(
             label = "测试实时活动",
@@ -717,17 +747,30 @@ private fun PushGroup(
     dark: Boolean,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
+    val reduced = LocalReducedMotion.current
+    val groupAlpha by animateFloatAsState(
+        targetValue = if (dimmed) 0.48f else 1f,
+        animationSpec = tween(CCMotion.duration(180, reduced)),
+        label = "pushGroupAlpha",
+    )
+    val shape = RoundedCornerShape(22.dp)
+    val cardBg = if (dark) Color(0xFF141519) else CCColor.Card
+    val cardBorder = if (dark) Color(0x14FFFFFF) else Color(0x0A0F172A)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (title != null) CCSettingGroupLabel(title)
-        SolidCard(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = groupAlpha }
+                .clip(shape)
+                .background(cardBg, shape)
+                .border(1.dp, cardBorder, shape),
+        ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 content = content,
             )
         }
-    }
-    if (dimmed) {
-        // `.sd-card.is-dimmed { opacity: .56 }` 的降级表达：开关与行自身禁用态已覆盖
     }
 }
 
@@ -770,14 +813,31 @@ private fun PushPickerRow(
     chevrons: Boolean = false,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val faint = if (dark) CCDarkColor.Faint else CCColor.Faint
     val alpha = if (enabled) 1f else 0.45f
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val rowBg by animateColorAsState(
+        targetValue = if (pressed && enabled) {
+            if (dark) Color(0x14FFFFFF) else Color(0x0A0F172A)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = tween(CCMotion.duration(120, reduced)),
+        label = "pushPickerBg",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (enabled) Modifier.clickableNoRipple(onClick = onClick) else Modifier)
+            .background(rowBg)
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
+                haptics.light()
+                onClick()
+            }
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -788,14 +848,40 @@ private fun PushPickerRow(
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f),
         )
-        Text(value, color = grey.copy(alpha = alpha), fontSize = 13.5.sp)
-        Spacer(Modifier.width(4.dp))
-        Icon(
-            imageVector = if (chevrons) CCIcons.ChevronUp else CCIcons.Arrow,
-            contentDescription = null,
-            tint = faint.copy(alpha = alpha),
-            modifier = Modifier.size(15.dp),
+        Text(
+            text = value,
+            color = grey.copy(alpha = alpha),
+            fontSize = 13.5.sp,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
         )
+        Spacer(Modifier.width(4.dp))
+        if (chevrons) {
+            val chevronColor = faint.copy(alpha = alpha)
+            Canvas(modifier = Modifier.size(14.dp)) {
+                val w = this.size.width
+                val h = this.size.height
+                val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                val upPath = Path().apply {
+                    moveTo(w * 0.25f, h * 0.40f)
+                    lineTo(w * 0.50f, h * 0.16f)
+                    lineTo(w * 0.75f, h * 0.40f)
+                }
+                val downPath = Path().apply {
+                    moveTo(w * 0.25f, h * 0.60f)
+                    lineTo(w * 0.50f, h * 0.84f)
+                    lineTo(w * 0.75f, h * 0.60f)
+                }
+                drawPath(upPath, color = chevronColor, style = stroke)
+                drawPath(downPath, color = chevronColor, style = stroke)
+            }
+        } else {
+            Icon(
+                imageVector = CCIcons.Arrow,
+                contentDescription = null,
+                tint = faint.copy(alpha = alpha),
+                modifier = Modifier.size(15.dp),
+            )
+        }
     }
 }
 
@@ -816,18 +902,12 @@ private fun PushPillButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dark = LocalIsDark.current
-    val bg = if (dark) CCDarkColor.Chip else CCColor.Chip
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    Box(
-        modifier = modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(CCRadius.Full))
-            .background(bg)
-            .clickableNoRipple(onClick = onClick)
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-    }
+    CCGlassButton(
+        onClick = { onClick() },
+        modifier = modifier,
+        variant = CCGlassVariant.Secondary,
+        size = CCGlassSize.Sm,
+        block = true,
+        text = text,
+    )
 }

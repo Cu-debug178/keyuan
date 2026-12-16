@@ -1,69 +1,137 @@
 package cn.edu.haust.campusassistant.ui.screen
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.EaseInOutSine
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.activity.compose.BackHandler
-import kotlinx.coroutines.CancellationException
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.coroutines.withContext
 import cn.edu.haust.campusassistant.BuildConfig
-import cn.edu.haust.campusassistant.core.datastore.UpdateSettings
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
-import cn.edu.haust.campusassistant.core.design.component.CCSettingDivider
+import cn.edu.haust.campusassistant.core.design.component.CCGlassButton
+import cn.edu.haust.campusassistant.core.design.component.CCGlassSize
+import cn.edu.haust.campusassistant.core.design.component.CCGlassVariant
+import cn.edu.haust.campusassistant.core.design.component.CCModal
 import cn.edu.haust.campusassistant.core.design.component.CCSwitch
 import cn.edu.haust.campusassistant.core.design.component.clickableNoRipple
+import cn.edu.haust.campusassistant.core.design.component.clickablePressable
+import cn.edu.haust.campusassistant.core.design.component.pressScale
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
+import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
+import cn.edu.haust.campusassistant.core.design.token.CCColor
+import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
+import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
-import cn.edu.haust.campusassistant.core.design.token.CCSpace
-import cn.edu.haust.campusassistant.ui.screen.campus
-import java.time.LocalDate
+import java.io.File
+import java.util.Locale
 
-/** 更新概览、版本说明、更新偏好和历史日志。 */
+private fun formatUpdateBytes(bytes: Long): String {
+    if (bytes <= 0L) return ""
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
+    return String.format(Locale.US, "%.1f MB", kb / 1024.0)
+}
+
+private fun openUnknownSourcesSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+        Uri.parse("package:${context.packageName}"),
+    ).apply {
+        if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    runCatching { context.startActivity(intent) }
+}
+
+/** 更新概览、版本说明、更新偏好和历史日志（1:1 对齐 ImmersiveUpdateView.tsx）。 */
 @Composable
 fun UpdateScreen(
     onBack: () -> Unit,
@@ -72,16 +140,23 @@ fun UpdateScreen(
     val app = campus()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val prefs by app.prefs.preferences.collectAsState(initial = UserPreferences())
     val settings = prefs.updateSettings
 
     var step by remember { mutableStateOf("overview") }
+    var stepDir by remember { mutableIntStateOf(1) }
+    var menuOpen by remember { mutableStateOf(false) }
     var checking by remember { mutableStateOf(false) }
-    var downloading by remember { mutableStateOf(false) }
-    var savedApk by remember { mutableStateOf<java.io.File?>(null) }
-    var downloadTotal by remember { mutableStateOf(0L) }
-    var downloadBytes by remember { mutableStateOf(0L) }
+    var phase by remember { mutableStateOf("idle") } // idle | downloading | needs_permission | error
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var savedApk by remember { mutableStateOf<File?>(null) }
+    var downloadTotal by remember { mutableLongStateOf(0L) }
+    var downloadBytes by remember { mutableLongStateOf(0L) }
+    var speedBytesPerSec by remember { mutableLongStateOf(0L) }
     var statusHint by remember { mutableStateOf("") }
+    var errMsg by remember { mutableStateOf("") }
     var available by remember { mutableStateOf<RemoteRelease?>(null) }
     var history by remember { mutableStateOf(BUNDLED_CHANGELOG) }
     var historyLoading by remember { mutableStateOf(false) }
@@ -92,10 +167,19 @@ fun UpdateScreen(
         cn.edu.haust.campusassistant.util.ExternalLinks.open(context, url)
     }
 
+    fun goStep(target: String, dir: Int) {
+        menuOpen = false
+        haptics.light()
+        stepDir = dir
+        step = target
+    }
+
     fun runCheck(silent: Boolean) {
+        if (checking) return
         if (!silent) {
             checking = true
             statusHint = ""
+            errMsg = ""
         }
         scope.launch {
             try {
@@ -103,16 +187,11 @@ fun UpdateScreen(
                 val best = manifest.best
                 if (best != null) {
                     available = best
-                    if (!silent) {
-                        statusHint = "发现新版本 v${best.versionName}"
-                    } else if (best.versionName != settings.ignoredVersion) {
-                        available = best
-                    }
+                    if (!silent) statusHint = "发现新版本 v${best.versionName}"
                 } else {
                     available = null
                     if (!silent) {
                         statusHint = "当前 v${BuildConfig.VERSION_NAME} 已是最新版本"
-                        onToast(statusHint)
                     }
                 }
                 if (manifest.changelog.isNotEmpty()) {
@@ -124,7 +203,6 @@ fun UpdateScreen(
             } catch (failure: Exception) {
                 if (!silent) {
                     statusHint = failure.message ?: "检查更新失败，请检查网络后重试"
-                    onToast(statusHint)
                 }
             } finally {
                 if (!silent) checking = false
@@ -141,28 +219,106 @@ fun UpdateScreen(
             historyFromCloud = true
         }
     }
-    BackHandler(step != "overview") { step = "overview" }
 
-    fun openInstaller(release: RemoteRelease) {
-        if (downloading) return
-        downloading = true
-        scope.launch {
+    LaunchedEffect(step) {
+        if (step == "history" && !historyFromCloud && !historyLoading) {
+            historyLoading = true
+            try {
+                val manifest = app.updates.check(settings.includeBeta)
+                if (manifest.changelog.isNotEmpty()) {
+                    history = manifest.changelog
+                    historyFromCloud = true
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            } finally {
+                historyLoading = false
+            }
+        }
+    }
+
+    BackHandler {
+        when {
+            menuOpen -> menuOpen = false
+            step != "overview" -> goStep("overview", -1)
+            else -> onBack()
+        }
+    }
+
+    fun startDownload(release: RemoteRelease) {
+        if (phase == "downloading") return
+        haptics.medium()
+        errMsg = ""
+        downloadBytes = 0L
+        downloadTotal = release.size
+        speedBytesPerSec = 0L
+        phase = "downloading"
+        downloadJob = scope.launch {
+            var lastAt = System.currentTimeMillis()
+            var lastBytes = 0L
             try {
                 val apk = savedApk ?: app.updates.download(release) { received, total ->
-                    downloadBytes = received
-                    downloadTotal = total
+                    val now = System.currentTimeMillis()
+                    val dt = (now - lastAt).coerceAtLeast(1L)
+                    val rate = if (dt >= 350L || (total > 0L && received >= total)) {
+                        val computed = ((received - lastBytes).coerceAtLeast(0L) * 1000L) / dt
+                        lastAt = now
+                        lastBytes = received
+                        computed
+                    } else null
+                    scope.launch(Dispatchers.Main.immediate) {
+                        downloadBytes = received
+                        if (total > 0L) downloadTotal = total
+                        if (rate != null) speedBytesPerSec = rate
+                    }
                 }.also { savedApk = it }
-                val open = app.updates.install(context, apk, release)
-                statusHint = if (open) "已打开系统安装器" else "允许此应用安装后，返回点击「安装已下载更新」"
+                val installed = app.updates.install(context, apk, release)
+                if (installed) {
+                    phase = "idle"
+                    statusHint = "已打开系统安装器"
+                } else {
+                    phase = "needs_permission"
+                    statusHint = "允许此应用安装后，返回点击「我已开启，继续安装」"
+                }
             } catch (cancelled: CancellationException) {
+                phase = "idle"
+                downloadBytes = 0L
+                speedBytesPerSec = 0L
                 throw cancelled
             } catch (failure: Exception) {
                 savedApk = null
                 downloadBytes = 0L
-                statusHint = failure.message ?: "更新下载失败"
-                onToast(statusHint)
+                speedBytesPerSec = 0L
+                errMsg = failure.message ?: "下载失败，请稍后重试"
+                phase = "error"
             } finally {
-                downloading = false
+                downloadJob = null
+            }
+        }
+    }
+
+    fun cancelDownload() {
+        haptics.light()
+        downloadJob?.cancel()
+        downloadJob = null
+        phase = "idle"
+        downloadBytes = 0L
+        speedBytesPerSec = 0L
+    }
+
+    fun retryInstall(release: RemoteRelease) {
+        val apk = savedApk ?: return
+        scope.launch {
+            try {
+                val ok = app.updates.install(context, apk, release)
+                if (ok) {
+                    phase = "idle"
+                    statusHint = "已打开系统安装器"
+                }
+            } catch (failure: Exception) {
+                errMsg = failure.message ?: "调起安装失败"
+                phase = "error"
             }
         }
     }
@@ -173,412 +329,1260 @@ fun UpdateScreen(
         "history" -> "历史发布日志"
         else -> "软件更新"
     }
+    val hasUpdate = available != null
     val displayVersion = available?.versionName ?: BuildConfig.VERSION_NAME
+    val downloading = phase == "downloading"
+    val pct = if (downloadTotal > 0L) ((downloadBytes * 100) / downloadTotal).toInt().coerceIn(0, 100) else 0
+
+    // 背景球 & 图标舞台无限动效（遵守 Reduced Motion）
+    val infinite = rememberInfiniteTransition(label = "updAmbient")
+    val orbADelta by infinite.animateFloat(
+        initialValue = -14f,
+        targetValue = 14f,
+        animationSpec = infiniteRepeatable(tween(10000, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "orbA",
+    )
+    val orbBDelta by infinite.animateFloat(
+        initialValue = 14f,
+        targetValue = -14f,
+        animationSpec = infiniteRepeatable(tween(12000, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "orbB",
+    )
+    val ringScaleOuter by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(tween(4200, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "ringOuter",
+    )
+    val ringAlphaOuter by infinite.animateFloat(
+        initialValue = 0.72f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(4200, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "ringOuterA",
+    )
+    val ringScaleInner by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(tween(4200, easing = EaseInOutSine), RepeatMode.Reverse, StartOffset(600)),
+        label = "ringInner",
+    )
+    val iconFloatY by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = -7f,
+        animationSpec = infiniteRepeatable(tween(3800, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "iconFloat",
+    )
+    val iconFloatScale by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.025f,
+        animationSpec = infiniteRepeatable(tween(3800, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "iconFloatScale",
+    )
+    val iconPulseScale by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = EaseInOutSine), RepeatMode.Reverse),
+        label = "iconPulse",
+    )
+    val radarWave1 by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = CCMotion.SpringEasing), RepeatMode.Restart),
+        label = "radar1",
+    )
+    val radarWave2 by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = CCMotion.SpringEasing), RepeatMode.Restart, StartOffset(900)),
+        label = "radar2",
+    )
+
+    @Composable
+    fun PrimaryActionSlot() {
+        when (phase) {
+            "downloading" -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xAD14162E))
+                        .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(20.dp))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "正在下载并校验安装包…",
+                            color = Color(0xD1FFFFFF),
+                            fontSize = 12.5.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = if (downloadTotal > 0L) "$pct%" else "下载中",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .background(Color(0x29FFFFFF)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(fraction = if (downloadTotal > 0L) (pct.coerceAtLeast(5) / 100f) else 0.16f)
+                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .background(Brush.horizontalGradient(listOf(Color(0xFF9DB8FF), Color.White))),
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val sizeText = if (downloadTotal > 0L) {
+                            "${formatUpdateBytes(downloadBytes)} / ${formatUpdateBytes(downloadTotal)}"
+                        } else {
+                            "正在连接云端镜像…"
+                        }
+                        val speedSuffix = if (speedBytesPerSec > 0L) " · ${formatUpdateBytes(speedBytesPerSec)}/s" else ""
+                        Text(
+                            text = sizeText + speedSuffix,
+                            color = Color(0xBDFFFFFF),
+                            fontSize = 12.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "取消",
+                            color = Color(0xFFFFB4C0),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .clickableNoRipple { cancelDownload() }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+            }
+            "needs_permission" -> {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WhitePillCta(
+                        text = "去开启安装权限",
+                        enabled = true,
+                        onClick = {
+                            haptics.light()
+                            openUnknownSourcesSettings(context)
+                        },
+                    )
+                    GlassPillCta(
+                        text = "我已开启，继续安装",
+                        onClick = {
+                            haptics.light()
+                            available?.let { retryInstall(it) }
+                        },
+                    )
+                }
+            }
+            else -> {
+                val rel = available
+                val label = when {
+                    rel != null && phase == "error" -> "重新下载并安装"
+                    rel != null && savedApk != null -> "安装已下载更新"
+                    rel != null -> "下载并安装"
+                    checking -> "正在检查云端版本…"
+                    else -> "立即检查更新"
+                }
+                WhitePillCta(
+                    text = label,
+                    enabled = !checking,
+                    onClick = {
+                        if (rel == null) {
+                            haptics.light()
+                            runCheck(silent = false)
+                        } else {
+                            startDownload(rel)
+                        }
+                    },
+                )
+            }
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.linearGradient(
-                    listOf(Color(0xFF0B0E29), Color(0xFF1D1E56), Color(0xFF2A246D), Color(0xFF101438)),
-                ),
-            ),
+            .background(Color(0xFF0D102B)),
     ) {
+        // 168deg 背景渐变与 3 个漂浮玻璃球
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = this.size.width
+            val h = this.size.height
+            drawRect(
+                brush = Brush.linearGradient(
+                    colorStops = arrayOf(
+                        0.00f to Color(0xFF0B0E29),
+                        0.46f to Color(0xFF1D1E56),
+                        0.74f to Color(0xFF2A246D),
+                        1.00f to Color(0xFF101438),
+                    ),
+                    start = Offset(w * 0.1f, 0f),
+                    end = Offset(w * 0.9f, h),
+                ),
+            )
+            val aShift = if (reduced) 0f else orbADelta.dp.toPx()
+            val bShift = if (reduced) 0f else orbBDelta.dp.toPx()
+            // Orb 3：顶部静态紫光
+            val orb3R = 130.dp.toPx()
+            val orb3Center = Offset(w * 0.16f + orb3R, -70.dp.toPx() + orb3R)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0f to Color(0x577262E8),
+                        0.7f to Color.Transparent,
+                        1f to Color.Transparent,
+                    ),
+                    center = orb3Center,
+                    radius = orb3R,
+                ),
+                radius = orb3R,
+                center = orb3Center,
+            )
+            // Orb 1：右中悬浮玻璃球（10s）
+            val orb1R = 220.dp.toPx()
+            val orb1Center = Offset(w + 130.dp.toPx() - orb1R, h * 0.26f + orb1R + aShift)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to Color(0x9ED7E4FF),
+                        0.42f to Color(0x618278F5),
+                        0.76f to Color(0x0A2C2982),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset(orb1Center.x - orb1R * 0.36f, orb1Center.y - orb1R * 0.36f),
+                    radius = orb1R * 1.18f,
+                ),
+                radius = orb1R,
+                center = orb1Center,
+            )
+            drawCircle(
+                color = Color(0x28FFFFFF),
+                radius = orb1R - 1.dp.toPx(),
+                center = orb1Center,
+                style = Stroke(width = 1.dp.toPx()),
+            )
+            // Orb 2：左下悬浮玻璃球（12s）
+            val orb2R = 190.dp.toPx()
+            val orb2Center = Offset(-140.dp.toPx() + orb2R, h * 0.94f - orb2R + bShift)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0.00f to Color(0x8F9AD2FF),
+                        0.48f to Color(0x525C7CE8),
+                        0.76f to Color(0x0A1E2678),
+                        1.00f to Color.Transparent,
+                    ),
+                    center = Offset(orb2Center.x + orb2R * 0.28f, orb2Center.y - orb2R * 0.38f),
+                    radius = orb2R * 1.18f,
+                ),
+                radius = orb2R,
+                center = orb2Center,
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .navigationBarsPadding(),
         ) {
-            // 顶栏（`.pf-upd-topbar`）
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            // ── 顶栏（`.pf-upd-topbar` + 右上角 ⋮ 磨砂菜单）──────────
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(Color(0x1FFFFFFF))
-                        .border(1.dp, Color(0x29FFFFFF), RoundedCornerShape(CCRadius.Full))
-                        .clickableNoRipple {
-                            when (step) {
-                                "overview" -> onBack()
-                                else -> step = "overview"
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Icon(CCIcons.Left, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(18.dp))
-                }
-                Text(topTitle, color = Color(0xFFF6F7FB), fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            }
-
-            when (step) {
-                "overview" -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(136.dp)
-                                .clip(RoundedCornerShape(CCRadius.Full))
-                                .background(Color(0x1AFFFFFF))
-                                .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(CCRadius.Full)),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            // `.pf-upd-app-icon`：82×82、圆角 22、外高光 1px + 深色投影（0 16px 36px rgba(9,12,42,.52)）
-                            KexiaomiaoAppIcon(
-                                size = AppLogoSpec.UpdateSize,
-                                radius = AppLogoSpec.UpdateRadius,
-                                shadowElevation = AppLogoSpec.UpdateShadowElevation,
-                                shadowColor = AppLogoSpec.UpdateShadowColor,
-                                ringColor = AppLogoSpec.UpdateRing,
-                                ringWidth = AppLogoSpec.UpdateRingWidth,
-                                contentDescription = null,
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(displayVersion, color = Color(0xFFF6F7FB), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        Text("科小喵", color = Color(0xFFF6F7FB), fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = if (available != null) "正式版" else "当前 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                            color = Color(0xB8FFFFFF),
-                            fontSize = 13.sp,
-                        )
-                    }
-
-                    // 玻璃状态卡（`.pf-upd-glass-card`）
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(Color(0x14FFFFFF))
-                            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(22.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    if (available != null) "发现新版本" else if (checking) "正在检查云端版本…" else "已是最新版本",
-                                    color = Color(0xFFF6F7FB),
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                if (statusHint.isNotEmpty()) {
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(statusHint, color = Color(0xB8FFFFFF), fontSize = 12.sp)
-                                }
-                            }
-                            if (available != null) {
-                                Text("v${available!!.versionName}", color = Color(0xFFA99CF0), fontSize = 12.5.sp)
-                            }
-                        }
-                        if (available != null) {
-                            Text(
-                                "查看更新说明 ›",
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(CCRadius.Full))
-                                    .background(Color(0x26FFFFFF))
-                                    .clickableNoRipple { step = "notes" }
-                                    .padding(vertical = 11.dp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
-                        } else {
-                            Text(
-                                "更新通道：${if (settings.includeBeta) "正式版 + Beta" else "仅正式版"}",
-                                color = Color.White,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(CCRadius.Full))
-                                    .background(Color(0x26FFFFFF))
-                                    .clickableNoRipple { step = "settings" }
-                                    .padding(vertical = 11.dp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
-                        }
-                    }
-
-                    // 主按钮（白色 CTA）
+                    val backInteraction = remember { MutableInteractionSource() }
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp)
-                            .clip(RoundedCornerShape(CCRadius.Full))
-                            .background(Color.White.copy(alpha = if (checking) 0.6f else 1f))
-                            .clickableNoRipple(enabled = !checking && !downloading) {
-                                val release = available
-                                if (release == null) runCheck(silent = false) else openInstaller(release)
+                            .size(40.dp)
+                            .pressScale(backInteraction, targetScale = 0.9f, durationMs = 200)
+                            .clip(CircleShape)
+                            .background(Color(0x1FFFFFFF))
+                            .border(1.dp, Color(0x29FFFFFF), CircleShape)
+                            .clickableNoRipple(interactionSource = backInteraction) {
+                                haptics.light()
+                                if (step != "overview") goStep("overview", -1) else onBack()
                             },
                         contentAlignment = Alignment.Center,
                     ) {
+                        Icon(CCIcons.Left, contentDescription = "返回", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    AnimatedContent(
+                        targetState = topTitle,
+                        transitionSpec = {
+                            val d = CCMotion.duration(200, reduced)
+                            (fadeIn(tween(d)) + slideInVertically(tween(d, easing = CCMotion.SpringEasing)) { 8 })
+                                .togetherWith(fadeOut(tween(CCMotion.duration(120, reduced))))
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "updTopTitle",
+                    ) { titleText ->
                         Text(
-                            text = when {
-                                downloading && downloadTotal > 0 -> "下载中 " + (downloadBytes * 100 / downloadTotal).coerceIn(0, 100) + "%"
-                                downloading -> "正在准备更新…"
-                                savedApk != null -> "安装已下载更新"
-                                available != null -> "下载并安装"
-                                checking -> "正在检查云端版本…"
-                                else -> "立即检查更新"
-                            },
-                            color = Color(0xFF101438),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = titleText,
+                            color = Color(0xFFF6F7FB),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
                         )
                     }
-
-                    if (available != null) {
-                        Text(
-                            "忽略此版本提醒",
-                            color = Color(0xB8FFFFFF),
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickableNoRipple {
-                                    scope.launch {
-                                        app.prefs.setUpdateSettings(
-                                            settings.copy(ignoredVersion = available!!.versionName),
-                                        )
-                                        onToast("已忽略 v${available!!.versionName} 的提醒")
-                                        onBack()
-                                    }
-                                }
-                                .padding(vertical = 10.dp),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        )
-                    }
-
-                    // 快捷入口（菜单里也有，这里平铺方便触达）
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        UpdateLinkButton("自动更新设置", Modifier.weight(1f)) { step = "settings" }
-                        UpdateLinkButton("历史发布日志", Modifier.weight(1f)) { step = "history" }
-                    }
-                    Spacer(Modifier.height(20.dp))
-                }
-
-                "notes" -> {
-                    Column(
+                    val menuInteraction = remember { MutableInteractionSource() }
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(Color(0x14FFFFFF))
-                            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(22.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .size(40.dp)
+                            .pressScale(menuInteraction, targetScale = 0.9f, durationMs = 200)
+                            .clip(CircleShape)
+                            .background(Color(0x1FFFFFFF))
+                            .border(1.dp, Color(0x29FFFFFF), CircleShape)
+                            .clickableNoRipple(interactionSource = menuInteraction) {
+                                haptics.light()
+                                menuOpen = !menuOpen
+                            },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("软件版本", color = Color(0xB8FFFFFF), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                            Text("v$displayVersion", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(0.6.dp)
-                                .background(Color(0x1FFFFFFF)),
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickableNoRipple { notesExpanded = !notesExpanded },
-                            verticalAlignment = Alignment.CenterVertically,
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.5.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Text("更新说明", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Icon(
-                                if (notesExpanded) CCIcons.ChevronUp else CCIcons.Arrow,
-                                contentDescription = null,
-                                tint = Color(0xB8FFFFFF),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        if (notesExpanded && available != null) {
-                            available!!.notes.split('\n').filter { it.isNotBlank() }.forEach { line ->
-                                Text(
-                                    "• " + line.trim().removePrefix("- ").removePrefix("* "),
-                                    color = Color(0xD8FFFFFF),
-                                    fontSize = 13.sp,
-                                    lineHeight = 20.sp,
-                                )
+                            repeat(3) {
+                                Box(Modifier.size(3.5.dp).clip(CircleShape).background(Color.White))
                             }
                         }
-                        if (available != null) {
-                            Box(
+                    }
+                }
+            }
+
+            // ── 阶段内容区（方向性过渡）─────────────────────────────────
+            AnimatedContent(
+                targetState = step,
+                transitionSpec = {
+                    val forward = stepDir >= 0
+                    val enterMs = CCMotion.duration(if (forward) 300 else 260, reduced)
+                    val exitMs = CCMotion.duration(180, reduced)
+                    val inTrans = fadeIn(tween(enterMs, easing = CCMotion.SpringEasing)) +
+                        slideInHorizontally(tween(enterMs, easing = CCMotion.SpringEasing)) { w ->
+                            if (reduced) 0 else if (forward) (w * 0.14f).toInt() else -(w * 0.12f).toInt()
+                        }
+                    val outTrans = fadeOut(tween(exitMs)) +
+                        slideOutHorizontally(tween(exitMs)) { w ->
+                            if (reduced) 0 else if (forward) -(w * 0.08f).toInt() else (w * 0.08f).toInt()
+                        }
+                    inTrans.togetherWith(outTrans)
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 6.dp, bottom = 18.dp),
+                label = "updStage",
+            ) { currentStep ->
+                when (currentStep) {
+                    "overview" -> {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(CCRadius.Full))
-                                    .background(Color.White)
-                                    .clickableNoRipple { openExternal("https://github.com/$UPDATE_REPO/releases") },
-                                contentAlignment = Alignment.Center,
+                                    .heightIn(min = maxHeight)
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("前往下载并安装", color = Color(0xFF101438), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-                }
-
-                "settings" -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(Color(0x14FFFFFF))
-                            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(22.dp))
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("自动检查更新", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.height(2.dp))
-                                Text("每次打开应用时静默检查云端新版本并弹窗提醒", color = Color(0xB8FFFFFF), fontSize = 12.5.sp)
-                            }
-                            CCSwitch(
-                                checked = settings.autoCheck,
-                                onChange = { next ->
-                                    scope.launch { app.prefs.setUpdateSettings(settings.copy(autoCheck = next)) }
-                                },
-                                label = "自动检查更新",
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color(0x1FFFFFFF)))
-                        Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("接收 Beta 版更新", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.height(2.dp))
-                                Text("抢先体验新功能；同版本正式版发布后也会自动提示", color = Color(0xB8FFFFFF), fontSize = 12.5.sp)
-                            }
-                            CCSwitch(
-                                checked = settings.includeBeta,
-                                onChange = { next ->
-                                    scope.launch {
-                                        app.prefs.setUpdateSettings(settings.copy(includeBeta = next, ignoredVersion = ""))
-                                        available = null
+                            // 品牌与雷达舞台
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(136.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    // 外层呼吸环
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                val s = if (reduced) 1f else ringScaleOuter
+                                                scaleX = s
+                                                scaleY = s
+                                                alpha = if (reduced) 0.85f else ringAlphaOuter
+                                            }
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.radialGradient(
+                                                    listOf(Color(0x388B80FF), Color(0x0A8B80FF), Color.Transparent),
+                                                ),
+                                            )
+                                            .border(1.dp, Color(0x24FFFFFF), CircleShape),
+                                    )
+                                    // 内层呼吸环
+                                    Box(
+                                        modifier = Modifier
+                                            .size(104.dp)
+                                            .graphicsLayer {
+                                                val s = if (reduced) 1f else ringScaleInner
+                                                scaleX = s
+                                                scaleY = s
+                                                alpha = if (reduced) 0.85f else ringAlphaOuter
+                                            }
+                                            .clip(CircleShape)
+                                            .background(Brush.radialGradient(listOf(Color(0x1FFFFFFF), Color.Transparent)))
+                                            .border(1.dp, Color(0x38FFFFFF), CircleShape),
+                                    )
+                                    // 检查更新时的双路雷达波
+                                    if (checking && !reduced) {
+                                        listOf(radarWave1, radarWave2).forEach { wave ->
+                                            val s = 0.88f + (1.75f - 0.88f) * wave
+                                            val a = (0.85f * (1f - wave)).coerceIn(0f, 1f)
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(100.dp)
+                                                    .graphicsLayer {
+                                                        scaleX = s
+                                                        scaleY = s
+                                                        alpha = a
+                                                    }
+                                                    .border(1.5.dp, Color(0xB8B6C6FF), CircleShape),
+                                            )
+                                        }
                                     }
-                                },
-                                label = "接收 Beta 版更新",
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color(0x1FFFFFFF)))
-                        Spacer(Modifier.height(8.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("当前版本", color = Color(0xB8FFFFFF), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                            Text(
-                                "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                                color = Color.White,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                                    // 浮动/脉冲图标
+                                    Box(
+                                        modifier = Modifier.graphicsLayer {
+                                            if (!reduced) {
+                                                if (checking) {
+                                                    scaleX = iconPulseScale
+                                                    scaleY = iconPulseScale
+                                                } else {
+                                                    translationY = iconFloatY.dp.toPx()
+                                                    scaleX = iconFloatScale
+                                                    scaleY = iconFloatScale
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        KexiaomiaoAppIcon(
+                                            size = AppLogoSpec.UpdateSize,
+                                            radius = AppLogoSpec.UpdateRadius,
+                                            shadowElevation = AppLogoSpec.UpdateShadowElevation,
+                                            shadowColor = AppLogoSpec.UpdateShadowColor,
+                                            ringColor = AppLogoSpec.UpdateRing,
+                                            ringWidth = AppLogoSpec.UpdateRingWidth,
+                                            contentDescription = null,
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = displayVersion,
+                                    color = Color(0xD9FFFFFF),
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                                Text("科小喵", color = Color(0xFFF6F7FB), fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (hasUpdate) {
+                                        val rel = available!!
+                                        val ch = if (rel.channel == "beta") "Beta 测试版" else "正式版"
+                                        val sz = formatUpdateBytes(rel.size)
+                                        if (sz.isNotEmpty()) "$ch · $sz" else ch
+                                    } else {
+                                        "当前 v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+                                    },
+                                    color = Color(0xB8FFFFFF),
+                                    fontSize = 13.sp,
+                                )
+                            }
+
+                            Spacer(Modifier.height(18.dp))
+
+                            // 底部磨砂状态卡 + 操作按钮组
+                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(26.dp))
+                                        .background(Color(0x8F161830))
+                                        .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(26.dp))
+                                        .padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = if (hasUpdate) "发现新版本" else if (checking) "正在检查云端版本…" else "已是最新版本",
+                                            color = Color(0xFFF6F7FB),
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        if (!hasUpdate && !checking && statusHint.isNotEmpty()) {
+                                            val isWarn = Regex("失败|异常|超时|无法|检查网络").containsMatchIn(statusHint)
+                                            Row(
+                                                modifier = Modifier
+                                                    .padding(top = 2.dp)
+                                                    .clip(RoundedCornerShape(CCRadius.Full))
+                                                    .background(if (isWarn) Color(0x29FBBF24) else Color(0x2934D399))
+                                                    .border(
+                                                        1.dp,
+                                                        if (isWarn) Color(0x57FBBF24) else Color(0x5734D399),
+                                                        RoundedCornerShape(CCRadius.Full),
+                                                    )
+                                                    .padding(horizontal = 11.dp, vertical = 5.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isWarn) CCIcons.Warning else CCIcons.Check,
+                                                    contentDescription = null,
+                                                    tint = if (isWarn) Color(0xFFFDE68A) else Color(0xFF86EFAC),
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                                Text(
+                                                    text = statusHint,
+                                                    color = if (isWarn) Color(0xFFFDE68A) else Color(0xFF86EFAC),
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                )
+                                            }
+                                        } else {
+                                            Text(
+                                                text = when {
+                                                    hasUpdate -> "v${available!!.versionName}"
+                                                    checking -> "正在连接云端发布清单…"
+                                                    else -> "当前版本 v${BuildConfig.VERSION_NAME}"
+                                                },
+                                                color = Color(0xBDFFFFFF),
+                                                fontSize = 13.5.sp,
+                                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                            )
+                                        }
+                                    }
+                                    GlassPillCta(
+                                        text = if (hasUpdate) "查看更新说明" else "更新通道：${if (settings.includeBeta) "正式版 + Beta" else "仅正式版"}",
+                                        onClick = { goStep(if (hasUpdate) "notes" else "settings", 1) },
+                                    )
+                                }
+
+                                if (errMsg.isNotEmpty()) {
+                                    UpdateErrorBanner(errMsg)
+                                }
+
+                                PrimaryActionSlot()
+
+                                if (hasUpdate && phase == "idle") {
+                                    Text(
+                                        "忽略此版本提醒",
+                                        color = Color(0xADFFFFFF),
+                                        fontSize = 13.sp,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterHorizontally)
+                                            .clickableNoRipple {
+                                                haptics.light()
+                                                scope.launch {
+                                                    app.prefs.setUpdateSettings(
+                                                        settings.copy(ignoredVersion = available!!.versionName),
+                                                    )
+                                                    onToast("已忽略 v${available!!.versionName} 的提醒")
+                                                    onBack()
+                                                }
+                                            }
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                            }
                         }
                     }
-                }
 
-                else -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    "notes" -> {
+                        val arrowRotation by animateFloatAsState(
+                            targetValue = if (notesExpanded) 90f else -90f,
+                            animationSpec = tween(CCMotion.duration(260, reduced), easing = CCMotion.SpringEasing),
+                            label = "notesArrowRot",
+                        )
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(26.dp))
+                                    .background(Color(0x9E14162E))
+                                    .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(26.dp))
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(20.dp),
+                            ) {
+                                Text("软件版本", color = Color(0xFFF6F7FB), fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "v$displayVersion",
+                                    color = Color(0xC7FFFFFF),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                                Spacer(Modifier.height(16.dp))
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1FFFFFFF)))
+                                Spacer(Modifier.height(16.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickableNoRipple {
+                                            haptics.light()
+                                            notesExpanded = !notesExpanded
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        "更新说明",
+                                        color = Color.White,
+                                        fontSize = 16.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x1FFFFFFF))
+                                            .rotate(arrowRotation),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(CCIcons.Left, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                                AnimatedVisibility(
+                                    visible = notesExpanded,
+                                    enter = expandVertically(tween(CCMotion.duration(280, reduced), easing = CCMotion.SpringEasing)) +
+                                        fadeIn(tween(CCMotion.duration(220, reduced))),
+                                    exit = shrinkVertically(tween(CCMotion.duration(220, reduced))) +
+                                        fadeOut(tween(CCMotion.duration(160, reduced))),
+                                ) {
+                                    val lines = (available?.notes ?: "包含体验优化、性能提升与已知问题修复")
+                                        .split('\n')
+                                        .map { it.trim().removePrefix("- ").removePrefix("* ").removePrefix("• ") }
+                                        .filter { it.isNotBlank() }
+                                    Column(
+                                        modifier = Modifier.padding(top = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                    ) {
+                                        lines.forEach { line ->
+                                            Text(
+                                                "• $line",
+                                                color = Color(0xE0F4F5FC),
+                                                fontSize = 14.sp,
+                                                lineHeight = 22.sp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            if (errMsg.isNotEmpty()) {
+                                UpdateErrorBanner(errMsg)
+                            }
+                            PrimaryActionSlot()
+                        }
+                    }
+
+                    "settings" -> {
                         Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(Color(0x14FFFFFF))
-                                .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(22.dp))
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    "${if (settings.includeBeta) "正式版 + Beta 通道" else "正式版发布记录"} · 共 ${history.size} 个版本",
-                                    color = Color(0xB8FFFFFF),
-                                    fontSize = 12.5.sp,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Text(if (historyFromCloud) "云端最新" else "本地快照", color = Color(0xFFA99CF0), fontSize = 11.5.sp)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(26.dp))
+                                    .background(Color(0x9E14162E))
+                                    .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(26.dp))
+                                    .padding(20.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("自动检查更新", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("每次打开应用时静默检查云端新版本并弹窗提醒", color = Color(0xB3FFFFFF), fontSize = 12.5.sp)
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    CCSwitch(
+                                        checked = settings.autoCheck,
+                                        onChange = { next ->
+                                            haptics.light()
+                                            scope.launch { app.prefs.setUpdateSettings(settings.copy(autoCheck = next)) }
+                                        },
+                                        label = "自动检查更新",
+                                    )
+                                }
+                                Spacer(Modifier.height(16.dp))
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1FFFFFFF)))
+                                Spacer(Modifier.height(16.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Text("接收 Beta 版更新", color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("抢先体验新功能；同版本正式版发布后也会自动提示", color = Color(0xB3FFFFFF), fontSize = 12.5.sp)
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                    CCSwitch(
+                                        checked = settings.includeBeta,
+                                        onChange = { next ->
+                                            haptics.light()
+                                            scope.launch {
+                                                app.prefs.setUpdateSettings(settings.copy(includeBeta = next, ignoredVersion = ""))
+                                                available = null
+                                            }
+                                        },
+                                        label = "接收 Beta 版更新",
+                                    )
+                                }
+                                Spacer(Modifier.height(16.dp))
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1FFFFFFF)))
+                                Spacer(Modifier.height(16.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("当前版本", color = Color(0xBDFFFFFF), fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                    Text(
+                                        "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                    )
+                                }
                             }
-                            history.forEachIndexed { idx, entry ->
-                                Column(
-                                    modifier = Modifier.padding(top = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("v${entry.versionName}", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                        if (entry.versionName == BuildConfig.VERSION_NAME) {
-                                            Spacer(Modifier.width(6.dp))
+                        }
+                    }
+
+                    else -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(26.dp))
+                                    .background(Color(0x9E14162E))
+                                    .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(26.dp))
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(20.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        "${if (settings.includeBeta) "正式版 + Beta 通道" else "正式版发布记录"} · 共 ${history.size} 个版本",
+                                        color = Color(0xB8FFFFFF),
+                                        fontSize = 12.5.sp,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = when {
+                                            historyLoading -> "正在同步云端…"
+                                            historyFromCloud -> "云端最新"
+                                            else -> "本地快照"
+                                        },
+                                        color = Color(0xFFA99CF0),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                }
+                                history.forEachIndexed { idx, entry ->
+                                    val isCurrent = entry.versionName == BuildConfig.VERSION_NAME
+                                    val isBeta = entry.channel == "beta" || entry.versionName.contains("beta", ignoreCase = true)
+                                    Column(
+                                        modifier = Modifier.padding(top = 14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
                                             Text(
-                                                "当前版本",
-                                                color = Color(0xFFA99CF0),
+                                                "v${entry.versionName}",
+                                                color = Color.White,
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                            )
+                                            if (isCurrent) {
+                                                Text(
+                                                    "当前版本",
+                                                    color = Color(0xFFA99CF0),
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(CCRadius.Full))
+                                                        .background(Color(0x29A99CF0))
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                                                )
+                                            }
+                                            Text(
+                                                text = if (isBeta) "Beta" else "正式版",
+                                                color = if (isBeta) Color(0xFFFDE68A) else Color(0xCCFFFFFF),
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(CCRadius.Full))
-                                                    .background(Color(0x26A99CF0))
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    .background(if (isBeta) Color(0x29FBBF24) else Color(0x1AFFFFFF))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp),
                                             )
                                         }
-                                    }
-                                    entry.notes.split('\n').filter { it.isNotBlank() }.forEach { line ->
-                                        Text(
-                                            "• " + line.trim().removePrefix("- ").removePrefix("* "),
-                                            color = Color(0xCCFFFFFF),
-                                            fontSize = 12.5.sp,
-                                            lineHeight = 19.sp,
-                                        )
-                                    }
-                                    if (idx < history.lastIndex) {
-                                        Spacer(Modifier.height(6.dp))
-                                        Box(Modifier.fillMaxWidth().height(0.6.dp).background(Color(0x1FFFFFFF)))
+                                        entry.notes.split('\n').filter { it.isNotBlank() }.forEach { line ->
+                                            Text(
+                                                "• " + line.trim().removePrefix("- ").removePrefix("* ").removePrefix("• "),
+                                                color = Color(0xE0F4F5FC),
+                                                fontSize = 13.sp,
+                                                lineHeight = 20.sp,
+                                            )
+                                        }
+                                        if (idx < history.lastIndex) {
+                                            Spacer(Modifier.height(8.dp))
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x1FFFFFFF)))
+                                        }
                                     }
                                 }
                             }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(CCRadius.Full))
-                                .background(Color(0x26FFFFFF))
-                                .clickableNoRipple { openExternal("https://github.com/$UPDATE_REPO/releases") },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("在 GitHub Releases 查看归档", color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                            GlassPillCta(
+                                text = "在 GitHub Releases 查看归档",
+                                onClick = {
+                                    haptics.light()
+                                    openExternal("https://github.com/$UPDATE_REPO/releases")
+                                },
+                            )
                         }
                     }
-                    Spacer(Modifier.height(20.dp))
                 }
+            }
+        }
+
+        // ── 右上角 ⋮ 磨砂弹出菜单（在最顶层渲染）─────────────────────
+        if (menuOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickableNoRipple { menuOpen = false },
+            )
+        }
+        AnimatedVisibility(
+            visible = menuOpen,
+            enter = fadeIn(tween(CCMotion.duration(180, reduced))) +
+                scaleIn(
+                    initialScale = 0.88f,
+                    transformOrigin = TransformOrigin(1f, 0f),
+                    animationSpec = tween(CCMotion.duration(220, reduced), easing = CCMotion.SpringEasing),
+                ) +
+                slideInVertically(tween(CCMotion.duration(220, reduced), easing = CCMotion.SpringEasing)) { -6 },
+            exit = fadeOut(tween(CCMotion.duration(140, reduced))) +
+                scaleOut(
+                    targetScale = 0.9f,
+                    transformOrigin = TransformOrigin(1f, 0f),
+                    animationSpec = tween(CCMotion.duration(140, reduced)),
+                ),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(top = 58.dp, end = 16.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(IntrinsicSize.Max)
+                    .widthIn(min = 180.dp)
+                    .shadow(16.dp, RoundedCornerShape(18.dp), ambientColor = Color(0x6B000000), spotColor = Color(0x6B000000))
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xD6181A2E))
+                    .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(18.dp))
+                    .padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                UpdateMenuItem("自动更新设置") { goStep("settings", 1) }
+                UpdateMenuItem(if (checking) "正在检查更新…" else "立即检查更新") {
+                    menuOpen = false
+                    haptics.light()
+                    runCheck(silent = false)
+                }
+                UpdateMenuItem("历史发布日志") { goStep("history", 1) }
             }
         }
     }
 }
 
 @Composable
-private fun UpdateLinkButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun WhitePillCta(text: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
-        modifier = modifier
-            .height(42.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .shadow(
+                elevation = if (enabled) 10.dp else 0.dp,
+                shape = RoundedCornerShape(CCRadius.Full),
+                ambientColor = Color(0x5905081C),
+                spotColor = Color(0x5905081C),
+            )
             .clip(RoundedCornerShape(CCRadius.Full))
-            .background(Color(0x1FFFFFFF))
-            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(CCRadius.Full))
-            .clickableNoRipple(onClick = onClick),
+            .background(Color(0xFFF5F6FA).copy(alpha = if (enabled) 1f else 0.65f))
+            .clickablePressable(enabled = enabled, targetScale = 0.968f, durationMs = 200, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = text,
+            color = Color(0xFF151825),
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun GlassPillCta(text: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(RoundedCornerShape(CCRadius.Full))
+            .background(Color(0x24FFFFFF))
+            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(CCRadius.Full))
+            .clickablePressable(targetScale = 0.968f, durationMs = 200, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            color = Color.White,
+            fontSize = 14.5.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
+}
+
+@Composable
+private fun UpdateMenuItem(text: String, onClick: () -> Unit) {
+    Text(
+        text = text,
+        color = Color(0xFFF4F5FA),
+        fontSize = 14.5.sp,
+        fontWeight = FontWeight.Medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickablePressable(targetScale = 0.97f, durationMs = 140, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    )
+}
+
+@Composable
+private fun UpdateErrorBanner(errMsg: String) {
+    Text(
+        text = errMsg,
+        color = Color(0xFFFFD5DC),
+        fontSize = 13.sp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0x3DE12D4B))
+            .border(1.dp, Color(0x5CFF8296), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+    )
+}
+
+/** 发现新版本模态弹窗 —— 1:1 对齐参考端 `UpdateModal.tsx`。 */
+@Composable
+internal fun UpdateAvailableModal(
+    release: RemoteRelease,
+    onIgnore: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    val app = campus()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val cardBg = if (dark) Color(0x12FFFFFF) else Color(0x0A0F172A)
+
+    var phase by remember { mutableStateOf("idle") }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var savedApk by remember { mutableStateOf<File?>(null) }
+    var downloadedBytes by remember { mutableLongStateOf(0L) }
+    var totalBytes by remember { mutableLongStateOf(release.size) }
+    var speedBps by remember { mutableLongStateOf(0L) }
+    var errMsg by remember { mutableStateOf("") }
+
+    val notes = (release.notes.ifBlank { "包含体验优化与问题修复" })
+        .split('\n')
+        .map { it.trim().removePrefix("- ").removePrefix("* ").removePrefix("• ") }
+        .filter { it.isNotBlank() }
+
+    fun cancelActive() {
+        downloadJob?.cancel()
+        downloadJob = null
+        phase = "idle"
+        downloadedBytes = 0L
+        speedBps = 0L
+    }
+
+    fun startDownload(closeOnInstall: () -> Unit) {
+        if (phase == "downloading") return
+        haptics.medium()
+        errMsg = ""
+        phase = "downloading"
+        downloadedBytes = 0L
+        totalBytes = release.size
+        speedBps = 0L
+        downloadJob = scope.launch {
+            var lastAt = System.currentTimeMillis()
+            var lastBytes = 0L
+            try {
+                val apk = savedApk ?: app.updates.download(release) { received, total ->
+                    val now = System.currentTimeMillis()
+                    val dt = (now - lastAt).coerceAtLeast(1L)
+                    val rate = if (dt >= 350L || (total > 0L && received >= total)) {
+                        val computed = ((received - lastBytes).coerceAtLeast(0L) * 1000L) / dt
+                        lastAt = now
+                        lastBytes = received
+                        computed
+                    } else null
+                    scope.launch(Dispatchers.Main.immediate) {
+                        downloadedBytes = received
+                        if (total > 0L) totalBytes = total
+                        if (rate != null) speedBps = rate
+                    }
+                }.also { savedApk = it }
+                val installed = app.updates.install(context, apk, release)
+                if (installed) {
+                    phase = "idle"
+                    closeOnInstall()
+                } else {
+                    phase = "needs_permission"
+                }
+            } catch (cancelled: CancellationException) {
+                phase = "idle"
+                throw cancelled
+            } catch (failure: Exception) {
+                savedApk = null
+                downloadedBytes = 0L
+                speedBps = 0L
+                errMsg = failure.message ?: "下载失败，请稍后重试"
+                phase = "error"
+            } finally {
+                downloadJob = null
+            }
+        }
+    }
+
+    CCModal(
+        title = "发现新版本",
+        subtitle = null,
+        onClose = {
+            cancelActive()
+            onClose()
+        },
+    ) { requestDismiss ->
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val isBeta = release.channel == "beta"
+                Text(
+                    text = if (isBeta) "Beta 测试版" else "正式版",
+                    color = if (isBeta) Color(0xFFF59E0B) else if (dark) CCDarkColor.Iris else CCColor.Iris,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(
+                            if (isBeta) Color(0x24F59E0B)
+                            else if (dark) CCDarkColor.IrisTint else CCColor.IrisTint,
+                        )
+                        .padding(horizontal = 9.dp, vertical = 3.dp),
+                )
+                Text(
+                    "v${release.versionName}",
+                    color = ink,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+            }
+            val sizeLabel = formatUpdateBytes(release.size)
+            Text(
+                text = if (sizeLabel.isNotEmpty()) "当前 v${BuildConfig.VERSION_NAME} · $sizeLabel" else "当前 v${BuildConfig.VERSION_NAME}",
+                color = grey,
+                fontSize = 12.5.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 220.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(cardBg)
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                notes.forEach { line ->
+                    Text("• $line", color = ink, fontSize = 13.5.sp, lineHeight = 20.sp)
+                }
+            }
+
+            if (phase == "downloading") {
+                val modalPct = if (totalBytes > 0L) ((downloadedBytes * 100) / totalBytes).toInt().coerceIn(0, 100) else 0
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(cardBg)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "正在下载安装包并校验签名摘要…",
+                            color = grey,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = if (totalBytes > 0L) "$modalPct%" else "下载中",
+                            color = ink,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .background(if (dark) Color(0x1FFFFFFF) else Color(0x140F172A)),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(fraction = if (totalBytes > 0L) (modalPct.coerceAtLeast(4) / 100f) else 0.16f)
+                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .background(if (dark) CCDarkColor.Iris else CCColor.Iris),
+                        )
+                    }
+                    if (totalBytes > 0L) {
+                        val sp = if (speedBps > 0L) " · ${formatUpdateBytes(speedBps)}/s" else ""
+                        Text(
+                            text = "${formatUpdateBytes(downloadedBytes)} / ${formatUpdateBytes(totalBytes)}$sp",
+                            color = grey,
+                            fontSize = 11.5.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+            }
+
+            if (phase == "needs_permission") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "安装包已下载并校验通过。首次应用内更新需要在系统设置中允许「科小喵」安装未知应用。",
+                        color = grey,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                    )
+                    CCGlassButton(
+                        onClick = { openUnknownSourcesSettings(context) },
+                        variant = CCGlassVariant.Primary,
+                        size = CCGlassSize.Lg,
+                        block = true,
+                        text = "去开启安装权限",
+                    )
+                    CCGlassButton(
+                        onClick = {
+                            val apk = savedApk ?: return@CCGlassButton
+                            try {
+                                if (app.updates.install(context, apk, release)) requestDismiss()
+                            } catch (failure: Exception) {
+                                errMsg = failure.message ?: "调起安装失败"
+                                phase = "error"
+                            }
+                        },
+                        variant = CCGlassVariant.Secondary,
+                        size = CCGlassSize.Md,
+                        block = true,
+                        text = "我已开启，继续安装",
+                    )
+                }
+            }
+
+            if (errMsg.isNotEmpty()) {
+                Text(errMsg, color = if (dark) Color(0xFFFF868D) else Color(0xFFE5484D), fontSize = 12.5.sp)
+            }
+
+            if (phase != "needs_permission") {
+                if (phase == "downloading") {
+                    CCGlassButton(
+                        onClick = { cancelActive() },
+                        variant = CCGlassVariant.Secondary,
+                        size = CCGlassSize.Lg,
+                        block = true,
+                        text = "取消下载",
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CCGlassButton(
+                            onClick = { startDownload(requestDismiss) },
+                            variant = CCGlassVariant.Primary,
+                            size = CCGlassSize.Lg,
+                            block = true,
+                            text = if (phase == "error") "重新下载安装" else "立即更新",
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            CCGlassButton(
+                                onClick = { requestDismiss() },
+                                modifier = Modifier.weight(1f),
+                                variant = CCGlassVariant.Secondary,
+                                size = CCGlassSize.Md,
+                                block = true,
+                                text = "稍后提醒",
+                            )
+                            CCGlassButton(
+                                onClick = {
+                                    onIgnore(release.versionName)
+                                    requestDismiss()
+                                },
+                                modifier = Modifier.weight(1f),
+                                variant = CCGlassVariant.Secondary,
+                                size = CCGlassSize.Md,
+                                block = true,
+                                text = "忽略此版本",
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -606,7 +1610,7 @@ internal data class RemoteManifest(
     val changelog: List<ChangelogEntry>,
 )
 
-internal data class ChangelogEntry(val versionName: String, val notes: String)
+internal data class ChangelogEntry(val versionName: String, val notes: String, val channel: String = "stable")
 
 /** 离线兜底历史发布日志 —— 取自参考端 `changelog-snapshot.ts` 的 10 条（stable）。 */
 private val BUNDLED_CHANGELOG = listOf(
@@ -711,7 +1715,7 @@ internal fun parseManifest(
         if (name.isBlank() || notes.isBlank()) return@mapNotNull null
         val isBeta = str(o, "channel") == "beta" || name.contains("beta", ignoreCase = true)
         if (isBeta && !includeBeta) return@mapNotNull null
-        ChangelogEntry(name, notes)
+        ChangelogEntry(name, notes, channel = if (isBeta) "beta" else str(o, "channel").ifBlank { "stable" })
     }.sortedWith { a, b -> Semver.compare(b.versionName, a.versionName) }
 
     val covered = best?.let { release ->

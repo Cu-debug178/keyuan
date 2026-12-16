@@ -90,6 +90,7 @@ import cn.edu.haust.campusassistant.feature.notices.CardContent
 import cn.edu.haust.campusassistant.feature.notices.CardUiState
 import cn.edu.haust.campusassistant.ui.screen.PortDetailScreen
 import cn.edu.haust.campusassistant.ui.screen.StationDetailScreen
+import cn.edu.haust.campusassistant.ui.screen.UpdateAvailableModal
 import cn.edu.haust.campusassistant.ui.screen.UpdateScreen
 import cn.edu.haust.campusassistant.ui.screen.campus
 import cn.edu.haust.campusassistant.ui.screen.home.HomeScreen
@@ -222,6 +223,7 @@ fun CampusChargeApp() {
         }
     }
     var showUpdate by remember { mutableStateOf(false) }
+    var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
     val releaseManifest by application.updates.manifest.collectAsState()
     var releaseWelcome by remember { mutableStateOf(false) }
     var welcomeFeedback by remember { mutableIntStateOf(0) }
@@ -485,14 +487,6 @@ fun CampusChargeApp() {
                             onSkip = { finishOnboarding(onboardingExit(onboardingReplay, bindAccount = false)) },
                         )
                     }
-                }
-            }
-
-            // ── 更新页：整屏（对应参考端 `ImmersiveUpdateView`）─────────
-            showUpdate -> {
-                BackHandler { showUpdate = false }
-                Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = hostBlurEffect }) {
-                    UpdateScreen(onBack = { showUpdate = false })
                 }
             }
 
@@ -914,7 +908,7 @@ fun CampusChargeApp() {
                 }
             }
             composable(Routes.MINE) {
-                Box(if (mineInSub) subContentPadding else tabContentPadding) {
+                Box(subContentPadding) {
                     MineScreen(
                         onInSubChange = { mineInSub = it },
                         hasUpdate = releaseManifest?.best?.versionName?.let { it != userPrefs.updateSettings.ignoredVersion } == true,
@@ -932,6 +926,7 @@ fun CampusChargeApp() {
                         onOpenNotificationSettings = {
                             application.chargeLive.openNotificationSettings()
                         },
+                        onToast = { msg -> reminders.banner.value = msg },
                     )
                 }
             }
@@ -1029,6 +1024,33 @@ fun CampusChargeApp() {
                     )
                 }
             }
+
+            val updEnterPx = with(density) { 32.dp.roundToPx() }
+            val updExitPx = with(density) { 28.dp.roundToPx() }
+            AnimatedVisibility(
+                visible = showUpdate,
+                enter = if (reducedMotion) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(CCMotion.duration(320, reducedMotion))) +
+                        slideInHorizontally(tween(CCMotion.duration(320, reducedMotion), easing = CCMotion.SpringEasing)) { updEnterPx } +
+                        scaleIn(
+                            initialScale = 0.985f,
+                            animationSpec = tween(CCMotion.duration(320, reducedMotion), easing = CCMotion.SpringEasing),
+                        )
+                },
+                exit = if (reducedMotion) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(tween(CCMotion.duration(220, reducedMotion))) +
+                        slideOutHorizontally(tween(CCMotion.duration(220, reducedMotion))) { updExitPx }
+                },
+            ) {
+                UpdateScreen(
+                    onBack = { showUpdate = false },
+                    onToast = { msg -> reminders.banner.value = msg },
+                )
+            }
         }
 
         // 2. 全站悬浮 Toast 胶囊（替代 Material Snackbar）
@@ -1052,6 +1074,23 @@ fun CampusChargeApp() {
             welcomeFeedback += 1
             switchTab(Routes.MINE)
         }
+    }
+
+    val bestAvailable = releaseManifest?.best?.takeIf {
+        it.versionName != userPrefs.updateSettings.ignoredVersion &&
+            it.versionName != dismissedUpdateVersion
+    }
+    if (bestAvailable != null && !showUpdate && !releaseWelcome && globalAuthTarget == null) {
+        UpdateAvailableModal(
+            release = bestAvailable,
+            onIgnore = { ver ->
+                dismissedUpdateVersion = ver
+                scope.launch {
+                    prefs.setUpdateSettings(userPrefs.updateSettings.copy(ignoredVersion = ver))
+                }
+            },
+            onClose = { dismissedUpdateVersion = bestAvailable.versionName },
+        )
     }
 
     when (powerPanel) {

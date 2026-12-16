@@ -3,13 +3,22 @@ package cn.edu.haust.campusassistant.ui.screen
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,11 +33,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -49,18 +61,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.edu.haust.campusassistant.core.datastore.ThemeMode
 import cn.edu.haust.campusassistant.core.design.component.clickableNoRipple
+import cn.edu.haust.campusassistant.core.design.component.pressScale
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
 import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
+import cn.edu.haust.campusassistant.core.design.token.CCMotion
+import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.feature.notices.NoticeRegistry
 import kotlinx.coroutines.delay
 
 private data class OobeColors(
+    val dark: Boolean,
     val ink: Color,
     val muted: Color,
     val brand: Color,
+    val brandInk: Color,
     val ground: Color,
     val surface: Color,
     val border: Color,
@@ -68,12 +87,19 @@ private data class OobeColors(
 )
 
 @Composable
-private fun oobeColors() = if (LocalIsDark.current) {
-    OobeColors(CCDarkColor.Ink, CCDarkColor.Grey, CCDarkColor.Iris, CCDarkColor.Ground,
-        CCDarkColor.Card, CCDarkColor.Hairline, CCDarkColor.IrisTint)
-} else {
-    OobeColors(CCColor.Ink, CCColor.Grey, CCColor.Iris, CCColor.Ground,
-        CCColor.Card, CCColor.Hairline, CCColor.IrisTint)
+private fun oobeColors(): OobeColors {
+    val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val anim = tween<Color>(CCMotion.duration(240, reduced), easing = CCMotion.SpringEasing)
+    val ground by animateColorAsState(if (dark) CCDarkColor.Ground else CCColor.Ground, anim, label = "oobe-ground")
+    val surface by animateColorAsState(if (dark) CCDarkColor.Card else CCColor.Card, anim, label = "oobe-surface")
+    val border by animateColorAsState(if (dark) CCDarkColor.Hairline else CCColor.Hairline, anim, label = "oobe-border")
+    val tint by animateColorAsState(if (dark) CCDarkColor.IrisTint else CCColor.IrisTint, anim, label = "oobe-tint")
+    val brand by animateColorAsState(if (dark) CCDarkColor.Iris else CCColor.Iris, anim, label = "oobe-brand")
+    val ink by animateColorAsState(if (dark) CCDarkColor.Ink else CCColor.Ink, anim, label = "oobe-ink")
+    val muted by animateColorAsState(if (dark) CCDarkColor.Grey else CCColor.Grey, anim, label = "oobe-muted")
+    val brandInk = if (dark) CCDarkColor.BrandInk else Color.White
+    return OobeColors(dark, ink, muted, brand, brandInk, ground, surface, border, tint)
 }
 
 private const val QQ_GROUP = "1091433495"
@@ -96,6 +122,7 @@ fun OnboardingScreen(
 ) {
     val current = onboardingStep(step)
     val colors = oobeColors()
+    val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
     val context = LocalContext.current
     val density = LocalDensity.current.density
@@ -115,11 +142,24 @@ fun OnboardingScreen(
     LaunchedEffect(groupCopied) {
         if (groupCopied) { delay(2400L); groupCopied = false }
     }
+
+    val progressFraction by animateFloatAsState(
+        targetValue = (current + 1f) / ONBOARDING_STEPS.size,
+        animationSpec = tween(durationMillis = CCMotion.duration(300, reduced), easing = CCMotion.SpringEasing),
+        label = "oobe-progress",
+    )
+    val stepSlideXPx = with(LocalDensity.current) { 20.dp.toPx().toInt() }
+    val stepRiseYPx = with(LocalDensity.current) { 8.dp.toPx().toInt() }
+
     BoxWithConstraints(
-        Modifier.fillMaxSize().drawWithCache {
-            val wash = Brush.radialGradient(listOf(colors.tint, Color.Transparent),
-                center = Offset(size.width / 2f, size.height * .12f), radius = size.height * .56f)
-            onDrawBehind { drawRect(colors.ground); drawRect(wash) }
+        Modifier.fillMaxSize().drawBehind {
+            drawRect(colors.ground)
+            val wash = Brush.radialGradient(
+                listOf(colors.tint, Color.Transparent),
+                center = Offset(size.width / 2f, size.height * .12f),
+                radius = size.height * .56f,
+            )
+            drawRect(wash)
         }.systemBarsPadding().semantics { contentDescription = "欢迎使用科小喵" },
     ) {
         val gutter = (maxWidth * .05f).coerceIn(16.dp, 32.dp)
@@ -142,14 +182,20 @@ fun OnboardingScreen(
                     Modifier.weight(1f).semantics { contentDescription = "第 " + (current + 1) + " 步，共 4 步" },
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Box(Modifier.fillMaxWidth().height(3.dp).background(colors.border, CircleShape)) {
-                        Box(Modifier.fillMaxWidth((current + 1f) / ONBOARDING_STEPS.size).height(3.dp).background(colors.brand, CircleShape))
+                    Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(colors.border)) {
+                        Box(Modifier.fillMaxWidth(progressFraction).height(3.dp).clip(CircleShape).background(colors.brand))
                     }
                     Text((current + 1).toString() + " / " + ONBOARDING_STEPS.size, color = colors.muted, fontSize = 12.sp)
                 }
+                val skipInteraction = remember { MutableInteractionSource() }
                 Box(
                     Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
-                        .clickableNoRipple(onClick = onSkip), contentAlignment = Alignment.CenterEnd,
+                        .pressScale(skipInteraction, targetScale = 0.94f)
+                        .clickableNoRipple(interactionSource = skipInteraction) {
+                            haptics.light()
+                            onSkip()
+                        },
+                    contentAlignment = Alignment.CenterEnd,
                 ) {
                     Text(if (replayMode) "关闭" else "跳过", fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold, color = colors.muted)
@@ -171,7 +217,20 @@ fun OnboardingScreen(
                             onDragEnd = { nextStep(onboardingSwipe(current, dx / density, dy / density)) },
                         )
                     },
-                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(120)) },
+                transitionSpec = {
+                    if (reduced) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        val forward = targetState > initialState
+                        val enterAnim = tween<androidx.compose.ui.unit.IntOffset>(260, easing = CCMotion.SpringEasing)
+                        val fadeAnim = tween<Float>(220, easing = CCMotion.SpringEasing)
+                        (slideInHorizontally(enterAnim) { if (forward) stepSlideXPx else -stepSlideXPx } +
+                            slideInVertically(enterAnim) { stepRiseYPx } +
+                            fadeIn(fadeAnim)) togetherWith
+                            (slideOutHorizontally(tween(180)) { if (forward) -stepSlideXPx else stepSlideXPx } +
+                                fadeOut(tween(150)))
+                    }
+                },
                 label = "setup-step",
             ) { shown ->
                 BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = gutter)) {
@@ -201,7 +260,7 @@ fun OnboardingScreen(
                                     val next = toggleOnboardingCollege(selected, id, validIds)
                                     if (next != selected) { haptics.light(); onChangeColleges(next) }
                                 },
-                                clear = { onChangeColleges(emptyList()) },
+                                clear = { haptics.light(); onChangeColleges(emptyList()) },
                                 colors = colors,
                             )
                             3 -> OnboardingFeatures(colors, trust = true, copied = groupCopied, copyGroup = {
@@ -217,20 +276,23 @@ fun OnboardingScreen(
                 }
             }
 
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = gutter).padding(top = 12.dp, bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (current > 0) OobeButton("上一步", { nextStep(current - 1) }, colors, primary = false, Modifier.width(88.dp))
-                if (current < ONBOARDING_STEPS.lastIndex) {
-                    OobeButton("下一步", { nextStep(current + 1) }, colors, primary = true, Modifier.weight(1f))
-                } else if (replayMode) {
-                    OobeButton("进入新版科小喵", onSkip, colors, primary = true, Modifier.weight(1f))
-                } else {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OobeButton("绑定校园账号", onBindAccount, colors, primary = true, Modifier.fillMaxWidth(), height = 44.dp)
-                        OobeButton("先用示例数据逛逛", onStartDemo, colors, primary = false, Modifier.fillMaxWidth(), height = 44.dp)
+            Column(Modifier.fillMaxWidth().background(colors.ground)) {
+                Box(Modifier.fillMaxWidth().height(0.5.dp).background(colors.border))
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = gutter).padding(top = 12.dp, bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (current > 0) OobeButton("上一步", { nextStep(current - 1) }, colors, primary = false, Modifier.width(88.dp))
+                    if (current < ONBOARDING_STEPS.lastIndex) {
+                        OobeButton("下一步", { nextStep(current + 1) }, colors, primary = true, Modifier.weight(1f))
+                    } else if (replayMode) {
+                        OobeButton("进入新版科小喵", { haptics.light(); onSkip() }, colors, primary = true, Modifier.weight(1f))
+                    } else {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OobeButton("绑定校园账号", { haptics.light(); onBindAccount() }, colors, primary = true, Modifier.fillMaxWidth(), height = 44.dp)
+                            OobeButton("先用示例数据逛逛", { haptics.light(); onStartDemo() }, colors, primary = false, Modifier.fillMaxWidth(), height = 44.dp)
+                        }
                     }
                 }
             }
@@ -245,8 +307,27 @@ private fun OobePanel(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(radius)
-    Column(Modifier.fillMaxWidth().background(colors.surface, shape).border(1.dp, colors.border, shape).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    val shadowMod = if (colors.dark) {
+        Modifier
+    } else {
+        Modifier.shadow(
+            elevation = CCShadow.CardElevation,
+            shape = shape,
+            ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+            spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+        )
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(shadowMod)
+            .clip(shape)
+            .background(colors.surface)
+            .then(if (colors.dark) Modifier.border(0.8.dp, colors.border, shape) else Modifier)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+    )
 }
 
 @Composable
@@ -264,38 +345,63 @@ private fun OnboardingAppearance(
     )
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         OobePanel(colors) {
-            Text("外观主题", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
+            Text("外观主题", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for ((mode, label, icon) in themes) {
                     val chosen = mode == theme
-                    val fg = if (chosen) colors.brand else colors.ink
-                    Column(
-                        oobeChoice(Modifier.weight(1f), chosen, true, 14.dp, colors) { chooseTheme(mode) }
-                            .padding(horizontal = 8.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+                    val fg by animateColorAsState(
+                        targetValue = if (chosen) colors.brand else colors.ink,
+                        animationSpec = tween(160),
+                        label = "oobe-theme-fg",
+                    )
+                    OobeChoiceBox(
+                        modifier = Modifier.weight(1f),
+                        picked = chosen,
+                        enabled = true,
+                        radius = 14.dp,
+                        colors = colors,
+                        onClick = { chooseTheme(mode) },
                     ) {
-                        Icon(icon, null, Modifier.size(18.dp), tint = fg)
-                        Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(icon, null, Modifier.size(18.dp), tint = fg)
+                            Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
                     }
                 }
             }
         }
         OobePanel(colors) {
-            Text("常驻校区（首页 3D 地图默认定位）", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.ink)
+            Text("常驻校区（首页 3D 地图默认定位）", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (option in ONBOARDING_CAMPUSES) {
                     val chosen = option.id == campus.ifBlank { "kaiyuan" }
-                    val fg = if (chosen) colors.brand else colors.ink
-                    Column(
-                        oobeChoice(Modifier.weight(1f), chosen, true, 15.dp, colors) { chooseCampus(option.id) }
-                            .padding(horizontal = 12.dp, vertical = 13.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    val fg by animateColorAsState(
+                        targetValue = if (chosen) colors.brand else colors.ink,
+                        animationSpec = tween(160),
+                        label = "oobe-campus-fg",
+                    )
+                    OobeChoiceBox(
+                        modifier = Modifier.weight(1f),
+                        picked = chosen,
+                        enabled = true,
+                        radius = 15.dp,
+                        colors = colors,
+                        onClick = { chooseCampus(option.id) },
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(CCIcons.Map, null, Modifier.size(16.dp), tint = fg)
-                            Text(option.label, color = fg, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 13.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(CCIcons.Map, null, Modifier.size(16.dp), tint = fg)
+                                Text(option.label, color = fg, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Text(option.subtitle, color = colors.muted, fontSize = 11.5.sp, lineHeight = 16.sp)
                         }
-                        Text(option.subtitle, color = colors.muted, fontSize = 11.5.sp, lineHeight = 16.sp)
                     }
                 }
             }
@@ -303,21 +409,40 @@ private fun OnboardingAppearance(
     }
 }
 
-private fun oobeChoice(
+@Composable
+private fun OobeChoiceBox(
     modifier: Modifier,
     picked: Boolean,
     enabled: Boolean,
     radius: Dp,
     colors: OobeColors,
-    click: () -> Unit,
-): Modifier {
+    onClick: () -> Unit,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val reduced = LocalReducedMotion.current
     val shape = RoundedCornerShape(radius)
-    return modifier
-        .clip(shape)
-        .background(if (picked) lerp(colors.surface, colors.brand, .12f) else colors.ground)
-        .border(1.5.dp, if (picked) colors.brand else colors.border, shape)
-        .semantics { selected = picked; role = Role.Button }
-        .clickableNoRipple(enabled = enabled, onClick = click)
+    val interaction = remember { MutableInteractionSource() }
+    val bg by animateColorAsState(
+        targetValue = if (picked) lerp(colors.surface, colors.brand, .12f) else colors.ground,
+        animationSpec = tween(CCMotion.duration(160, reduced)),
+        label = "choice-bg",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (picked) colors.brand else colors.border,
+        animationSpec = tween(CCMotion.duration(160, reduced)),
+        label = "choice-border",
+    )
+    Box(
+        modifier = modifier
+            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .pressScale(interaction = interaction, animate = enabled, targetScale = 0.97f, durationMs = 150)
+            .clip(shape)
+            .background(bg)
+            .border(1.5.dp, borderColor, shape)
+            .semantics { selected = picked; role = Role.Button }
+            .clickableNoRipple(enabled = enabled, role = Role.Button, interactionSource = interaction, onClick = onClick),
+        content = content,
+    )
 }
 
 @Composable
@@ -329,26 +454,47 @@ private fun OnboardingColleges(
     clear: () -> Unit,
     colors: OobeColors,
 ) {
+    val reduced = LocalReducedMotion.current
     val entries = remember(query) { filterOnboardingColleges(NoticeRegistry.COLLEGES, query) }
+    var searchFocused by remember { mutableStateOf(false) }
+    val searchBorder by animateColorAsState(
+        targetValue = if (searchFocused) colors.brand else colors.border,
+        animationSpec = tween(CCMotion.duration(180, reduced)),
+        label = "college-search-border",
+    )
     OobePanel(colors) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("已选 " + selected.size + " / " + ONBOARDING_COLLEGE_LIMIT + " 个学院",
-                color = colors.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            if (selected.isNotEmpty()) Text("清空", Modifier.clickableNoRipple(onClick = clear).padding(4.dp),
-                color = colors.brand, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                color = colors.muted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+            if (selected.isNotEmpty()) {
+                Text("清空", Modifier.clickableNoRipple(onClick = clear).padding(4.dp),
+                    color = colors.brand, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         val box = RoundedCornerShape(12.dp)
         BasicTextField(
-            value = query, onValueChange = updateQuery, singleLine = true,
-            modifier = Modifier.fillMaxWidth().height(38.dp).semantics { contentDescription = "搜索学院" },
+            value = query,
+            onValueChange = updateQuery,
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(38.dp)
+                .onFocusChanged { searchFocused = it.isFocused }
+                .semantics { contentDescription = "搜索学院" },
             textStyle = TextStyle(color = colors.ink, fontSize = 13.sp),
             cursorBrush = SolidColor(colors.brand),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             decorationBox = { field ->
-                Row(Modifier.fillMaxSize().background(colors.ground, box).border(1.dp, colors.border, box)
-                    .padding(horizontal = 11.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(CCIcons.Search, null, Modifier.size(15.dp), tint = colors.muted)
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .background(colors.ground, box)
+                        .border(if (searchFocused) 1.5.dp else 1.dp, searchBorder, box)
+                        .padding(horizontal = 11.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(CCIcons.Search, null, Modifier.size(15.dp), tint = if (searchFocused) colors.brand else colors.muted)
                     Box(Modifier.weight(1f)) {
                         if (query.isEmpty()) Text("搜索学院名称（可跳过，稍后随时修改）…",
                             color = colors.muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -365,17 +511,35 @@ private fun OnboardingColleges(
             for (entry in entries) {
                 val picked = entry.id in selected
                 val enabled = picked || selected.size < ONBOARDING_COLLEGE_LIMIT
+                val chipInteraction = remember(entry.id) { MutableInteractionSource() }
+                val chipBg by animateColorAsState(
+                    targetValue = if (picked) colors.brand else colors.ground,
+                    animationSpec = tween(CCMotion.duration(160, reduced)),
+                    label = "chip-bg",
+                )
+                val chipBorder by animateColorAsState(
+                    targetValue = if (picked) colors.brand else colors.border,
+                    animationSpec = tween(CCMotion.duration(160, reduced)),
+                    label = "chip-border",
+                )
+                val chipFg by animateColorAsState(
+                    targetValue = if (picked) colors.brandInk else colors.ink,
+                    animationSpec = tween(CCMotion.duration(160, reduced)),
+                    label = "chip-fg",
+                )
                 Text(
                     entry.shortName,
                     modifier = Modifier
+                        .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+                        .pressScale(interaction = chipInteraction, animate = enabled, targetScale = 0.97f, durationMs = 150)
                         .clip(CircleShape)
-                        .background(if (picked) colors.brand else colors.ground)
-                        .border(1.dp, if (picked) colors.brand else colors.border, CircleShape)
+                        .background(chipBg)
+                        .border(1.dp, chipBorder, CircleShape)
                         .semantics { this.selected = picked; role = Role.Button }
-                        .clickableNoRipple(enabled = enabled) { choose(entry.id) }
+                        .clickableNoRipple(enabled = enabled, role = Role.Button, interactionSource = chipInteraction) { choose(entry.id) }
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     fontSize = 12.5.sp, fontWeight = FontWeight.Medium, lineHeight = 17.sp,
-                    color = if (picked) Color.White else colors.ink.copy(alpha = if (enabled) 1f else .4f),
+                    color = chipFg,
                 )
             }
         }
@@ -396,10 +560,25 @@ private fun OnboardingFeatures(colors: OobeColors, trust: Boolean, copied: Boole
         else listOf(CCIcons.Map, CCIcons.Bolt, CCIcons.Book, CCIcons.Bell)
     val tones = if (trust) List(3) { OobeTone.Indigo } else OobeTone.entries
     val shape = RoundedCornerShape(18.dp)
+    val shadowMod = if (colors.dark) {
+        Modifier
+    } else {
+        Modifier.shadow(
+            elevation = CCShadow.CardElevation,
+            shape = shape,
+            ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+            spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+        )
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         descriptions.forEachIndexed { index, item ->
-            Row(Modifier.fillMaxWidth().background(colors.surface, shape).border(1.dp, colors.border, shape).padding(14.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+            Row(
+                Modifier.fillMaxWidth().then(shadowMod).clip(shape).background(colors.surface)
+                    .then(if (colors.dark) Modifier.border(0.8.dp, colors.border, shape) else Modifier)
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
                 OobeFeatureIcon(icons[index], tones[index])
                 OobeFeatureCopy(item, colors)
             }
@@ -407,7 +586,7 @@ private fun OnboardingFeatures(colors: OobeColors, trust: Boolean, copied: Boole
         if (trust) {
             val amber = Color(0xFFF59E0B)
             Column(
-                Modifier.fillMaxWidth().background(lerp(colors.surface, amber, .08f), shape)
+                Modifier.fillMaxWidth().clip(shape).background(lerp(colors.surface, amber, .08f))
                     .border(1.dp, lerp(colors.border, amber, .24f), shape).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -453,12 +632,29 @@ private fun OobeButton(
     height: Dp = 46.dp,
     icon: ImageVector? = null,
 ) {
-    val fg = if (primary) Color.White else colors.muted
+    val fg = if (primary) colors.brandInk else colors.muted
+    val interaction = remember { MutableInteractionSource() }
+    val shadowMod = if (primary) {
+        Modifier.shadow(
+            elevation = CCShadow.IrisElevation,
+            shape = CircleShape,
+            ambientColor = GlassVisuals.irisShadowColor(colors.dark),
+            spotColor = GlassVisuals.irisShadowColor(colors.dark),
+        )
+    } else {
+        Modifier
+    }
     Row(
-        modifier.height(height).clip(CircleShape)
+        modifier
+            .height(height)
+            .pressScale(interaction = interaction, targetScale = 0.97f, durationMs = 160)
+            .then(shadowMod)
+            .clip(CircleShape)
             .background(if (primary) colors.brand else colors.surface)
             .border(1.dp, if (primary) colors.brand else colors.border, CircleShape)
-            .semantics { role = Role.Button }.clickableNoRipple(onClick = click).padding(horizontal = 10.dp),
+            .semantics { role = Role.Button }
+            .clickableNoRipple(role = Role.Button, interactionSource = interaction, onClick = click)
+            .padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
