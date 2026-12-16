@@ -7,17 +7,18 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,12 +29,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import cn.edu.haust.campusassistant.core.capability.CampusMedia
+import cn.edu.haust.campusassistant.core.design.component.CCGlassIconButton
+import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
+import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.token.CCColor
+import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
+import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,11 +109,19 @@ fun HekehuiDocWebDialog(
         }
     }
 
+    val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(modifier = Modifier.fillMaxSize()) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = if (dark) CCDarkColor.Page else CCColor.Page,
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -114,7 +131,7 @@ fun HekehuiDocWebDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -123,13 +140,23 @@ fun HekehuiDocWebDialog(
                             title.ifBlank { "河科汇资料" },
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
+                            color = ink,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Text("河科汇 · 应用内浏览", fontSize = 11.sp)
+                        Text("河科汇 · 应用内浏览", fontSize = 11.sp, color = grey)
                     }
-                    TextButton(onClick = onDismiss) { Text("关闭") }
+                    Spacer(Modifier.width(10.dp))
+                    CCGlassIconButton(
+                        icon = CCIcons.Close,
+                        contentDescription = "关闭",
+                        onClick = {
+                            haptics.light()
+                            onDismiss()
+                        },
+                    )
                 }
-                if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = CCThemeColor.iris)
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     factory = { ctx ->

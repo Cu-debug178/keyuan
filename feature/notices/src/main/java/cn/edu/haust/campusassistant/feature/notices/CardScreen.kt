@@ -1,23 +1,28 @@
 package cn.edu.haust.campusassistant.feature.notices
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -25,25 +30,20 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import cn.edu.haust.campusassistant.core.design.component.CCEmpty
 import cn.edu.haust.campusassistant.core.design.component.CCPageHeader
+import cn.edu.haust.campusassistant.core.design.component.CCPullToRefresh
+import cn.edu.haust.campusassistant.core.design.component.CCSecondaryButton
 import cn.edu.haust.campusassistant.core.design.component.SolidCard
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
-import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
+import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
+import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 
 /**
  * 校园卡页 —— 逐条翻译 `Subs.tsx:271-299` 的 `CardPage`。
- *
- * ## 结构
- * ```
- * SubShell（PageHeader：标题「校园卡」、副标题「余额 ¥x」/「暂无数据」、eyebrow「CAMPUS CARD」、刷新、返回）
- *   .card（padding 24、居中）
- *     small「账户余额」/「还没有读到余额」
- *     div（42sp/650/brand）「¥86.40」/「暂无数据」
- *     small「上次同步 11:25」/「点右上角刷新重试 · 学校卡片服务偶尔返回「-元」」
- *   p.footer-note「数据来自 i 科大首页卡片，只读，不发起任何支付」
- * ```
  *
  * ## 只读承诺
  * 本页只展示余额，没有任何支付 / 圈存 / 绑定动作（footer 明写）。
@@ -56,7 +56,7 @@ fun CardScreen(
     onRequestSchoolLogin: () -> Unit,
 ) {
     val state by repository.state.collectAsState()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         repository.loadCached()
@@ -80,6 +80,8 @@ fun CardContent(
     onRequestSchoolLogin: () -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val brand = CCThemeColor.iris
 
@@ -95,84 +97,117 @@ fun CardContent(
             subAbove = false,
             onBack = onBack,
             onRefresh = onRefresh,
+            refreshBusy = state.busy,
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = CCSpace.Side),
-            verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
+        CCPullToRefresh(
+            refreshing = state.busy,
+            onRefresh = onRefresh,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
-            // 认证失效 / 网络失败提示
-            if (state.error != null) {
-                SolidCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(state.error.orEmpty(), color = CCThemeColor.chargingText, fontSize = 13.sp)
-                        if (state.authRequired) {
-                            TextButton(onClick = onRequestSchoolLogin) { Text("登录科大 VPN 后重试") }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = CCSpace.Side),
+                verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
+            ) {
+                // 认证失效 / 网络失败提示
+                if (state.error != null) {
+                    SolidCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(state.error.orEmpty(), color = CCThemeColor.chargingText, fontSize = 13.sp)
+                            if (state.authRequired) {
+                                CCSecondaryButton(
+                                    text = "登录科大 VPN 后重试",
+                                    fullWidth = false,
+                                    onClick = {
+                                        haptics.light()
+                                        onRequestSchoolLogin()
+                                    },
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            SolidCard(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = cardBalanceEyebrow(state.info),
-                        fontSize = 12.sp,
-                        color = grey,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    if (state.busy && state.info?.balance == null) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.height(38.dp),
-                            strokeWidth = 2.dp,
-                            color = brand,
-                        )
-                    } else {
+                SolidCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text(
-                            text = cardBalanceText(state.info),
-                            fontSize = 42.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (state.info?.balance != null) brand else grey,
-                            lineHeight = 46.sp,
+                            text = cardBalanceEyebrow(state.info),
+                            fontSize = 12.sp,
+                            color = grey,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        val loadingBalance = state.busy && state.info?.balance == null
+                        val balanceText = cardBalanceText(state.info)
+                        Crossfade(
+                            targetState = loadingBalance to balanceText,
+                            animationSpec = tween(CCMotion.duration(220, reduced), easing = CCMotion.SpringEasing),
+                            label = "card-balance-crossfade",
+                        ) { (isLoading, display) ->
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(38.dp),
+                                        strokeWidth = 2.dp,
+                                        color = brand,
+                                    )
+                                } else {
+                                    Text(
+                                        text = display,
+                                        fontSize = 42.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = brand,
+                                        lineHeight = 46.sp,
+                                        textAlign = TextAlign.Center,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = cardSyncText(state.info),
+                            fontSize = 12.sp,
+                            color = grey,
                             textAlign = TextAlign.Center,
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
+                }
+
+                // 契约 §5：有缓存但刷新失败 → 叠加态提示（非第四态）
+                if (state.info?.stale == true) {
                     Text(
-                        text = cardSyncText(state.info),
+                        "当前显示的是上次读到的余额，刚才刷新失败。",
                         fontSize = 12.sp,
                         color = grey,
                         textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
-            }
 
-            // 契约 §5：有缓存但刷新失败 → 叠加态提示（非第四态）
-            if (state.info?.stale == true) {
                 Text(
-                    "当前显示的是上次读到的余额，刚才刷新失败。",
-                    fontSize = 12.sp,
+                    text = "数据来自 i 科大首页卡片，只读，不发起任何支付",
+                    fontSize = 11.sp,
                     color = grey,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 26.dp, bottom = 12.dp),
                 )
             }
-
-            Text(
-                text = "数据来自 i 科大首页卡片，只读，不发起任何支付",
-                fontSize = 11.5.sp,
-                color = grey,
-                modifier = Modifier.padding(vertical = 10.dp),
-            )
         }
     }
 }

@@ -1,8 +1,19 @@
 package cn.edu.haust.campusassistant.feature.notices
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,34 +31,17 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DoneAll
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,11 +54,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,22 +78,28 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import cn.edu.haust.campusassistant.core.datastore.AppPrefs
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
-import cn.edu.haust.campusassistant.core.design.component.CCSegmentSize
-import cn.edu.haust.campusassistant.core.design.component.CCSegmented
+import cn.edu.haust.campusassistant.core.design.component.CCGlassIconButton
+import cn.edu.haust.campusassistant.core.design.component.CCModal
+import cn.edu.haust.campusassistant.core.design.component.CCPageHeader
+import cn.edu.haust.campusassistant.core.design.component.CCPrimaryButton
+import cn.edu.haust.campusassistant.core.design.component.CCPullToRefresh
+import cn.edu.haust.campusassistant.core.design.component.CCSecondaryButton
+import cn.edu.haust.campusassistant.core.design.component.CCShimmerBox
 import cn.edu.haust.campusassistant.core.design.component.SolidCard
+import cn.edu.haust.campusassistant.core.design.component.clickablePressable
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
-import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
+import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
+import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
+import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import java.time.LocalDate
-
-/** 通知页缩略图占位尺寸（`api.ts:257` 的 140px 高度）；正文图按原始比例展示。 */
-private const val PULL_THRESHOLD_DP = 56
-private const val PULL_MAX_DP = 104
 
 /**
  * 校园通知页 —— 1:1 移植 `pages/Subs.tsx` 的 `NoticesPage`。
@@ -160,17 +171,22 @@ fun NoticesContent(
     onBack: (() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
 
     var filter by remember { mutableStateOf("all") }
     var search by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
     var showCollegePicker by remember { mutableStateOf(initialShowCollegePicker) }
     var openedNotice by remember { mutableStateOf<NoticeItem?>(null) }
-    // N-14：下拉位移（dp）与下拉刷新状态
-    var pullPx by remember { mutableFloatStateOf(0f) }
-    var refreshingByPull by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    val searchFocus = remember { FocusRequester() }
+
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) runCatching { searchFocus.requestFocus() }
+    }
 
     // N-09：从首页单条通知直达（先标已读，再开详情）
     LaunchedEffect(openNoticeKey, state.items) {
@@ -196,6 +212,9 @@ fun NoticesContent(
     val unreadCount = remember(visibleItems, userPrefs.readNoticeKeys) {
         visibleItems.count { it.key !in userPrefs.readNoticeKeys }
     }
+    LaunchedEffect(unreadCount) {
+        if (unreadCount == 0 && filter == "unread") filter = "all"
+    }
 
     val filtered = remember(visibleItems, filter, search, userPrefs.readNoticeKeys) {
         val q = search.trim()
@@ -219,7 +238,7 @@ fun NoticesContent(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // 页头全宽出血（`.ag-header { margin: 0 -16px }`），内部自带 16dp 横向内边距。
-        cn.edu.haust.campusassistant.core.design.component.CCPageHeader(
+        CCPageHeader(
             title = "校园通知",
             subtitle = if (unreadCount > 0) {
                 "$unreadCount 条未读"
@@ -229,86 +248,211 @@ fun NoticesContent(
             onRefresh = onRefresh,
             onBack = onBack,
             refreshBusy = state.busy,
-            extra = if (unreadCount > 0) {
-                {
-                    cn.edu.haust.campusassistant.core.design.component.CCGlassIconButton(
-                        icon = Icons.Filled.DoneAll,
-                        contentDescription = "全部已读",
-                        onClick = { onMarkAllRead(visibleItems.map { it.key }) },
+            extra = {
+                CCGlassIconButton(
+                    icon = CCIcons.Search,
+                    contentDescription = if (searchOpen) "收起搜索" else "搜索通知",
+                    onClick = {
+                        haptics.light()
+                        if (searchOpen) {
+                            search = ""
+                            searchOpen = false
+                        } else {
+                            searchOpen = true
+                        }
+                    },
+                )
+                val collegePillBg = CCThemeColor.irisTint
+                val collegePillShape = RoundedCornerShape(CCRadius.Full)
+                Row(
+                    modifier = Modifier
+                        .height(36.dp)
+                        .clip(collegePillShape)
+                        .background(collegePillBg, collegePillShape)
+                        .border(1.dp, CCThemeColor.iris.copy(alpha = 0.24f), collegePillShape)
+                        .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                            haptics.light()
+                            showCollegePicker = true
+                        }
+                        .padding(horizontal = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (subscribedColleges.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(CCThemeColor.iris),
+                        )
+                    }
+                    Text(
+                        text = if (subscribedColleges.isEmpty()) "学院" else "学院(${subscribedColleges.size})",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CCThemeColor.iris,
+                        maxLines = 1,
                     )
                 }
-            } else {
-                null
             },
         )
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = CCSpace.Side),
+        // 可折叠搜索胶囊栏（240ms 动画 + 取消）
+        AnimatedVisibility(
+            visible = searchOpen,
+            enter = expandVertically(tween(CCMotion.duration(240, reduced), easing = CCMotion.SpringEasing)) +
+                fadeIn(tween(CCMotion.duration(200, reduced))),
+            exit = shrinkVertically(tween(CCMotion.duration(200, reduced))) +
+                fadeOut(tween(CCMotion.duration(160, reduced))),
         ) {
-            OutlinedTextField(
-                value = search,
-                onValueChange = { search = it },
-                placeholder = { Text("搜索标题或发布部门…") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = if (search.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { search = "" }) {
-                            Icon(Icons.Filled.Close, contentDescription = "清除搜索", tint = grey)
-                        }
-                    }
-                } else {
-                    null
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(CCRadius.Card),
-                modifier = Modifier.fillMaxWidth(),
+            var focused by remember { mutableStateOf(false) }
+            val borderColor by animateColorAsState(
+                targetValue = if (focused) CCThemeColor.iris else CCThemeColor.hairline,
+                animationSpec = tween(CCMotion.duration(160, reduced)),
+                label = "notice-search-border",
             )
-
-            Spacer(Modifier.height(8.dp))
-
-            // 通知来源分组：核心来源 + 已订阅学院
-            val coreChannels = listOf(
-                "all" to "全部",
-                "unread" to if (unreadCount > 0) "未读 $unreadCount" else "未读",
-                "jwc" to "教务处",
-                "school" to "全校",
-                "news" to "新闻",
-            )
-            val activeChannel = if (coreChannels.any { it.first == filter }) filter else "all"
-            CCSegmented(
-                options = coreChannels,
-                selected = activeChannel,
-                onSelect = { filter = it },
-                modifier = Modifier.fillMaxWidth(),
-                size = CCSegmentSize.Sm,
-            )
-
-            if (subscribedColleges.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = CCSpace.Side)
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(CCThemeColor.card, RoundedCornerShape(CCRadius.Full))
+                        .border(1.dp, borderColor, RoundedCornerShape(CCRadius.Full))
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    subscribedColleges.forEach { col ->
-                        FilterChip(
-                            selected = filter == col.id,
-                            onClick = { filter = col.id },
-                            label = { Text(col.shortName) },
+                    Icon(CCIcons.Search, contentDescription = null, tint = grey, modifier = Modifier.size(16.dp))
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (search.isEmpty()) {
+                            Text("搜索标题或发布部门…", fontSize = 13.5.sp, color = grey, maxLines = 1)
+                        }
+                        BasicTextField(
+                            value = search,
+                            onValueChange = { search = it },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 13.5.sp, color = ink),
+                            cursorBrush = SolidColor(CCThemeColor.iris),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocus)
+                                .onFocusChanged { focused = it.isFocused },
                         )
                     }
+                    if (search.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE) {
+                                    haptics.light()
+                                    search = ""
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(CCIcons.Close, contentDescription = "清除搜索", tint = grey, modifier = Modifier.size(13.dp))
+                        }
+                    }
                 }
+                Text(
+                    text = "取消",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CCThemeColor.iris,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                            haptics.light()
+                            search = ""
+                            searchOpen = false
+                        }
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                )
             }
+        }
 
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { showCollegePicker = true }) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
+        // 单行 36dp 频道筛选胶囊条（未读=0 隐藏「未读」；已订阅学院带 5dp 紫点）
+        val channels = buildList {
+            add(Triple("all", "全部", false))
+            if (unreadCount > 0) add(Triple("unread", "未读 $unreadCount", false))
+            add(Triple("jwc", "教务处", false))
+            add(Triple("school", "全校", false))
+            add(Triple("news", "新闻", false))
+            subscribedColleges.forEach { col -> add(Triple(col.id, col.shortName, true)) }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = CCSpace.Side, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            channels.forEach { (id, label, isCollege) ->
+                val selected = filter == id
+                val bg by animateColorAsState(
+                    targetValue = if (selected) CCThemeColor.iris else CCThemeColor.card,
+                    animationSpec = tween(CCMotion.duration(160, reduced)),
+                    label = "notice-ch-bg",
+                )
+                val fg by animateColorAsState(
+                    targetValue = when {
+                        selected && dark -> CCDarkColor.BrandInk
+                        selected -> Color.White
+                        else -> grey
+                    },
+                    animationSpec = tween(CCMotion.duration(160, reduced)),
+                    label = "notice-ch-fg",
+                )
+                val border by animateColorAsState(
+                    targetValue = if (selected) CCThemeColor.iris else CCThemeColor.hairline,
+                    animationSpec = tween(CCMotion.duration(160, reduced)),
+                    label = "notice-ch-border",
+                )
+                val pillShape = RoundedCornerShape(CCRadius.Full)
+                Row(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(pillShape)
+                        .background(bg, pillShape)
+                        .border(1.dp, border, pillShape)
+                        .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                            haptics.light()
+                            filter = id
+                        }
+                        .padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    if (isCollege) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    when {
+                                        selected && dark -> CCDarkColor.BrandInk
+                                        selected -> Color.White
+                                        else -> CCThemeColor.iris
+                                    },
+                                ),
+                        )
+                    }
                     Text(
-                        if (subscribedColleges.isEmpty()) "学院" else "学院(${subscribedColleges.size})",
+                        text = label,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                        color = fg,
+                        maxLines = 1,
                     )
                 }
             }
@@ -335,115 +479,163 @@ fun NoticesContent(
                         modifier = Modifier.weight(1f),
                     )
                     if (state.authRequired) {
-                        TextButton(onClick = onRequestSchoolLogin) { Text("去登录") }
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .background(CCThemeColor.chargingText.copy(alpha = 0.14f))
+                                .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                                    haptics.light()
+                                    onRequestSchoolLogin()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                        ) {
+                            Text("去登录", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CCThemeColor.chargingText)
+                        }
                     }
                 }
             }
         }
 
-        // N-14：下拉刷新指示器（阈值比较同样是 px，见 pullToRefresh）
-        PullRefreshIndicator(
-            pullPx = pullPx,
-            thresholdPx = PULL_THRESHOLD_DP * LocalDensity.current.density,
-            refreshing = state.busy || refreshingByPull,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier
-                .weight(1f)
-                .pullToRefresh(
-                    atTop = { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 },
-                    onRefresh = {
-                        refreshingByPull = true
-                        onRefresh()
-                        refreshingByPull = false
-                    },
-                    onPull = { pullPx = it },
-                    enabled = !state.busy,
-                ),
+        CCPullToRefresh(
+            refreshing = state.busy,
+            onRefresh = onRefresh,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
-            if (filtered.isEmpty() && !state.busy) {
-                item {
-                    SolidCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = when {
-                                    state.items.isEmpty() -> "没有取到通知"
-                                    hasFilter -> "没有匹配的通知"
-                                    else -> "当前筛选下没有通知"
-                                },
-                                fontWeight = FontWeight.Bold,
-                                color = ink,
-                            )
-                            Text(
-                                text = if (hasFilter) {
-                                    "检查网络或稍后刷新。"
-                                } else {
-                                    "教务处与各学院官网支持直连抓取，全校通知需先完成统一身份认证。"
-                                },
-                                fontSize = 13.sp,
-                                color = grey,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = onRefresh) {
-                                    Text("立即刷新")
-                                }
-                                if (hasFilter) {
-                                    TextButton(onClick = {
-                                        filter = "all"
-                                        search = ""
-                                    }) {
-                                        Text("清除筛选")
-                                    }
-                                } else {
-                                    TextButton(onClick = onRequestSchoolLogin) {
-                                        Text("统一身份认证")
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (filtered.isEmpty() && !state.busy) {
+                    item {
+                        SolidCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = when {
+                                        state.items.isEmpty() -> "没有取到通知"
+                                        hasFilter -> "没有匹配的通知"
+                                        else -> "当前筛选下没有通知"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    color = ink,
+                                )
+                                Text(
+                                    text = if (hasFilter) {
+                                        "检查网络或稍后刷新。"
+                                    } else {
+                                        "教务处与各学院官网支持直连抓取，全校通知需先完成统一身份认证。"
+                                    },
+                                    fontSize = 13.sp,
+                                    color = grey,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CCPrimaryButton(
+                                        text = "立即刷新",
+                                        fullWidth = false,
+                                        onClick = {
+                                            haptics.light()
+                                            onRefresh()
+                                        },
+                                    )
+                                    if (hasFilter) {
+                                        CCSecondaryButton(
+                                            text = "清除筛选",
+                                            fullWidth = false,
+                                            onClick = {
+                                                haptics.light()
+                                                filter = "all"
+                                                search = ""
+                                                searchOpen = false
+                                            },
+                                        )
+                                    } else {
+                                        CCSecondaryButton(
+                                            text = "统一身份认证",
+                                            fullWidth = false,
+                                            onClick = {
+                                                haptics.light()
+                                                onRequestSchoolLogin()
+                                            },
+                                        )
                                     }
                                 }
                             }
                         }
                     }
-                }
-            } else {
-                // N-13：分组渲染（今天 / 近 7 天 / 更早）
-                grouped.forEachIndexed { groupIndex, group ->
-                    item(key = "group-${group.label}") {
-                        NoticeGroupHeader(
-                            label = group.label,
-                            showMarkAll = groupIndex == 0 && unreadCount > 0,
-                            onMarkAll = { onMarkAllRead(visibleItems.map { it.key }) },
-                        )
+                } else {
+                    // N-13：分组渲染（今天 / 近 7 天 / 更早），每组收进同一张 .notice-group-card
+                    grouped.forEachIndexed { groupIndex, group ->
+                        item(key = "group-${group.label}") {
+                            NoticeGroupHeader(
+                                label = group.label,
+                                showMarkAll = groupIndex == 0 && unreadCount > 0,
+                                onMarkAll = {
+                                    haptics.light()
+                                    onMarkAllRead(visibleItems.map { it.key })
+                                },
+                            )
+                        }
+                        item(key = "group-card-${group.label}") {
+                            val groupShape = RoundedCornerShape(16.dp)
+                            val cardBg = if (dark) CCDarkColor.Card else CCColor.Card
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (dark) Modifier
+                                        else Modifier.shadow(
+                                            elevation = CCShadow.CardElevation,
+                                            shape = groupShape,
+                                            ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                                            spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                                        ),
+                                    )
+                                    .clip(groupShape)
+                                    .background(cardBg, groupShape)
+                                    .border(1.dp, CCThemeColor.hairline, groupShape),
+                            ) {
+                                group.items.forEachIndexed { idx, item ->
+                                    if (idx > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 30.dp)
+                                                .height(1.dp)
+                                                .background(CCThemeColor.hairline),
+                                        )
+                                    }
+                                    val unread = item.key !in userPrefs.readNoticeKeys
+                                    NoticeRow(
+                                        item = item,
+                                        unread = unread,
+                                        onClick = {
+                                            haptics.light()
+                                            openedNotice = item
+                                            onMarkRead(item.key)
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
-                    items(group.items, key = { it.key }) { item ->
-                        val unread = item.key !in userPrefs.readNoticeKeys
-                        NoticeRow(
-                            item = item,
-                            unread = unread,
-                            onClick = {
-                                openedNotice = item
-                                onMarkRead(item.key)
-                            },
-                        )
-                    }
                 }
-            }
 
-            item(key = "footer-note") {
-                Text(
-                    text = "正文按需拉取并自动离线缓存在本机 · 已读状态本地保存",
-                    color = grey,
-                    fontSize = 11.5.sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 10.dp),
-                )
+                item(key = "footer-note") {
+                    Text(
+                        text = "正文按需拉取并自动离线缓存在本机 · 已读状态本地保存",
+                        color = grey,
+                        fontSize = 11.5.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp),
+                    )
+                }
             }
         }
     }
@@ -475,16 +667,8 @@ fun NoticesContent(
     }
 }
 
-/** N-13：一条通知行（`Subs.tsx:222-247` 的 `.notice-item-row`）。 */
 @Composable
-private fun NoticeRow(
-    item: NoticeItem,
-    unread: Boolean,
-    onClick: () -> Unit,
-) {
-    val dark = LocalIsDark.current
-    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+private fun noticeSourceStyle(item: NoticeItem): Triple<String, Color, Color> {
     val college = NoticeRegistry.getById(item.source)
     val coreLabel = when (item.source) {
         "jwc" -> "教务处"
@@ -493,78 +677,87 @@ private fun NoticeRow(
         else -> null
     }
     val sourceName = item.sourceName.trim().ifBlank { college?.shortName ?: coreLabel ?: item.source }
-    val shortDate = noticeShortDate(item.date)
+    val (bg, fg) = when {
+        college != null -> CCThemeColor.hueTealTint to CCThemeColor.hueTeal
+        item.source == "school" -> CCThemeColor.roseTintSoft to CCThemeColor.roseInk
+        item.source == "news" -> CCThemeColor.hueBlueTint to CCThemeColor.hueBlue
+        else -> CCThemeColor.irisTint to CCThemeColor.iris
+    }
+    return Triple(sourceName, bg, fg)
+}
 
-    SolidCard(
+/** N-13：一条通知行（`.notice-item-row`，置于同一分组卡内）。 */
+@Composable
+private fun NoticeRow(
+    item: NoticeItem,
+    unread: Boolean,
+    onClick: () -> Unit,
+) {
+    val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val (sourceName, badgeBg, badgeFg) = noticeSourceStyle(item)
+    val shortDate = noticeShortDate(item.date)
+    val dotAlpha by animateFloatAsState(
+        targetValue = GlassVisuals.noticeDotAlpha(read = !unread),
+        animationSpec = tween(CCMotion.duration(200, reduced)),
+        label = "notice-unread-dot",
+    )
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .semantics { contentDescription = (if (unread) "未读：" else "已读：") + item.title }
+            .clickablePressable(targetScale = CCMotion.SCHEDULE_PRESS_SCALE, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
+        // DS-12：6dp 圆点；已读淡出（200ms），不占用标题文字前缀
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            // DS-12：6dp 圆点、top 8dp；已读 alpha=0 完全隐藏；深色用 #8f85ff
-            Box(
-                modifier = Modifier
-                    .padding(top = GlassVisuals.noticeDotTopDp.dp)
-                    .size(GlassVisuals.noticeDotSizeDp.dp)
-                    .graphicsLayer {
-                        alpha = GlassVisuals.noticeDotAlpha(read = !unread)
-                    }
-                    .clip(CircleShape)
-                    .background(
-                        if (!unread) Color.Transparent else GlassVisuals.noticeDotColor(dark),
-                    ),
+                .size(GlassVisuals.noticeDotSizeDp.dp)
+                .graphicsLayer { alpha = dotAlpha }
+                .clip(CircleShape)
+                .background(GlassVisuals.noticeDotColor(dark)),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = item.title,
+                fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 15.sp,
+                color = if (unread) ink else grey,
+                lineHeight = 21.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    // N-13：行前缀「已读：/未读：」
-                    text = (if (unread) "未读：" else "已读：") + item.title,
-                    fontWeight = if (unread) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = 15.sp,
-                    color = ink,
-                    lineHeight = 21.sp,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
+                    text = sourceName,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = badgeFg,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(badgeBg)
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = sourceName,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (college != null) CCThemeColor.hueTeal else CCThemeColor.iris,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(CCRadius.Full))
-                                .background(
-                                    if (college != null) CCThemeColor.hueTealTint else CCThemeColor.irisTint,
-                                )
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                        if (shortDate.isNotBlank()) {
-                            Text(shortDate, fontSize = 12.sp, color = grey)
-                        }
-                    }
-                    Icon(
-                        imageVector = CCIcons.Arrow,
-                        contentDescription = null,
-                        tint = if (dark) CCDarkColor.Faint else CCColor.Faint,
-                        modifier = Modifier.size(15.dp),
-                    )
+                if (shortDate.isNotBlank()) {
+                    Text(shortDate, fontSize = 12.sp, color = grey)
                 }
             }
         }
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            imageVector = CCIcons.Arrow,
+            contentDescription = null,
+            tint = if (dark) CCDarkColor.Faint else CCColor.Faint,
+            modifier = Modifier.size(14.dp),
+        )
     }
 }
 
@@ -579,7 +772,7 @@ private fun NoticeGroupHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp, bottom = 2.dp),
+            .padding(top = 6.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -590,14 +783,16 @@ private fun NoticeGroupHeader(
             color = if (dark) CCDarkColor.Grey else CCColor.Grey,
         )
         if (showMarkAll) {
-            TextButton(onClick = onMarkAll) {
-                Text(
-                    text = "全部已读",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = CCThemeColor.iris,
-                )
-            }
+            Text(
+                text = "全部已读",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = CCThemeColor.iris,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(CCRadius.Full))
+                    .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE, onClick = onMarkAll)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
     }
 }
@@ -676,112 +871,181 @@ private fun CollegeSubscriptionDialog(
     val matches = remember(term) { matchColleges(term) }
     val atLimit = draft.size >= NoticeRegistry.MAX_SUBSCRIBED_COLLEGES
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("订阅学院通知") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
+    CCModal(
+        title = "订阅学院通知",
+        subtitle = "最多可选 ${NoticeRegistry.MAX_SUBSCRIBED_COLLEGES} 个学院或书院",
+        onClose = onDismiss,
+    ) { requestDismiss ->
+        var focused by remember { mutableStateOf(false) }
+        val borderColor by animateColorAsState(
+            targetValue = if (focused) CCThemeColor.iris else CCThemeColor.hairline,
+            animationSpec = tween(CCMotion.duration(160, reduced)),
+            label = "college-search-border",
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .clip(RoundedCornerShape(CCRadius.Full))
+                .background(CCThemeColor.chip, RoundedCornerShape(CCRadius.Full))
+                .border(1.dp, borderColor, RoundedCornerShape(CCRadius.Full))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(CCIcons.Search, contentDescription = null, tint = grey, modifier = Modifier.size(16.dp))
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                if (query.isEmpty()) {
+                    Text("搜索学院或书院名称，如 计算机、软件、丽正…", fontSize = 13.sp, color = grey, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                BasicTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("搜索学院或书院名称，如 计算机、软件、丽正…") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = if (query.isNotEmpty()) {
-                        { IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, contentDescription = "清除搜索") } }
-                    } else {
-                        null
-                    },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                // 已选摘要 + 清空
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "已选 ${draft.size} / ${NoticeRegistry.MAX_SUBSCRIBED_COLLEGES}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = CCThemeColor.iris,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(CCRadius.Full))
-                            .background(CCThemeColor.irisTint)
-                            .padding(horizontal = 9.dp, vertical = 3.dp),
-                    )
-                    if (draft.isNotEmpty()) {
-                        TextButton(onClick = { draft = emptyList() }) {
-                            Text("清空", fontSize = 12.5.sp, color = CCThemeColor.iris)
-                        }
-                    }
-                }
-                if (atLimit) {
-                    Text("已达订阅上限，取消一个选项后可继续选择。", fontSize = 12.sp, color = CCThemeColor.roseInk)
-                }
-                if (matches.isEmpty()) {
-                    Text("没有匹配的学院或书院", fontSize = 13.sp, color = grey)
-                }
-                Column(
+                    textStyle = TextStyle(fontSize = 13.5.sp, color = ink),
+                    cursorBrush = SolidColor(CCThemeColor.iris),
                     modifier = Modifier
-                        .height(340.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .fillMaxWidth()
+                        .onFocusChanged { focused = it.isFocused },
+                )
+            }
+            if (query.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE) {
+                            haptics.light()
+                            query = ""
+                        },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    NoticeRegistry.COLLEGE_GROUPS.forEach { group ->
-                        val colleges = matches.filter { it.group == group }
-                        if (colleges.isEmpty()) return@forEach
-                        Text(
-                            text = group,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CCThemeColor.iris,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                        )
-                        // 两列网格（`college-grid` repeat(2, 1fr)、gap 7px）
-                        colleges.chunked(2).forEach { rowColleges ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            ) {
-                                rowColleges.forEach { col ->
-                                    val checked = col.id in draft
-                                    val enabled = !atLimit || checked
-                                    CollegeTile(
-                                        label = col.fullName,
-                                        checked = checked,
-                                        enabled = enabled,
-                                        onClick = {
-                                            draft = if (checked) {
-                                                draft - col.id
-                                            } else if (draft.size < NoticeRegistry.MAX_SUBSCRIBED_COLLEGES) {
-                                                draft + col.id
-                                            } else {
-                                                draft
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                if (rowColleges.size == 1) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
-                            Spacer(Modifier.height(7.dp))
-                        }
-                    }
+                    Icon(CCIcons.Close, contentDescription = "清除搜索", tint = grey, modifier = Modifier.size(13.dp))
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(draft.toSet()) }) { Text("保存订阅") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("取消") }
-        },
-    )
+        }
+        Spacer(Modifier.height(10.dp))
+        // 已选摘要 + 清空
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "已选 ${draft.size} / ${NoticeRegistry.MAX_SUBSCRIBED_COLLEGES}",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = CCThemeColor.iris,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(CCRadius.Full))
+                    .background(CCThemeColor.irisTint)
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
+            )
+            if (draft.isNotEmpty()) {
+                Text(
+                    "清空",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CCThemeColor.iris,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                            haptics.light()
+                            draft = emptyList()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+        }
+        if (atLimit) {
+            Spacer(Modifier.height(6.dp))
+            Text("已达订阅上限，取消一个选项后可继续选择。", fontSize = 12.sp, color = CCThemeColor.roseInk)
+        }
+        if (matches.isEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            Text("没有匹配的学院或书院", fontSize = 13.sp, color = grey)
+        }
+        Spacer(Modifier.height(6.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            NoticeRegistry.COLLEGE_GROUPS.forEach { group ->
+                val colleges = matches.filter { it.group == group }
+                if (colleges.isEmpty()) return@forEach
+                Text(
+                    text = group,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = CCThemeColor.iris,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 5.dp),
+                )
+                // 两列网格（`college-grid` repeat(2, 1fr)、gap 7px）
+                colleges.chunked(2).forEach { rowColleges ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        rowColleges.forEach { col ->
+                            val checked = col.id in draft
+                            val enabled = !atLimit || checked
+                            CollegeTile(
+                                label = col.fullName,
+                                checked = checked,
+                                enabled = enabled,
+                                onClick = {
+                                    haptics.light()
+                                    draft = if (checked) {
+                                        draft - col.id
+                                    } else if (draft.size < NoticeRegistry.MAX_SUBSCRIBED_COLLEGES) {
+                                        draft + col.id
+                                    } else {
+                                        draft
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (rowColleges.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                    Spacer(Modifier.height(7.dp))
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CCSecondaryButton(
+                text = "取消",
+                fullWidth = false,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    haptics.light()
+                    requestDismiss()
+                },
+            )
+            CCPrimaryButton(
+                text = "保存订阅",
+                fullWidth = false,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    haptics.medium()
+                    onSave(draft.toSet())
+                },
+            )
+        }
+    }
 }
 
 /** `.college-tile`：两列卡片，选中时右侧显示 check。 */
@@ -794,19 +1058,30 @@ private fun CollegeTile(
     modifier: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val tileBg by animateColorAsState(
+        targetValue = when {
+            checked -> CCThemeColor.irisTint
+            dark -> CCDarkColor.Chip
+            else -> CCColor.Chip
+        },
+        animationSpec = tween(CCMotion.duration(150, reduced)),
+        label = "college-tile-bg",
+    )
+    val tileBorder by animateColorAsState(
+        targetValue = if (checked) CCThemeColor.iris.copy(alpha = 0.45f) else Color.Transparent,
+        animationSpec = tween(CCMotion.duration(150, reduced)),
+        label = "college-tile-border",
+    )
+    val shape = RoundedCornerShape(CCRadius.Thumb)
     Row(
         modifier = modifier
             .height(44.dp)
-            .clip(RoundedCornerShape(CCRadius.Thumb))
-            .background(
-                when {
-                    checked -> CCThemeColor.irisTint
-                    dark -> CCDarkColor.Chip
-                    else -> CCColor.Chip
-                },
-            )
-            .then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier)
+            .clip(shape)
+            .background(tileBg, shape)
+            .border(1.dp, tileBorder, shape)
+            .clickablePressable(enabled = enabled, targetScale = CCMotion.BUTTON_PRESS_SCALE, onClick = onClick)
             .padding(horizontal = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -844,6 +1119,7 @@ private fun NoticeDetailDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
+    val haptics = LocalHaptics.current
     var body by remember { mutableStateOf<NoticeBody?>(null) }
     var failure by remember { mutableStateOf<NoticeBodyResult.Failure?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -853,6 +1129,7 @@ private fun NoticeDetailDialog(
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val bodyColor = if (dark) CCDarkColor.Body else CCColor.Body
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val (sourceName, badgeBg, badgeFg) = noticeSourceStyle(item)
 
     LaunchedEffect(item.key, reloadKey) {
         loading = true
@@ -867,152 +1144,173 @@ private fun NoticeDetailDialog(
         loading = false
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.navigationBars),
-            color = if (dark) CCDarkColor.Page else CCColor.Page,
+    val targetUrl = body?.sourceUrl?.takeIf { it.isNotBlank() } ?: item.url
+
+    CCModal(
+        title = null,
+        showCloseButton = false,
+        onClose = onDismiss,
+        maxHeightFraction = 0.90f,
+    ) { requestDismiss ->
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "关闭", tint = ink)
-                    }
-                    Text(item.sourceName, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = ink)
-                    // N-06：优先 body.sourceUrl；haust/webvpn/jwc 域走应用内 WebView
-                    IconButton(
+            Text(
+                text = sourceName,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = badgeFg,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(CCRadius.Full))
+                    .background(badgeBg)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (targetUrl.isNotBlank()) {
+                    CCGlassIconButton(
+                        icon = CCIcons.External,
+                        contentDescription = "打开原文",
                         onClick = {
-                            val target = body?.sourceUrl?.takeIf { it.isNotBlank() } ?: item.url
-                            if (target.isNotBlank()) {
-                                openNoticeOriginal(context, item, target)
-                            }
+                            haptics.light()
+                            openNoticeOriginal(context, item, targetUrl)
                         },
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "打开原文", tint = CCThemeColor.iris)
+                    )
+                }
+                CCGlassIconButton(
+                    icon = CCIcons.Close,
+                    contentDescription = "关闭",
+                    onClick = {
+                        haptics.light()
+                        requestDismiss()
+                    },
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = body?.title?.ifBlank { item.title } ?: item.title,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = ink,
+                lineHeight = 28.sp,
+            )
+            Text(
+                text = listOf(item.sourceName, item.dept, body?.date?.ifBlank { item.date } ?: item.date)
+                    .distinct()
+                    .filter(String::isNotBlank)
+                    .joinToString(" · "),
+                fontSize = 13.sp,
+                color = grey,
+            )
+            if (body?.mirrored == true) {
+                Text(
+                    "正文来自校园通知转载，标题已核对；原文来源：教务处。",
+                    fontSize = 12.5.sp,
+                    color = grey,
+                )
+            }
+
+            val currentFailure = failure
+            when {
+                currentFailure != null -> NoticeFailureBlock(
+                    failure = currentFailure,
+                    item = item,
+                    onLogin = onRequestSchoolLogin,
+                    onRetry = { reloadKey += 1 },
+                    onOpenOriginal = {
+                        openNoticeOriginal(context, item, targetUrl)
+                    },
+                )
+                loading || body == null -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CCShimmerBox(modifier = Modifier.fillMaxWidth().height(15.dp))
+                        CCShimmerBox(modifier = Modifier.fillMaxWidth(0.92f).height(15.dp))
+                        CCShimmerBox(modifier = Modifier.fillMaxWidth(0.78f).height(15.dp))
+                        Text("正在读取正文…", fontSize = 13.sp, color = grey)
                     }
                 }
-                if (loading) {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = body?.title?.ifBlank { item.title } ?: item.title,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ink,
-                        lineHeight = 28.sp,
-                    )
-                    Text(
-                        text = listOf(item.sourceName, item.dept, body?.date?.ifBlank { item.date } ?: item.date)
-                            .distinct()
-                            .filter(String::isNotBlank)
-                            .joinToString(" · "),
-                        fontSize = 13.sp,
-                        color = grey,
-                    )
-                    if (body?.mirrored == true) {
+                else -> {
+                    val paras = body!!.paragraphs
+                    // N-01：正文为空但只有图片时显示「正文以图片形式发布。」
+                    if (paras.isEmpty() && body!!.images.isNotEmpty()) {
                         Text(
-                            "正文来自校园通知转载，标题已核对；原文来源：教务处。",
-                            fontSize = 12.5.sp,
-                            color = grey,
+                            "正文以图片形式发布。",
+                            fontSize = 15.5.sp,
+                            color = bodyColor,
+                            lineHeight = 24.sp,
+                        )
+                    } else if (paras.isEmpty() && body!!.attachments.isEmpty()) {
+                        Text(
+                            "这条通知没有返回可显示的正文。",
+                            fontSize = 15.5.sp,
+                            color = bodyColor,
+                            lineHeight = 24.sp,
                         )
                     }
-
-                    val currentFailure = failure
-                    when {
-                        currentFailure != null -> NoticeFailureBlock(
-                            failure = currentFailure,
-                            item = item,
-                            // 参考端 `App.tsx:2314-2320`：「登录科大 VPN 后重试」走统一认证，
-                            // 「重新加载」才重跑正文抓取；认证成功后由外层回灌刷新。
-                            onLogin = onRequestSchoolLogin,
-                            onRetry = { reloadKey += 1 },
-                            onOpenOriginal = {
-                                openNoticeOriginal(context, item, body?.sourceUrl?.ifBlank { item.url } ?: item.url)
-                            },
+                    paras.forEach { p ->
+                        Text(
+                            text = p,
+                            fontSize = 15.5.sp,
+                            color = bodyColor,
+                            lineHeight = 24.sp,
                         )
-                        body == null -> Text("正在读取正文…", fontSize = 14.sp, color = grey)
-                        else -> {
-                            val paras = body!!.paragraphs
-                            // N-01：正文为空但只有图片时显示「正文以图片形式发布。」
-                            if (paras.isEmpty() && body!!.images.isNotEmpty()) {
-                                Text(
-                                    "正文以图片形式发布。",
-                                    fontSize = 15.5.sp,
-                                    color = bodyColor,
-                                    lineHeight = 24.sp,
-                                )
-                            } else if (paras.isEmpty() && body!!.attachments.isEmpty()) {
-                                Text(
-                                    "这条通知没有返回可显示的正文。",
-                                    fontSize = 15.5.sp,
-                                    color = bodyColor,
-                                    lineHeight = 24.sp,
-                                )
-                            }
-                            paras.forEach { p ->
-                                Text(
-                                    text = p,
-                                    fontSize = 15.5.sp,
-                                    color = bodyColor,
-                                    lineHeight = 24.sp,
-                                )
-                            }
-                            // N-01：正文图片（带 Referer 拉取，失败提示可点开原文）
-                            body!!.images.forEachIndexed { index, src ->
-                                NoticeImage(
-                                    src = src,
-                                    alt = "${item.title} 正文图片 ${index + 1}",
-                                    referer = body!!.sourceUrl.ifBlank { item.url },
-                                    loadImage = loadImage,
-                                )
-                            }
-                        }
                     }
-
-                    val attachments = body?.attachments.orEmpty()
-                    if (attachments.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text("附件", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ink)
-                        attachments.forEach { att ->
-                            SolidCard(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        // N-06：附件同样优先应用内打开
-                                        openNoticeAttachment(context, item, att.url)
-                                    },
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Icon(Icons.Filled.AttachFile, contentDescription = null, tint = CCThemeColor.iris)
-                                    Text(att.name, fontSize = 14.sp, color = CCThemeColor.iris, modifier = Modifier.weight(1f))
-                                }
-                            }
-                        }
+                    // N-01：正文图片（带 Referer 拉取，支持点击全屏缩放预览）
+                    body!!.images.forEachIndexed { index, src ->
+                        NoticeImage(
+                            src = src,
+                            alt = "${item.title} 正文图片 ${index + 1}",
+                            referer = body!!.sourceUrl.ifBlank { item.url },
+                            loadImage = loadImage,
+                        )
                     }
                 }
             }
+
+            val attachments = body?.attachments.orEmpty()
+            if (attachments.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Text("附件", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ink)
+                attachments.forEach { att ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(CCThemeColor.chip)
+                            .border(1.dp, CCThemeColor.hairline, RoundedCornerShape(14.dp))
+                            .clickablePressable(targetScale = CCMotion.SCHEDULE_PRESS_SCALE) {
+                                haptics.light()
+                                openNoticeAttachment(context, item, att.url)
+                            }
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Filled.AttachFile, contentDescription = null, tint = CCThemeColor.iris, modifier = Modifier.size(16.dp))
+                        Text(att.name, fontSize = 14.sp, color = CCThemeColor.iris, modifier = Modifier.weight(1f))
+                        Icon(CCIcons.Arrow, contentDescription = null, tint = grey, modifier = Modifier.size(13.dp))
+                    }
+                }
+            }
+        }
+        if (targetUrl.isNotBlank()) {
+            Spacer(Modifier.height(12.dp))
+            CCPrimaryButton(
+                text = "打开原文网页",
+                onClick = {
+                    haptics.light()
+                    openNoticeOriginal(context, item, targetUrl)
+                },
+            )
         }
     }
 }
@@ -1026,28 +1324,57 @@ private fun NoticeFailureBlock(
     onRetry: () -> Unit,
     onOpenOriginal: () -> Unit,
 ) {
+    val haptics = LocalHaptics.current
     Surface(
         color = CCThemeColor.chargingBg,
         shape = RoundedCornerShape(CCRadius.Tile),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(failure.message, color = CCThemeColor.chargingText, fontSize = 13.5.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (failure.failure == "auth") {
-                    OutlinedButton(onClick = onLogin) { Text("登录科大 VPN 后重试") }
-                    OutlinedButton(onClick = onRetry) { Text("重新加载") }
+                    CCPrimaryButton(
+                        text = "登录科大 VPN 后重试",
+                        fullWidth = false,
+                        onClick = {
+                            haptics.light()
+                            onLogin()
+                        },
+                    )
+                    CCSecondaryButton(
+                        text = "重新加载",
+                        fullWidth = false,
+                        onClick = {
+                            haptics.light()
+                            onRetry()
+                        },
+                    )
                 } else if (failure.failure == "parse") {
-                    OutlinedButton(onClick = onOpenOriginal) { Text("在应用内打开原文") }
+                    CCPrimaryButton(
+                        text = "在应用内打开原文",
+                        fullWidth = false,
+                        onClick = {
+                            haptics.light()
+                            onOpenOriginal()
+                        },
+                    )
                 } else {
-                    OutlinedButton(onClick = onRetry) { Text("重新加载") }
+                    CCSecondaryButton(
+                        text = "重新加载",
+                        fullWidth = false,
+                        onClick = {
+                            haptics.light()
+                            onRetry()
+                        },
+                    )
                 }
             }
         }
     }
 }
 
-/** N-01：正文图片（`App.tsx:169-283` 的 `NoticeImage`）。 */
+/** N-01：正文图片（`App.tsx:169-283` 的 `NoticeImage`），支持点击放大全屏预览与保存相册。 */
 @Composable
 private fun NoticeImage(
     src: String,
@@ -1056,10 +1383,12 @@ private fun NoticeImage(
     loadImage: suspend (String, String?) -> ByteArray?,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     var bitmap by remember(src) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var failed by remember(src) { mutableStateOf(false) }
     var loadingImage by remember(src) { mutableStateOf(true) }
+    var lightboxOpen by remember(src) { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val media = cn.edu.haust.campusassistant.core.capability.CampusMedia
@@ -1075,6 +1404,7 @@ private fun NoticeImage(
                     }
                 }.isSuccess
             }
+            if (saved) haptics.success() else haptics.error()
             android.widget.Toast.makeText(context, if (saved) "已保存至相册" else "图片保存失败", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
@@ -1100,7 +1430,7 @@ private fun NoticeImage(
     when {
         failed -> {
             Text(
-                "图片加载失败，可点击下方「打开原文」查看",
+                "图片加载失败，可点击下方「打开原文网页」查看",
                 fontSize = 12.sp,
                 color = grey,
                 modifier = Modifier
@@ -1111,127 +1441,169 @@ private fun NoticeImage(
             )
         }
         loadingImage || bitmap == null -> {
-            // `api.ts:253-271` 的「正在加载图片…」占位（140 高、圆角 10、浅底）
-            Box(
+            CCShimmerBox(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(140.dp)
-                    .clip(RoundedCornerShape(CCRadius.Thumb))
-                    .background(if (dark) CCDarkColor.Chip else CCColor.Chip),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("正在加载图片…", fontSize = 12.sp, color = grey)
-            }
+                    .height(140.dp),
+                shape = RoundedCornerShape(CCRadius.Thumb),
+            )
         }
         else -> {
-            Column {
-                androidx.compose.foundation.Image(
-                    bitmap = bitmap!!.asImageBitmap(),
-                    contentDescription = alt,
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(CCRadius.Thumb)),
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(CCRadius.Thumb))
+                        .clickablePressable(targetScale = 0.985f) {
+                            haptics.light()
+                            lightboxOpen = true
+                        },
+                ) {
+                    androidx.compose.foundation.Image(
+                        bitmap = bitmap!!.asImageBitmap(),
+                        contentDescription = alt,
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "点击放大",
+                        fontSize = 12.sp,
+                        color = grey,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = "保存图片",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CCThemeColor.iris,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                                haptics.light()
+                                if (media.needsWritePermission(context)) requestSave.launch(media.LEGACY_STORAGE_PERMISSION)
+                                else saveImage()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            if (lightboxOpen) {
+                ZoomableNoticeImageDialog(
+                    bitmap = bitmap!!,
+                    alt = alt,
+                    onSave = {
+                        if (media.needsWritePermission(context)) requestSave.launch(media.LEGACY_STORAGE_PERMISSION)
+                        else saveImage()
+                    },
+                    onDismiss = { lightboxOpen = false },
                 )
-                TextButton({
-                    if (media.needsWritePermission(context)) requestSave.launch(media.LEGACY_STORAGE_PERMISSION)
-                    else saveImage()
-                }, Modifier.align(Alignment.End)) { Text("保存图片") }
             }
         }
     }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-//  N-14：下拉刷新（`PullToRefresh.tsx` 的 Compose 等价物）
-// ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * 下拉刷新手势修饰符（对齐 `PullToRefresh.tsx:4-110`）：
- * - 阈值 56dp、上限 104dp、阻尼 `min(104, dy*0.52/(1+dy/340))`；
- * - 仅在列表滚动到顶部（[atTop]）时生效，正常向上滚动不受影响；
- * - 松手且超过阈值时才触发 [onRefresh]；否则回弹。
- */
-private fun Modifier.pullToRefresh(
-    atTop: () -> Boolean,
-    onRefresh: () -> Unit,
-    onPull: (Float) -> Unit,
-    enabled: Boolean,
-): Modifier = this.then(
-    Modifier.pointerInput(enabled) {
-        if (!enabled) return@pointerInput
-        val thresholdPx = PULL_THRESHOLD_DP * density
-        val maxPx = PULL_MAX_DP * density
-        var total = 0f
-        detectVerticalDragGestures(
-            onDragStart = {
-                total = 0f
-                onPull(0f)
-            },
-            onVerticalDrag = { change, dy ->
-                if (!atTop()) {
-                    if (total > 0f) {
-                        total = 0f
-                        onPull(0f)
-                    }
-                    return@detectVerticalDragGestures
-                }
-                total += dy
-                if (total < 0f) total = 0f
-                onPull(dampPull(total, maxPx))
-                change.consume()
-            },
-            onDragEnd = {
-                val pull = dampPull(total, maxPx)
-                total = 0f
-                onPull(0f)
-                if (pull >= thresholdPx) onRefresh()
-            },
-            onDragCancel = {
-                total = 0f
-                onPull(0f)
-            },
-        )
-    },
-)
-
-/** 阻尼公式（`PullToRefresh.tsx:7-10`）。 */
-internal fun dampPull(dy: Float, maxPx: Float): Float {
-    if (dy <= 0f) return 0f
-    return minOf(maxPx, (dy * 0.52f) / (1f + dy / 340f))
-}
-
-/** 下拉指示器（`PullToRefresh.tsx:112-131` 的 `ptr-indicator`）。 */
 @Composable
-private fun PullRefreshIndicator(
-    pullPx: Float,
-    thresholdPx: Float,
-    refreshing: Boolean,
-    modifier: Modifier = Modifier,
+private fun ZoomableNoticeImageDialog(
+    bitmap: android.graphics.Bitmap,
+    alt: String,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    val dark = LocalIsDark.current
-    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-    if (pullPx <= 6f && !refreshing) return
-    Row(
-        modifier = modifier
-            .height(34.dp)
-            .padding(top = 2.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+    val haptics = LocalHaptics.current
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var offsetY by remember { mutableFloatStateOf(0f) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        if (refreshing) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(14.dp),
-                strokeWidth = 2.dp,
-                color = CCThemeColor.iris,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xEB07080D))
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                        scale = nextScale
+                        if (nextScale > 1f) {
+                            offsetX += pan.x
+                            offsetY += pan.y
+                        } else {
+                            offsetX = 0f
+                            offsetY = 0f
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (scale > 1.2f) {
+                                scale = 1f
+                                offsetX = 0f
+                                offsetY = 0f
+                            } else {
+                                scale = 2.5f
+                            }
+                        },
+                        onTap = { onDismiss() },
+                    )
+                },
+        ) {
+            androidx.compose.foundation.Image(
+                bitmap = bitmap.asImageBitmap(),
+                contentDescription = alt,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offsetX
+                        translationY = offsetY
+                    },
             )
-            Spacer(Modifier.width(6.dp))
-            Text("正在刷新…", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = CCThemeColor.iris)
-        } else {
-            Text(
-                text = if (pullPx >= thresholdPx) "松开立即刷新" else "下拉刷新",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = grey,
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(Color(0x80181922))
+                        .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                            haptics.light()
+                            onSave()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Text("保存图片", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                }
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x80181922))
+                        .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE) {
+                            haptics.light()
+                            onDismiss()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(CCIcons.Close, contentDescription = "关闭", tint = Color.White, modifier = Modifier.size(18.dp))
+                }
+            }
         }
     }
 }

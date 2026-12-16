@@ -39,6 +39,7 @@ fun HekehuiResourcesScreen(
     val context = LocalContext.current
     var docUrl by remember { mutableStateOf<Pair<String, String>?>(null) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
+    var syncing by remember { mutableStateOf(false) }
 
     Box(modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -46,16 +47,17 @@ fun HekehuiResourcesScreen(
                 title = "资料",
                 subtitle = "河科汇 · 9 大学科资料库、AI 专区与 GPA 计算",
                 onRefresh = { refreshTrigger += 1 },
-                refreshBusy = false,
+                refreshBusy = syncing,
             )
             HekehuiHub(
                 repository = repository,
-                modifier = Modifier.fillMaxSize().padding(top = 4.dp),
+                modifier = Modifier.weight(1f).fillMaxSize().padding(top = 4.dp),
                 onToast = onToast,
                 onOpenExternal = { url -> ExternalLinks.open(context, url) },
                 onTrack = onTrack,
                 onOpenInApp = { url, title -> docUrl = url to title },
                 refreshTrigger = refreshTrigger,
+                onSyncingChange = { syncing = it },
             )
         }
     }

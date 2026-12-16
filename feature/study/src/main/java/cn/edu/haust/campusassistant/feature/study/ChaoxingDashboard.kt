@@ -1,6 +1,22 @@
 package cn.edu.haust.campusassistant.feature.study
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,14 +45,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,9 +59,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -59,22 +75,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
 import cn.edu.haust.campusassistant.core.datastore.ChaoxingDownloadRecord
 import cn.edu.haust.campusassistant.core.datastore.ChaoxingSettings
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
+import cn.edu.haust.campusassistant.core.design.component.CCDialog
+import cn.edu.haust.campusassistant.core.design.component.CCModal
+import cn.edu.haust.campusassistant.core.design.component.CCPrimaryButton
+import cn.edu.haust.campusassistant.core.design.component.CCPullToRefresh
+import cn.edu.haust.campusassistant.core.design.component.CCSecondaryButton
 import cn.edu.haust.campusassistant.core.design.component.CCSegmentSize
 import cn.edu.haust.campusassistant.core.design.component.CCSegmented
+import cn.edu.haust.campusassistant.core.design.component.CCSwitch
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
-import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
+import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
+import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /* ==========================================================================
@@ -202,6 +226,8 @@ fun DashboardPanel(
     initialUndoToast: Pair<String, String>? = null,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val dash = state.chaoxing
     val loggedIn = dash.loggedIn || dash.fetchedAt > 0L
     val hasCachedData = dash.works.isNotEmpty() || dash.exams.isNotEmpty() || dash.stale
@@ -363,6 +389,8 @@ fun DashboardPanel(
         if (autoLoadProgress) onLoadProgress(false)
     }
     LaunchedEffect(section) {
+        swipedKey = null
+        confirmIgnoreKey = null
         if (!loggedIn || examSafeMode) return@LaunchedEffect
         when (section) {
             DashSection.PROGRESS -> onLoadProgress(false)
@@ -413,11 +441,16 @@ fun DashboardPanel(
     )
 
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
+        CCPullToRefresh(
+            refreshing = loading,
+            onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 4.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 4.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
             if (banner != null) {
                 item(key = "banner") {
                     BannerRow(
@@ -426,6 +459,7 @@ fun DashboardPanel(
                         border = banner.border,
                         actionLabel = banner.actionLabel,
                         actionColor = banner.actionColor,
+                        showDot = banner.showDot,
                         onAction = when (banner.action) {
                             BannerAction.TOGGLE_SAFE_OFF -> { { onToggleExamSafeMode(false) } }
                             BannerAction.TOGGLE_SAFE_ON -> { { onToggleExamSafeMode(true) } }
@@ -450,7 +484,11 @@ fun DashboardPanel(
                         updating = updating,
                         incomplete = incomplete,
                         courseName = hero?.let { courseNameOf(it.course, "") }.orEmpty(),
-                        onClick = { hero?.let { onOpenItem(it.url, it.title, null) } },
+                        onClick = {
+                            swipedKey = null
+                            confirmIgnoreKey = null
+                            hero?.let { onOpenItem(it.url, it.title, null) }
+                        },
                     )
                 }
 
@@ -462,7 +500,11 @@ fun DashboardPanel(
                             DashSection.PROGRESS to "进度",
                         ),
                         selected = section,
-                        onSelect = { section = it },
+                        onSelect = {
+                            swipedKey = null
+                            confirmIgnoreKey = null
+                            section = it
+                        },
                         size = CCSegmentSize.Lg,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -529,7 +571,14 @@ fun DashboardPanel(
                                                     confirmIgnoreKey = null
                                                 }
                                             },
-                                            onVisit = { onOpenItem(item.url, item.courseName, null) },
+                                            onVisit = {
+                                                if (swipedKey != null) {
+                                                    swipedKey = null
+                                                    confirmIgnoreKey = null
+                                                } else {
+                                                    onOpenItem(item.url, item.courseName, null)
+                                                }
+                                            },
                                         )
                                     }
                                 }
@@ -566,7 +615,14 @@ fun DashboardPanel(
                                                         confirmIgnoreKey = null
                                                     }
                                                 },
-                                                onVisit = { onOpenItem(item.url, item.courseName, null) },
+                                                onVisit = {
+                                                if (swipedKey != null) {
+                                                    swipedKey = null
+                                                    confirmIgnoreKey = null
+                                                } else {
+                                                    onOpenItem(item.url, item.courseName, null)
+                                                }
+                                            },
                                             )
                                         }
                                     }
@@ -1053,63 +1109,90 @@ fun DashboardPanel(
                     )
                 }
             }
+            }
         }
 
         // ── 撤销 Toast（`Dashboard.tsx:1676-1681` + `.dash-undo-toast`）──
+        var lastNotice by remember { mutableStateOf("") }
+        if (noticeToast != null) lastNotice = noticeToast.orEmpty()
+        var lastUndo by remember { mutableStateOf(undoToast) }
+        if (undoToast != null) lastUndo = undoToast
+        val toastBg = if (dark) Color(0xFFF3F4F6) else CCColor.Ink
+        val toastFg = if (dark) CCDarkColor.Ground else CCColor.Ground
+        val undoBtnBg = if (dark) Color(0x1F5548D9) else CCColor.UndoBtnBg
+        val undoBtnFg = if (dark) CCColor.Iris else CCColor.UndoBtnFg
+
         Column(
             modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            noticeToast?.let { msg ->
+            AnimatedVisibility(
+                visible = noticeToast != null,
+                enter = slideInVertically(tween(CCMotion.duration(220, reduced), easing = CCMotion.SpringEasing)) { it / 2 } +
+                    fadeIn(tween(CCMotion.duration(220, reduced))),
+                exit = slideOutVertically(tween(CCMotion.duration(180, reduced))) { it / 2 } +
+                    fadeOut(tween(CCMotion.duration(160, reduced))),
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 420.dp)
+                        .shadow(6.dp, RoundedCornerShape(14.dp))
                         .clip(RoundedCornerShape(14.dp))
-                        .background(cInk(dark))
+                        .background(toastBg)
                         .padding(horizontal = 16.dp, vertical = 11.dp),
                 ) {
-                    Text(msg, fontSize = 12.5.sp, color = CCColor.Ground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(lastNotice, fontSize = 12.5.sp, color = toastFg, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            undoToast?.let { (key, title) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 420.dp)
-                        .shadow(6.dp, RoundedCornerShape(16.dp))
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(cInk(dark))
-                        .padding(start = 16.dp, end = 14.dp, top = 11.dp, bottom = 11.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "已标记完成「${title}」",
-                        color = CCColor.Ground,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Surface(
-                        onClick = {
-                            onRemoveManualDone(key)
-                            undoToast = null
-                        },
-                        shape = RoundedCornerShape(CCRadius.Full),
-                        color = CCColor.UndoBtnBg,
+            AnimatedVisibility(
+                visible = undoToast != null,
+                enter = slideInVertically(tween(CCMotion.duration(220, reduced), easing = CCMotion.SpringEasing)) { it / 2 } +
+                    fadeIn(tween(CCMotion.duration(220, reduced))),
+                exit = slideOutVertically(tween(CCMotion.duration(180, reduced))) { it / 2 } +
+                    fadeOut(tween(CCMotion.duration(160, reduced))),
+            ) {
+                lastUndo?.let { (key, title) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 420.dp)
+                            .shadow(8.dp, RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(toastBg)
+                            .padding(start = 16.dp, end = 14.dp, top = 11.dp, bottom = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "撤销",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = CCColor.UndoBtnFg,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            text = "已标记完成「${title}」",
+                            color = toastFg,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
+                        Spacer(Modifier.width(12.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(CCRadius.Full))
+                                .background(undoBtnBg)
+                                .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                                    haptics.light()
+                                    onRemoveManualDone(key)
+                                    undoToast = null
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                "撤销",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = undoBtnFg,
+                            )
+                        }
                     }
                 }
             }
@@ -1155,6 +1238,7 @@ private data class BannerSpec(
     val actionLabel: String?,
     val actionColor: Color = CCColor.Iris,
     val action: BannerAction = BannerAction.NONE,
+    val showDot: Boolean = false,
 )
 
 private fun dashboardBanner(
@@ -1193,6 +1277,7 @@ private fun dashboardBanner(
             bg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint,
             border = (if (dark) CCDarkColor.Iris else CCColor.Iris).copy(alpha = 0.26f),
             actionLabel = null,
+            showDot = true,
         )
     }
     if (dash.authRequired && hasCachedData) {
@@ -1229,14 +1314,24 @@ private fun BannerRow(
     border: Color,
     actionLabel: String? = null,
     actionColor: Color = CCColor.Iris,
+    showDot: Boolean = false,
     onAction: (() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val resolvedActionColor = if (actionColor == CCColor.Iris) CCThemeColor.iris else actionColor
+    val pulseTransition = if (showDot && !reduced) rememberInfiniteTransition(label = "recover-dot") else null
+    val dotAlpha = pulseTransition?.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Reverse),
+        label = "recover-dot-alpha",
+    )?.value ?: 1f
     Surface(
         color = bg,
         shape = RoundedCornerShape(14.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, border),
+        border = BorderStroke(1.dp, border),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -1244,6 +1339,16 @@ private fun BannerRow(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (showDot) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .graphicsLayer { alpha = dotAlpha }
+                        .clip(CircleShape)
+                        .background(CCThemeColor.iris),
+                )
+                Spacer(Modifier.width(8.dp))
+            }
             Text(
                 text = text,
                 fontSize = 12.sp,
@@ -1253,17 +1358,21 @@ private fun BannerRow(
             )
             if (actionLabel != null && onAction != null) {
                 Spacer(Modifier.width(10.dp))
-                Surface(
-                    onClick = onAction,
-                    shape = RoundedCornerShape(CCRadius.Full),
-                    color = resolvedActionColor,
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(resolvedActionColor)
+                        .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                            haptics.light()
+                            onAction()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
                         actionLabel,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        color = if (dark && resolvedActionColor == CCDarkColor.Iris) CCDarkColor.BrandInk else Color.White,
                     )
                 }
             }
@@ -1363,13 +1472,22 @@ private fun DashHero(
         urgent -> CCColor.HeroShadowUrgent
         else -> CCColor.HeroShadowNormal
     }
+    val haptics = LocalHaptics.current
+    val shape = RoundedCornerShape(24.dp)
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .shadow(10.dp, RoundedCornerShape(24.dp), ambientColor = shadowColor, spotColor = shadowColor)
-            .clip(RoundedCornerShape(24.dp))
+            .shadow(10.dp, shape, ambientColor = shadowColor, spotColor = shadowColor)
+            .clip(shape)
             .background(Brush.linearGradient(listOf(from, to)))
-            .then(if (hero != null) Modifier.clickablePressable(onClick = onClick) else Modifier),
+            .then(
+                if (hero != null) {
+                    Modifier.clickablePressable {
+                        haptics.light()
+                        onClick()
+                    }
+                } else Modifier,
+            ),
     ) {
         // `::after` 170dp 白 11% 装饰圆（右上溢出）
         Box(
@@ -1445,6 +1563,7 @@ private fun DashHero(
                                     fontSize = 21.sp,
                                     fontWeight = FontWeight.Black,
                                     color = Color.White,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
                                 )
                                 if (heroCountdown.unit.isNotEmpty()) {
                                     Text(
@@ -1522,6 +1641,8 @@ private fun DashFilterPills(
     onSelect: (DashTodoFilter) -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val items = listOf(
         DashTodoFilter.ALL to "全部 $countAll",
         DashTodoFilter.WORK to "作业 $countWork",
@@ -1537,21 +1658,37 @@ private fun DashFilterPills(
     ) {
         items.forEach { (value, label) ->
             val selected = filter == value
-            Surface(
-                onClick = { onSelect(value) },
-                shape = RoundedCornerShape(CCRadius.Full),
-                color = if (selected) CCThemeColor.irisTint else cCard(dark),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    if (selected) CCThemeColor.iris.copy(alpha = 0.38f) else cLine(dark),
-                ),
+            val bg by animateColorAsState(
+                targetValue = if (selected) CCThemeColor.irisTint else cCard(dark),
+                animationSpec = tween(CCMotion.duration(150, reduced)),
+                label = "dash-pill-bg",
+            )
+            val fg by animateColorAsState(
+                targetValue = if (selected) cBrand(dark) else cGrey(dark),
+                animationSpec = tween(CCMotion.duration(150, reduced)),
+                label = "dash-pill-fg",
+            )
+            val edge by animateColorAsState(
+                targetValue = if (selected) CCThemeColor.iris.copy(alpha = 0.38f) else cLine(dark),
+                animationSpec = tween(CCMotion.duration(150, reduced)),
+                label = "dash-pill-edge",
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(CCRadius.Full))
+                    .background(bg, RoundedCornerShape(CCRadius.Full))
+                    .border(1.dp, edge, RoundedCornerShape(CCRadius.Full))
+                    .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                        haptics.light()
+                        onSelect(value)
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 Text(
                     label,
                     fontSize = 12.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    color = if (selected) cBrand(dark) else cGrey(dark),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    color = fg,
                 )
             }
         }
@@ -1618,11 +1755,23 @@ private fun DashTodoRow(
     showDivider: Boolean = false,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val kindColor = when (kind) {
         "exam" -> cDanger(dark)
         "activity" -> cPolit(dark)
         else -> cBrand(dark)
     }
+    val checkBg by animateColorAsState(
+        targetValue = if (checked) cBrand(dark) else Color.Transparent,
+        animationSpec = tween(CCMotion.duration(160, reduced)),
+        label = "todo-check-bg",
+    )
+    val checkBorder by animateColorAsState(
+        targetValue = if (checked) cBrand(dark) else cGrey(dark).copy(alpha = 0.45f),
+        animationSpec = tween(CCMotion.duration(160, reduced)),
+        label = "todo-check-border",
+    )
     Column(Modifier.fillMaxWidth()) {
         if (showDivider) RowDivider(dark)
         Row(
@@ -1633,26 +1782,37 @@ private fun DashTodoRow(
             Box(
                 modifier = Modifier
                     .size(width = 36.dp, height = 44.dp)
-                    .clickable(onClick = onChecked),
+                    .clickablePressable(targetScale = 0.9f) {
+                        haptics.light()
+                        onChecked()
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
                     modifier = Modifier
                         .size(20.dp)
                         .clip(CircleShape)
-                        .background(if (checked) cBrand(dark) else Color.Transparent)
-                        .border(1.8.dp, if (checked) cBrand(dark) else cGrey(dark).copy(alpha = 0.45f), CircleShape),
+                        .background(checkBg)
+                        .border(1.8.dp, checkBorder, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (checked) {
-                        Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                        Icon(
+                            CCIcons.Check,
+                            contentDescription = null,
+                            tint = if (dark) CCDarkColor.BrandInk else Color.White,
+                            modifier = Modifier.size(12.dp),
+                        )
                     }
                 }
             }
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clickable(onClick = onClick)
+                    .clickablePressable(targetScale = CCMotion.SCHEDULE_PRESS_SCALE) {
+                        haptics.light()
+                        onClick()
+                    }
                     .padding(start = 4.dp, top = 13.dp, bottom = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1662,6 +1822,7 @@ private fun DashTodoRow(
                         title,
                         fontSize = 14.sp,
                         lineHeight = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = if (done) cGrey(dark) else cInk(dark),
                         textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
                         maxLines = 3,
@@ -1721,10 +1882,17 @@ private fun DashDoneRow(
     showDivider: Boolean = false,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     Column(Modifier.fillMaxWidth()) {
         if (showDivider) RowDivider(dark)
         Row(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 12.dp, end = 2.dp, top = 13.dp, bottom = 13.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickablePressable(targetScale = CCMotion.SCHEDULE_PRESS_SCALE) {
+                    haptics.light()
+                    onClick()
+                }
+                .padding(start = 12.dp, end = 2.dp, top = 13.dp, bottom = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1756,40 +1924,130 @@ private fun DashDoneRow(
 @Composable
 private fun DashFold(label: String, open: Boolean, onToggle: () -> Unit, content: @Composable () -> Unit) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
+    val chevronAngle by animateFloatAsState(
+        targetValue = if (open) 0f else 180f,
+        animationSpec = tween(CCMotion.duration(220, reduced), easing = CCMotion.SpringEasing),
+        label = "dash-fold-chevron",
+    )
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Surface(
-            onClick = onToggle,
-            shape = RoundedCornerShape(14.dp),
-            color = cCard(dark),
-            border = androidx.compose.foundation.BorderStroke(1.dp, cLine(dark)),
-            modifier = Modifier.fillMaxWidth(),
+        val shape = RoundedCornerShape(14.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(cCard(dark), shape)
+                .border(1.dp, cLine(dark), shape)
+                .clickablePressable(targetScale = CCMotion.SCHEDULE_PRESS_SCALE) {
+                    haptics.light()
+                    onToggle()
+                },
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cGrey(dark))
-                Text(if (open) "收起" else "展开 ›", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cGrey(dark))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(if (open) "收起" else "展开", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = cGrey(dark))
+                    Icon(
+                        CCIcons.ChevronUp,
+                        contentDescription = null,
+                        tint = cGrey(dark),
+                        modifier = Modifier
+                            .size(12.dp)
+                            .graphicsLayer { rotationZ = chevronAngle },
+                    )
+                }
             }
         }
-        if (open) content()
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(tween(CCMotion.duration(220, reduced), easing = CCMotion.SpringEasing)) +
+                fadeIn(tween(CCMotion.duration(160, reduced))),
+            exit = shrinkVertically(tween(CCMotion.duration(180, reduced))) +
+                fadeOut(tween(CCMotion.duration(140, reduced))),
+        ) {
+            content()
+        }
     }
 }
 
 @Composable
 private fun DashSyncBanner(text: String) {
-    Row(
+    val reduced = LocalReducedMotion.current
+    val syncTransition = if (!reduced) rememberInfiniteTransition(label = "dash-sync") else null
+    val dotAlpha = syncTransition?.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Reverse),
+        label = "dash-sync-dot-alpha",
+    )?.value ?: 1f
+    val dotScale = syncTransition?.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(tween(1200), RepeatMode.Reverse),
+        label = "dash-sync-dot-scale",
+    )?.value ?: 1f
+    val barShift = syncTransition?.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1.35f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+        label = "dash-sync-bar",
+    )?.value ?: 0.5f
+    var trackWidthPx by remember { mutableFloatStateOf(0f) }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(CCThemeColor.irisTint)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .background(CCThemeColor.irisTint),
     ) {
-        Box(Modifier.size(8.dp).clip(CircleShape).background(CCThemeColor.iris))
-        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = CCThemeColor.iris)
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .size(8.dp)
+                    .graphicsLayer {
+                        alpha = dotAlpha
+                        scaleX = dotScale
+                        scaleY = dotScale
+                    }
+                    .clip(CircleShape)
+                    .background(CCThemeColor.iris),
+            )
+            Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = CCThemeColor.iris)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp)
+                .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                .background(CCThemeColor.iris.copy(alpha = 0.14f)),
+        ) {
+            if (trackWidthPx > 0f) {
+                val center = trackWidthPx * barShift
+                val half = trackWidthPx * 0.28f
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(Color.Transparent, CCThemeColor.iris, Color.Transparent),
+                                startX = center - half,
+                                endX = center + half,
+                            ),
+                        ),
+                )
+            }
+        }
     }
 }
 
@@ -1851,20 +2109,47 @@ private fun SwipeProgressCard(
     onVisit: () -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
+    val density = LocalDensity.current
     val full = item.totalTasks > 0 && item.completedTasks >= item.totalTasks
-    var dragOffset by remember { mutableFloatStateOf(Float.NaN) }
-    val target = if (isOpen) -92f else 0f
-    val animated by animateFloatAsState(
-        targetValue = if (dragOffset.isNaN()) target else dragOffset,
-        label = "swipe-offset",
+    val revealPx = with(density) { 92.dp.toPx() }
+    val minOffsetPx = with(density) { (-112).dp.toPx() }
+    val openThresholdPx = with(density) { (-44).dp.toPx() }
+    var dragOffsetPx by remember { mutableFloatStateOf(Float.NaN) }
+    val targetPx = if (isOpen) -revealPx else 0f
+    val animatedPx by animateFloatAsState(
+        targetValue = if (dragOffsetPx.isNaN()) targetPx else dragOffsetPx,
+        animationSpec = tween(
+            durationMillis = CCMotion.duration(220, reduced),
+            easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f),
+        ),
+        label = "swipe-offset-px",
     )
-    val offset = if (dragOffset.isNaN()) animated else dragOffset
+    val offsetPx = if (dragOffsetPx.isNaN()) animatedPx else dragOffsetPx
+    val revealWidthDp = with(density) { max(-offsetPx, revealPx).toDp() }
+    val actionBg by animateColorAsState(
+        targetValue = if (confirming) CCColor.SwipeConfirmBg else CCColor.SwipeActionBg,
+        animationSpec = tween(CCMotion.duration(180, reduced)),
+        label = "swipe-action-bg",
+    )
+    val actionFg by animateColorAsState(
+        targetValue = if (confirming) Color.White else CCColor.SwipeActionFg,
+        animationSpec = tween(CCMotion.duration(180, reduced)),
+        label = "swipe-action-fg",
+    )
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .shadow(
+                elevation = if (dark) 0.dp else 2.dp,
+                shape = RoundedCornerShape(CCRadius.Card),
+                ambientColor = Color(0x141F2A3A),
+                spotColor = Color(0x141F2A3A),
+            )
             .clip(RoundedCornerShape(CCRadius.Card))
-            .background(if (offset != 0f) CCColor.SwipeActionBg else cCard(dark)),
+            .background(if (offsetPx < -0.5f) actionBg else cCard(dark)),
     ) {
         // 右侧忽略按钮：`matchParentSize` 保证揭示底色与卡片等高（避免露出橙边）
         Box(
@@ -1873,46 +2158,66 @@ private fun SwipeProgressCard(
         ) {
             Box(
                 modifier = Modifier
-                    .widthIn(min = 92.dp)
+                    .width(revealWidthDp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(topEnd = CCRadius.Card, bottomEnd = CCRadius.Card))
-                    .background(if (confirming) CCColor.SwipeConfirmBg else CCColor.SwipeActionBg)
-                    .clickable(enabled = isOpen, onClick = onIgnore),
+                    .background(actionBg)
+                    .clickablePressable(
+                        enabled = isOpen,
+                        targetScale = CCMotion.BUTTON_PRESS_SCALE,
+                    ) {
+                        haptics.light()
+                        onIgnore()
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     if (confirming) "确认忽略" else "忽略",
                     fontSize = 14.sp,
                     fontWeight = if (confirming) FontWeight.Black else FontWeight.SemiBold,
-                    color = if (confirming) Color.White else CCColor.SwipeActionFg,
-                    modifier = Modifier.padding(horizontal = 14.dp),
+                    color = actionFg,
+                    modifier = Modifier.padding(horizontal = 12.dp),
                 )
             }
         }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offset.roundToInt(), 0) }
-                .pointerInput(isOpen) {
-                    var base = if (isOpen) -92f else 0f
+                .offset { IntOffset(offsetPx.roundToInt(), 0) }
+                .pointerInput(isOpen, revealPx, minOffsetPx) {
+                    var startPx = 0f
+                    var totalDrag = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = { base = if (isOpen) -92f else 0f },
+                        onDragStart = {
+                            startPx = if (isOpen) -revealPx else 0f
+                            totalDrag = 0f
+                        },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            val raw = base + dragAmount
-                            val resisted = if (raw < -92f) -92f + (raw + 92f) * 0.25f else raw
-                            dragOffset = resisted.coerceIn(-112f, 0f)
+                            totalDrag += dragAmount
+                            val raw = startPx + totalDrag
+                            val resisted = if (raw < -revealPx) -revealPx + (raw + revealPx) * 0.25f else raw
+                            dragOffsetPx = resisted.coerceIn(minOffsetPx, 0f)
                         },
                         onDragEnd = {
-                            val settled = offset
-                            dragOffset = Float.NaN
-                            if (settled < -44f) onOpen() else onClose()
+                            val settled = if (dragOffsetPx.isNaN()) startPx else dragOffsetPx
+                            dragOffsetPx = Float.NaN
+                            if (settled < openThresholdPx) {
+                                if (!isOpen) haptics.light()
+                                onOpen()
+                            } else {
+                                if (isOpen) haptics.light()
+                                onClose()
+                            }
                         },
-                        onDragCancel = { dragOffset = Float.NaN },
+                        onDragCancel = { dragOffsetPx = Float.NaN },
                     )
                 }
                 .background(cCard(dark))
-                .clickable { if (isOpen) onClose() else onVisit() }
+                .clickable {
+                    haptics.light()
+                    if (isOpen) onClose() else onVisit()
+                }
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -1954,9 +2259,15 @@ private fun SwipeProgressCard(
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Black,
                     color = if (full) cMech(dark) else cBrand(dark),
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
             val pct = (item.percent ?: 0).coerceIn(0, 100)
+            val fillFraction by animateFloatAsState(
+                targetValue = pct / 100f,
+                animationSpec = tween(CCMotion.duration(350, reduced), easing = CCMotion.SpringEasing),
+                label = "progress-bar-fill",
+            )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1966,13 +2277,14 @@ private fun SwipeProgressCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(pct / 100f)
+                        .fillMaxWidth(fillFraction)
                         .height(6.dp)
                         .clip(RoundedCornerShape(CCRadius.Full))
                         .background(
                             Brush.horizontalGradient(
                                 if (full) {
-                                    listOf(CCColor.HeroClearFrom, cMech(dark))
+                                    if (dark) listOf(CCDarkColor.HeroClearFrom, CCDarkColor.HeroClearTo)
+                                    else listOf(CCColor.HeroClearFrom, cMech(dark))
                                 } else {
                                     listOf(if (dark) CCDarkColor.WashTop else CCColor.WashTop, cBrand(dark))
                                 },
@@ -2101,12 +2413,19 @@ private fun DashDownloadHistory(
 @Composable
 private fun DashSearchField(value: String, onValueChange: (String) -> Unit) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) CCThemeColor.iris else cLine(dark),
+        animationSpec = tween(CCMotion.duration(160, reduced)),
+        label = "dash-search-border",
+    )
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(cCard(dark))
-            .border(1.dp, cLine(dark), RoundedCornerShape(14.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
     ) {
         if (value.isEmpty()) {
@@ -2117,7 +2436,10 @@ private fun DashSearchField(value: String, onValueChange: (String) -> Unit) {
             onValueChange = onValueChange,
             singleLine = true,
             textStyle = TextStyle(fontSize = 13.5.sp, color = cInk(dark)),
-            modifier = Modifier.fillMaxWidth(),
+            cursorBrush = SolidColor(CCThemeColor.iris),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focused = it.isFocused },
         )
     }
 }
@@ -2217,182 +2539,198 @@ private fun DashboardSettingsDialog(
     showLogout: Boolean,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     var confirmLogout by remember { mutableStateOf(false) }
     val ignored = prefs.ignoredChaoxingCourses
     val normalizedIgnored = remember(ignored) { ignored.map { ChaoxingParser.normalizeCourseName(it) }.toSet() }
     val current = csOf(prefs)
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            color = cCard(dark),
-            shape = RoundedCornerShape(28.dp),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+    CCModal(
+        title = "学习设置",
+        onClose = onDismiss,
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(
-                modifier = Modifier
-                    .padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            // 1. 考试安全模式（绿色框）
+            Surface(
+                color = if (dark) Color(0x2610B981) else CCColor.ExamSafeBg,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, if (dark) Color(0x4D10B981) else CCColor.ExamSafeBorder),
+                modifier = Modifier.fillMaxWidth(),
             ) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            "考试安全模式（暂停学习通同步与无感续登）",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cInk(dark),
+                            modifier = Modifier.weight(1f),
+                        )
+                        CCSwitch(
+                            checked = prefs.chaoxingExamSafeMode,
+                            onChange = onToggleExamSafeMode,
+                            label = "考试安全模式",
+                        )
+                    }
+                    Text(
+                        "开启后彻底停止学习通请求并拦截内嵌打开，防考试多端检测；教务考场与电费不受影响，考完关闭即恢复。",
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                        color = cGrey(dark),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+
+            // 2-4. 三个自动/隐藏开关
+            SettingSwitchRow(
+                label = "进入仪表盘自动加载课程任务",
+                checked = prefs.chaoxingAutoLoadActivities,
+                onCheckedChange = { onChanged(current.copy(autoLoadActivities = it)) },
+            )
+            SettingSwitchRow(
+                label = "进入仪表盘自动加载课程进度",
+                checked = prefs.chaoxingAutoLoadProgress,
+                onCheckedChange = { onChanged(current.copy(autoLoadProgress = it)) },
+            )
+            SettingSwitchRow(
+                label = "待办隐藏签到、通知等非任务活动",
+                checked = prefs.chaoxingHideNonTaskActivities,
+                onCheckedChange = { onChanged(current.copy(hideNonTaskActivities = it)) },
+            )
+
+            Text("按课程忽略（忽略后各标签均隐藏）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cInk(dark))
+            if (discoveredCourses.isEmpty()) {
+                Text("暂无已发现的课程", fontSize = 12.sp, color = cGrey(dark))
+            }
+            discoveredCourses.forEach { name ->
+                val key = ChaoxingParser.normalizeCourseName(name)
+                val isIgnored = key in normalizedIgnored
+                val pillBg by animateColorAsState(
+                    targetValue = if (isIgnored) CCThemeColor.iris else cRaised(dark),
+                    animationSpec = tween(CCMotion.duration(150, reduced)),
+                    label = "ignore-pill-bg",
+                )
+                val pillFg by animateColorAsState(
+                    targetValue = when {
+                        isIgnored && dark -> CCDarkColor.BrandInk
+                        isIgnored -> Color.White
+                        else -> cGrey(dark)
+                    },
+                    animationSpec = tween(CCMotion.duration(150, reduced)),
+                    label = "ignore-pill-fg",
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("学习设置", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = cInk(dark))
-                    TextButton(onClick = onDismiss) { Text("关闭", color = cBrand(dark)) }
+                    Text(
+                        name,
+                        fontSize = 13.sp,
+                        color = cInk(dark),
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(CCRadius.Full))
+                            .background(pillBg, RoundedCornerShape(CCRadius.Full))
+                            .border(
+                                1.dp,
+                                if (isIgnored) CCThemeColor.iris else cLine(dark),
+                                RoundedCornerShape(CCRadius.Full),
+                            )
+                            .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                                haptics.light()
+                                val next = if (isIgnored) {
+                                    ignored.filterNot { ChaoxingParser.normalizeCourseName(it) == key }.toSet()
+                                } else {
+                                    ignored + name
+                                }
+                                onChanged(current.copy(ignoredCourses = next))
+                            }
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            if (isIgnored) "已忽略" else "忽略",
+                            fontSize = 13.sp,
+                            fontWeight = if (isIgnored) FontWeight.SemiBold else FontWeight.Normal,
+                            color = pillFg,
+                        )
+                    }
                 }
-                Column(
+            }
+
+            if (showLogout) {
+                Box(Modifier.fillMaxWidth().padding(top = 2.dp).height(1.dp).background(cLine(dark)))
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .clip(RoundedCornerShape(CCRadius.Full))
+                        .background(cRaised(dark))
+                        .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                            haptics.light()
+                            confirmLogout = true
+                        }
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    // 1. 考试安全模式（绿色框）
-                    Surface(
-                        color = if (dark) Color(0x2610B981) else CCColor.ExamSafeBg,
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, if (dark) Color(0x4D10B981) else CCColor.ExamSafeBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    "考试安全模式（暂停学习通同步与无感续登）",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = cInk(dark),
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Switch(
-                                    checked = prefs.chaoxingExamSafeMode,
-                                    onCheckedChange = onToggleExamSafeMode,
-                                    colors = SwitchDefaults.colors(checkedTrackColor = CCThemeColor.examSafeBtn),
-                                )
-                            }
-                            Text(
-                                "开启后彻底停止学习通请求并拦截内嵌打开，防考试多端检测；教务考场与电费不受影响，考完关闭即恢复。",
-                                fontSize = 11.5.sp,
-                                lineHeight = 17.sp,
-                                color = cGrey(dark),
-                                modifier = Modifier.padding(top = 6.dp),
-                            )
-                        }
-                    }
-
-                    // 2-4. 三个自动/隐藏开关
-                    SettingSwitchRow(
-                        label = "进入仪表盘自动加载课程任务",
-                        checked = prefs.chaoxingAutoLoadActivities,
-                        onCheckedChange = { onChanged(current.copy(autoLoadActivities = it)) },
+                    Text(
+                        "退出学习通账号（不影响教务与电费）",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cDanger(dark),
+                        textAlign = TextAlign.Center,
                     )
-                    SettingSwitchRow(
-                        label = "进入仪表盘自动加载课程进度",
-                        checked = prefs.chaoxingAutoLoadProgress,
-                        onCheckedChange = { onChanged(current.copy(autoLoadProgress = it)) },
-                    )
-                    SettingSwitchRow(
-                        label = "待办隐藏签到、通知等非任务活动",
-                        checked = prefs.chaoxingHideNonTaskActivities,
-                        onCheckedChange = { onChanged(current.copy(hideNonTaskActivities = it)) },
-                    )
-
-                    Text("按课程忽略（忽略后各标签均隐藏）", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = cInk(dark))
-                    if (discoveredCourses.isEmpty()) {
-                        Text("暂无已发现的课程", fontSize = 12.sp, color = cGrey(dark))
-                    }
-                    discoveredCourses.forEach { name ->
-                        val key = ChaoxingParser.normalizeCourseName(name)
-                        val isIgnored = key in normalizedIgnored
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                name,
-                                fontSize = 13.sp,
-                                color = cInk(dark),
-                                modifier = Modifier.weight(1f).padding(end = 10.dp),
-                            )
-                            Surface(
-                                onClick = {
-                                    val next = if (isIgnored) {
-                                        ignored.filterNot { ChaoxingParser.normalizeCourseName(it) == key }.toSet()
-                                    } else {
-                                        ignored + name
-                                    }
-                                    onChanged(current.copy(ignoredCourses = next))
-                                },
-                                shape = RoundedCornerShape(CCRadius.Full),
-                                color = if (isIgnored) CCThemeColor.iris else cCard(dark),
-                                border = if (isIgnored) null else androidx.compose.foundation.BorderStroke(1.dp, cLine(dark)),
-                            ) {
-                                Text(
-                                    if (isIgnored) "已忽略" else "忽略",
-                                    fontSize = 13.sp,
-                                    fontWeight = if (isIgnored) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (isIgnored) Color.White else cGrey(dark),
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    if (showLogout) {
-                        Box(Modifier.fillMaxWidth().padding(top = 2.dp).height(1.dp).background(cLine(dark)))
-                        Surface(
-                            onClick = { confirmLogout = true },
-                            shape = RoundedCornerShape(CCRadius.Full),
-                            color = cRaised(dark),
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                "退出学习通账号（不影响教务与电费）",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = cDanger(dark),
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(vertical = 11.dp),
-                            )
-                        }
-                    }
                 }
             }
         }
     }
 
     if (confirmLogout) {
-        Dialog(
-            onDismissRequest = { confirmLogout = false },
-            properties = DialogProperties(usePlatformDefaultWidth = true),
-        ) {
-            Surface(color = cCard(dark), shape = RoundedCornerShape(22.dp)) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+        CCDialog(onClose = { confirmLogout = false }) { _ ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("退出学习通账号？", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = cInk(dark))
+                Text(
+                    "将清除本机学习通登录态、手动完成记录与下载历史；教务与电费登录不受影响。",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = cGrey(dark),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("退出学习通账号？", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = cInk(dark))
-                    Text(
-                        "将清除本机学习通登录态、手动完成记录与下载历史；教务与电费登录不受影响。",
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        color = cGrey(dark),
+                    CCSecondaryButton(
+                        text = "取消",
+                        fullWidth = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            haptics.light()
+                            confirmLogout = false
+                        },
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        TextButton(onClick = { confirmLogout = false }) { Text("取消", color = cGrey(dark)) }
-                        TextButton(onClick = { confirmLogout = false; onLogout() }) {
-                            Text("退出", color = cDanger(dark), fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    CCPrimaryButton(
+                        text = "退出",
+                        fullWidth = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            haptics.medium()
+                            confirmLogout = false
+                            onLogout()
+                        },
+                    )
                 }
             }
         }
@@ -2408,10 +2746,10 @@ private fun SettingSwitchRow(label: String, checked: Boolean, onCheckedChange: (
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, fontSize = 14.sp, color = cInk(dark), modifier = Modifier.weight(1f).padding(end = 10.dp))
-        Switch(
+        CCSwitch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = CCThemeColor.iris),
+            onChange = onCheckedChange,
+            label = label,
         )
     }
 }

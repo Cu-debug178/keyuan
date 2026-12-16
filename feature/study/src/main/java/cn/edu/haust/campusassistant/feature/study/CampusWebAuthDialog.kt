@@ -5,18 +5,54 @@ import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -30,11 +66,30 @@ import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import cn.edu.haust.campusassistant.core.datastore.CampusAccount
 import cn.edu.haust.campusassistant.core.datastore.CampusLoginMemory
+import cn.edu.haust.campusassistant.core.design.component.CCCard
+import cn.edu.haust.campusassistant.core.design.component.CCGlassButton
+import cn.edu.haust.campusassistant.core.design.component.CCGlassIconButton
+import cn.edu.haust.campusassistant.core.design.component.CCGlassSize
+import cn.edu.haust.campusassistant.core.design.component.CCGlassVariant
+import cn.edu.haust.campusassistant.core.design.component.CCSegmentSize
+import cn.edu.haust.campusassistant.core.design.component.CCSegmented
+import cn.edu.haust.campusassistant.core.design.component.CCSwitch
+import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
+import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalModalBlur
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
+import cn.edu.haust.campusassistant.core.design.token.CCColor
+import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
+import cn.edu.haust.campusassistant.core.design.token.CCMotion
+import cn.edu.haust.campusassistant.core.design.token.CCRadius
+import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import cn.edu.haust.campusassistant.core.network.CampusDomainGuard
 import cn.edu.haust.campusassistant.core.network.CampusHttpClient
 import cn.edu.haust.campusassistant.core.network.CampusWebSession
 import kotlin.coroutines.resume
+import kotlin.math.hypot
 
 enum class CampusAuthTarget(val title: String, val startUrl: String) {
     EAMS("教务账号登录", EamsParser.CAS_LOGIN_URL),
@@ -44,6 +99,12 @@ enum class CampusAuthTarget(val title: String, val startUrl: String) {
 }
 
 private const val CX_SMS_URL = "https://passport2.chaoxing.com/login?loginType=2&newversion=true&fid=&refer=https%3A%2F%2Fi.chaoxing.com"
+
+private sealed interface AuthMorphState {
+    data class Loading(val message: String) : AuthMorphState
+    data class Success(val message: String, val leaving: Boolean = false) : AuthMorphState
+    data class Error(val message: String, val leaving: Boolean = false) : AuthMorphState
+}
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -59,6 +120,13 @@ fun CampusWebAuthDialog(
     val realm = if (cx) CampusWebSession.Realm.CHAOXING else CampusWebSession.Realm.SCHOOL
     val accountRealm = if (cx) CampusAccount.CHAOXING else CampusAccount.SCHOOL
     val scope = rememberCoroutineScope()
+    val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
+    val ground = if (dark) CCDarkColor.Ground else CCColor.Ground
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val hairline = if (dark) CCDarkColor.Hairline else CCColor.Hairline
+
     var username by remember(target) { mutableStateOf("") }
     var password by remember(target) { mutableStateOf("") }
     var savePassword by remember(target) { mutableStateOf(false) }
@@ -75,6 +143,7 @@ fun CampusWebAuthDialog(
     val filledHosts = remember(target, attempt) { mutableSetOf<String>() }
     var submitted by remember(target, attempt) { mutableStateOf(false) }
     var qrOpened by remember(target, attempt) { mutableStateOf(false) }
+    var morphState by remember(target) { mutableStateOf<AuthMorphState?>(null) }
 
     LaunchedEffect(target, silentRecovery) {
         if (target == CampusAuthTarget.CLASSROOM) return@LaunchedEffect
@@ -105,6 +174,9 @@ fun CampusWebAuthDialog(
         address = ""
         attempt += 1
         opened = true
+        if (selected == AuthMode.PASSWORD && credentials != null && !silentRecovery) {
+            revealed = false
+        }
     }
 
     fun verified(web: WebView, classroomToken: String? = null) {
@@ -126,6 +198,12 @@ fun CampusWebAuthDialog(
             try {
                 if (target != CampusAuthTarget.CLASSROOM) {
                     memory?.confirmed(accountRealm, credentials.takeIf { submitted }, savePassword)
+                }
+                if (!revealed || silentRecovery || submitted) {
+                    morphState = AuthMorphState.Success("登录成功")
+                    delay(460L)
+                    morphState = AuthMorphState.Success("登录成功", leaving = true)
+                    delay(220L)
                 }
             } finally {
                 password = ""
@@ -205,7 +283,6 @@ fun CampusWebAuthDialog(
                         message = "正在验证账号…"
                     }
                     "verify", "filled" -> {
-                        // The provider handles the rest of this submission.
                         submitted = true
                         revealed = true
                     }
@@ -223,45 +300,167 @@ fun CampusWebAuthDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().systemBarsPadding()) {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(target.title, Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    TextButton(onClick = onDismiss) { Text("取消") }
+    val activeMorph: AuthMorphState? = when {
+        morphState != null -> morphState
+        opened && !revealed -> AuthMorphState.Loading(
+            if (submitted) "正在验证账号…" else "正在恢复校园登录…",
+        )
+        silentRecovery && !opened -> AuthMorphState.Loading("正在准备校园认证…")
+        else -> null
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ground),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .systemBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = target.title,
+                        modifier = Modifier.weight(1f),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                        color = ink,
+                    )
+                    CCGlassIconButton(
+                        icon = CCIcons.Close,
+                        contentDescription = "取消登录",
+                        onClick = onDismiss,
+                        modifier = Modifier.size(38.dp),
+                    )
                 }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(hairline))
+
                 if (!opened) {
-                    if (silentRecovery) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    } else {
-                        Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (cx) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                listOf(AuthMode.PASSWORD, AuthMode.SMS, AuthMode.QR).forEach { entry ->
-                                    FilterChip(mode == entry, { mode = entry }, { Text(entry.label) })
+                    if (!silentRecovery) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 16.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            CCCard(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                                ) {
+                                    if (cx) {
+                                        CCSegmented(
+                                            options = listOf(
+                                                AuthMode.PASSWORD to AuthMode.PASSWORD.label,
+                                                AuthMode.SMS to AuthMode.SMS.label,
+                                                AuthMode.QR to AuthMode.QR.label,
+                                            ),
+                                            selected = mode,
+                                            onSelect = {
+                                                haptics.light()
+                                                mode = it
+                                            },
+                                            size = CCSegmentSize.Sm,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                    if (mode == AuthMode.PASSWORD) {
+                                        AuthInputField(
+                                            value = username,
+                                            onValueChange = { username = it },
+                                            label = if (cx) "手机号 / 账号" else "学号 / 工号",
+                                            placeholder = if (cx) "输入学习通绑定手机号或账号" else "输入河科大学号或工号",
+                                            keyboardType = KeyboardType.Text,
+                                            isPassword = false,
+                                        )
+                                        AuthInputField(
+                                            value = password,
+                                            onValueChange = { password = it },
+                                            label = "密码",
+                                            placeholder = "输入登录密码",
+                                            keyboardType = KeyboardType.Password,
+                                            isPassword = true,
+                                        )
+                                        if (memory != null) {
+                                            Box(Modifier.fillMaxWidth().height(1.dp).background(hairline))
+                                            CCSwitch(
+                                                checked = savePassword,
+                                                onChange = { savePassword = it },
+                                                label = "记住密码 · 仅加密保存在本机",
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = if (mode == AuthMode.SMS) {
+                                                "将打开官方短信验证码登录页面，验证完成后自动保存会话。"
+                                            } else {
+                                                "将打开官方扫码登录页面，使用学习通 App 扫码确认即可。"
+                                            },
+                                            fontSize = 13.sp,
+                                            color = grey,
+                                            lineHeight = 19.sp,
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        CCGlassButton(
+                                            onClick = { next(mode) },
+                                            variant = CCGlassVariant.Primary,
+                                            size = CCGlassSize.Lg,
+                                            block = true,
+                                            enabled = mode != AuthMode.PASSWORD || (username.isNotBlank() && password.isNotEmpty()),
+                                            text = if (mode == AuthMode.PASSWORD) "登录" else "打开${mode.label}",
+                                        )
+                                        CCGlassButton(
+                                            onClick = { next(AuthMode.OFFICIAL) },
+                                            variant = CCGlassVariant.Secondary,
+                                            size = CCGlassSize.Md,
+                                            block = true,
+                                            text = AuthMode.OFFICIAL.label,
+                                        )
+                                    }
                                 }
                             }
-                            if (mode == AuthMode.PASSWORD) {
-                                OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(),
-                                    label = { Text(if (cx) "手机号 / 账号" else "学号 / 工号") }, singleLine = true)
-                                OutlinedTextField(password, { password = it }, Modifier.fillMaxWidth(),
-                                    label = { Text("密码") }, visualTransformation = PasswordVisualTransformation(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), singleLine = true)
-                                if (memory != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(savePassword, { savePassword = it })
-                                    Text("记住密码 · 仅加密保存在本机")
-                                }
-                            }
-                            Button({ next(mode) }, Modifier.fillMaxWidth(),
-                                enabled = mode != AuthMode.PASSWORD || username.isNotBlank() && password.isNotEmpty()) {
-                                Text(if (mode == AuthMode.PASSWORD) "登录" else "打开" + mode.label)
-                            }
-                            OutlinedButton({ next(AuthMode.OFFICIAL) }, Modifier.fillMaxWidth()) { Text(AuthMode.OFFICIAL.label) }
                         }
                     }
                 } else {
-                    if (message.isNotBlank()) Text(message, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp)
-                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (message.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(CCThemeColor.irisTint)
+                                .padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = message,
+                                fontSize = 13.sp,
+                                color = CCThemeColor.iris,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                    if (loading) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = CCThemeColor.iris,
+                            trackColor = CCThemeColor.irisTint,
+                        )
+                    }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         key(target, attempt) {
                             AndroidView(
@@ -310,23 +509,398 @@ fun CampusWebAuthDialog(
                                 },
                             )
                         }
-                        if (!revealed) {
-                            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                                CircularProgressIndicator()
-                                Text("正在恢复校园登录…", Modifier.padding(12.dp))
-                                TextButton({ revealed = true }) { Text("查看官方登录") }
-                            }
-                        }
                         if (revealed && target != CampusAuthTarget.CLASSROOM) {
-                            TextButton({
-                                opened = false
-                                view = null
-                                password = ""
-                                credentials = null
-                            }, Modifier.align(Alignment.TopEnd)) { Text("更换方式") }
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 10.dp, end = 12.dp),
+                            ) {
+                                CCGlassButton(
+                                    onClick = {
+                                        opened = false
+                                        revealed = !silentRecovery
+                                        view = null
+                                        password = ""
+                                        credentials = null
+                                    },
+                                    variant = CCGlassVariant.Secondary,
+                                    size = CCGlassSize.Sm,
+                                    text = "更换方式",
+                                )
+                            }
                         }
                     }
                 }
+            }
+
+            if (activeMorph != null) {
+                AuthMorphOverlay(
+                    state = activeMorph,
+                    onCancel = onDismiss,
+                    onRevealOfficial = { revealed = true },
+                    onDismissError = { morphState = null },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthInputField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    keyboardType: KeyboardType,
+    isPassword: Boolean,
+) {
+    val dark = LocalIsDark.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val chip = if (dark) CCDarkColor.Chip else CCColor.Chip
+    val hairline = if (dark) CCDarkColor.Hairline else CCColor.Hairline
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) CCThemeColor.iris else hairline,
+        animationSpec = tween(durationMillis = 160),
+        label = "auth-field-border",
+    )
+    val shape = RoundedCornerShape(14.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = grey)
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            singleLine = true,
+            textStyle = TextStyle(color = ink, fontSize = 14.5.sp),
+            cursorBrush = SolidColor(CCThemeColor.iris),
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+            visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .onFocusChanged { focused = it.isFocused },
+            decorationBox = { inner ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(shape)
+                        .background(chip)
+                        .border(1.dp, borderColor, shape)
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (value.isEmpty()) {
+                        Text(placeholder, fontSize = 14.sp, color = grey)
+                    }
+                    inner()
+                }
+            },
+        )
+    }
+}
+
+/**
+ * 登录形态遮罩 —— 对应 `AuthMorphOverlay.tsx` + `app.css:905-1035`。
+ */
+@Composable
+private fun AuthMorphOverlay(
+    state: AuthMorphState,
+    onCancel: () -> Unit,
+    onRevealOfficial: () -> Unit,
+    onDismissError: () -> Unit,
+) {
+    val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val modalBlur = LocalModalBlur.current
+    val density = LocalDensity.current
+    val ground = if (dark) CCDarkColor.Ground else CCColor.Ground
+    val cardBg = if (dark) CCDarkColor.Card else CCColor.Card
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val hairline = if (dark) CCDarkColor.Hairline else CCColor.Hairline
+    val iris = CCThemeColor.iris
+    val irisTint = CCThemeColor.irisTint
+
+    val isResult = state is AuthMorphState.Success || state is AuthMorphState.Error
+    val isLeaving = (state as? AuthMorphState.Success)?.leaving == true ||
+        (state as? AuthMorphState.Error)?.leaving == true
+    val isLoading = state is AuthMorphState.Loading
+
+    DisposableEffect(modalBlur) {
+        modalBlur?.acquire()
+        onDispose { modalBlur?.release() }
+    }
+
+    val enterAlpha by animateFloatAsState(
+        targetValue = if (isLeaving) 0f else 1f,
+        animationSpec = tween(durationMillis = if (reduced) 0 else if (isLeaving) 240 else 200),
+        label = "auth-morph-alpha",
+    )
+
+    val contractEasing = remember { CubicBezierEasing(0.22f, 0.9f, 0.28f, 1f) }
+    val contractProgress = remember { Animatable(if (reduced || !isResult) 0f else 0f) }
+    val drawProgress = remember { Animatable(0f) }
+    val labelProgress = remember { Animatable(0f) }
+    val shakeProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(state is AuthMorphState.Success, state is AuthMorphState.Error, reduced) {
+        if (!isResult) {
+            contractProgress.snapTo(0f)
+            drawProgress.snapTo(0f)
+            labelProgress.snapTo(0f)
+            shakeProgress.snapTo(0f)
+        } else if (reduced) {
+            contractProgress.snapTo(1f)
+            drawProgress.snapTo(1f)
+            labelProgress.snapTo(1f)
+        } else {
+            launch {
+                contractProgress.animateTo(1f, tween(340, easing = contractEasing))
+            }
+            launch {
+                delay(200L)
+                drawProgress.animateTo(1f, tween(300, easing = CubicBezierEasing(0.2f, 0.8f, 0.2f, 1f)))
+            }
+            launch {
+                delay(200L)
+                labelProgress.animateTo(1f, tween(240, easing = CubicBezierEasing(0.22f, 0.8f, 0.24f, 1f)))
+            }
+            if (state is AuthMorphState.Error) {
+                launch {
+                    delay(260L)
+                    shakeProgress.animateTo(1f, tween(340))
+                }
+            }
+        }
+    }
+
+    val spinTransition = rememberInfiniteTransition(label = "auth-glow-spin")
+    val spinAngle by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+        label = "auth-glow-angle",
+    )
+
+    val resultColor = when (state) {
+        is AuthMorphState.Success -> Color(0xFF0D9468)
+        is AuthMorphState.Error -> Color(0xFFDC2646)
+        else -> iris
+    }
+
+    val leaveScale by animateFloatAsState(
+        targetValue = if (isLeaving) 0.78f else 1f,
+        animationSpec = tween(durationMillis = if (reduced) 0 else 240),
+        label = "auth-leave-scale",
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = enterAlpha }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) {
+                if (state is AuthMorphState.Error) onDismissError()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        // `.auth-backdrop`
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ground.copy(alpha = 0.86f)),
+        )
+
+        // `.auth-morph-disc`：从径向光晕收缩为 52dp 实色圆徽章
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = leaveScale
+                    scaleY = leaveScale
+                },
+        ) {
+            val center = Offset(size.width * 0.5f, size.height * 0.5f)
+            val fullRadius = hypot(size.width.toDouble(), size.height.toDouble()).toFloat() * 0.65f
+            val targetRadius = 52.dp.toPx()
+            val radius = if (isResult) {
+                fullRadius + (targetRadius - fullRadius) * contractProgress.value
+            } else {
+                fullRadius
+            }
+            if (isResult) {
+                val fill = androidx.compose.ui.graphics.lerp(
+                    iris.copy(alpha = 0.32f),
+                    resultColor,
+                    contractProgress.value,
+                )
+                drawCircle(color = fill, radius = radius, center = center)
+            } else {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(iris.copy(alpha = 0.22f), irisTint.copy(alpha = 0.72f)),
+                        center = Offset(size.width * 0.5f, size.height * 0.45f),
+                        radius = fullRadius * 0.75f,
+                    ),
+                )
+            }
+        }
+
+        // 加载态：76dp 旋转环 + 文案 + 取消/查看按钮
+        if (isLoading) {
+            Column(
+                modifier = Modifier.padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Box(
+                    modifier = Modifier.size(76.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Canvas(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { rotationZ = if (reduced) 0f else spinAngle },
+                    ) {
+                        val strokeW = 2.5.dp.toPx()
+                        drawCircle(
+                            color = iris.copy(alpha = 0.24f),
+                            style = Stroke(width = strokeW),
+                        )
+                        drawArc(
+                            color = iris,
+                            startAngle = -90f,
+                            sweepAngle = 95f,
+                            useCenter = false,
+                            style = Stroke(width = strokeW, cap = StrokeCap.Round),
+                        )
+                    }
+                }
+                Text(
+                    text = state.message,
+                    color = ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CCGlassButton(
+                        onClick = onCancel,
+                        variant = CCGlassVariant.Secondary,
+                        size = CCGlassSize.Sm,
+                        text = "取消登录",
+                    )
+                    CCGlassButton(
+                        onClick = onRevealOfficial,
+                        variant = CCGlassVariant.Clear,
+                        size = CCGlassSize.Sm,
+                        text = "查看官方登录",
+                    )
+                }
+            }
+        }
+
+        // 结果态：中央 SVG 对勾/叉号描边 + 下方状态胶囊
+        if (isResult) {
+            val shakeOffset = if (state is AuthMorphState.Error && shakeProgress.value > 0f && shakeProgress.value < 1f) {
+                val t = shakeProgress.value
+                val sign = when {
+                    t < 0.25f -> -1f
+                    t < 0.5f -> 1f
+                    t < 0.75f -> -1f
+                    else -> 1f
+                }
+                with(density) { (5.dp * sign * (1f - t)).toPx() }
+            } else 0f
+
+            Canvas(
+                modifier = Modifier
+                    .size(48.dp)
+                    .graphicsLayer {
+                        scaleX = leaveScale
+                        scaleY = leaveScale
+                        translationX = shakeOffset
+                    },
+            ) {
+                val sw = 3.5.dp.toPx()
+                val scale = size.width / 48f
+                if (state is AuthMorphState.Success) {
+                    val fullPath = Path().apply {
+                        moveTo(11f * scale, 25f * scale)
+                        lineTo(20f * scale, 34f * scale)
+                        lineTo(37f * scale, 14f * scale)
+                    }
+                    val pm = PathMeasure()
+                    pm.setPath(fullPath, false)
+                    val partial = Path()
+                    pm.getSegment(0f, pm.length * drawProgress.value, partial, true)
+                    drawPath(
+                        path = partial,
+                        color = Color.White,
+                        style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                    )
+                } else {
+                    val leg1 = Path().apply {
+                        moveTo(15f * scale, 15f * scale)
+                        lineTo(33f * scale, 33f * scale)
+                    }
+                    val leg2 = Path().apply {
+                        moveTo(33f * scale, 15f * scale)
+                        lineTo(15f * scale, 33f * scale)
+                    }
+                    val p = drawProgress.value
+                    val p1 = (p * 2f).coerceIn(0f, 1f)
+                    val p2 = ((p - 0.5f) * 2f).coerceIn(0f, 1f)
+                    val out1 = Path()
+                    val pm1 = PathMeasure()
+                    pm1.setPath(leg1, false)
+                    pm1.getSegment(0f, pm1.length * p1, out1, true)
+                    drawPath(out1, Color.White, style = Stroke(width = sw, cap = StrokeCap.Round))
+                    if (p2 > 0f) {
+                        val out2 = Path()
+                        val pm2 = PathMeasure()
+                        pm2.setPath(leg2, false)
+                        pm2.getSegment(0f, pm2.length * p2, out2, true)
+                        drawPath(out2, Color.White, style = Stroke(width = sw, cap = StrokeCap.Round))
+                    }
+                }
+            }
+
+            val labelText = when (state) {
+                is AuthMorphState.Success -> state.message
+                is AuthMorphState.Error -> state.message
+                else -> ""
+            }
+            val labelShape = RoundedCornerShape(CCRadius.Full)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(top = 144.dp)
+                    .widthIn(max = 340.dp)
+                    .graphicsLayer {
+                        alpha = labelProgress.value * enterAlpha
+                        translationY = with(density) { (8.dp * (1f - labelProgress.value)).toPx() }
+                    }
+                    .shadow(
+                        elevation = 6.dp,
+                        shape = labelShape,
+                        ambientColor = CCColor.DockCapsuleShadow,
+                        spotColor = CCColor.DockCapsuleShadow,
+                    )
+                    .clip(labelShape)
+                    .background(cardBg)
+                    .border(1.dp, hairline, labelShape)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = labelText,
+                    color = ink,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }

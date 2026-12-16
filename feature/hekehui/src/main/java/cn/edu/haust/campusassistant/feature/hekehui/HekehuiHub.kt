@@ -1,15 +1,27 @@
 package cn.edu.haust.campusassistant.feature.hekehui
 
 import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,64 +33,73 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import cn.edu.haust.campusassistant.core.capability.CampusMedia
+import cn.edu.haust.campusassistant.core.design.component.CCEmpty
 import cn.edu.haust.campusassistant.core.design.component.CCGlassIconButton
+import cn.edu.haust.campusassistant.core.design.component.CCIconButton
+import cn.edu.haust.campusassistant.core.design.component.CCModal
 import cn.edu.haust.campusassistant.core.design.component.CCSegmentSize
 import cn.edu.haust.campusassistant.core.design.component.CCSegmented
-import cn.edu.haust.campusassistant.core.design.component.CCEmpty
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
-import cn.edu.haust.campusassistant.core.design.token.CCFontSize
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -110,11 +131,12 @@ fun HekehuiHub(
     onOpenInApp: (String, String) -> Unit = { _, _ -> },
     /** 外层 PageHeader 刷新圆钮触发的强制刷新计数（每次 +1 触发一次 force 同步）。 */
     refreshTrigger: Int = 0,
+    onSyncingChange: (Boolean) -> Unit = {},
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHaptics.current
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
 
     // 首读放到 IO 线程（Room 禁止主线程访问）；加载前用空目录占位，不假造数据。
     var catalog by remember { mutableStateOf(CampusCatalog(schemaVersion = 1)) }
@@ -186,6 +208,9 @@ fun HekehuiHub(
     LaunchedEffect(query, discipline, catalog) {
         visibleCount = HekehuiConstants.RESOURCE_PAGE_SIZE
     }
+    LaunchedEffect(syncing) {
+        onSyncingChange(syncing)
+    }
 
     val favSet = remember(favorites) { favorites.toSet() }
     fun toggleFavorite(id: String) {
@@ -214,10 +239,22 @@ fun HekehuiHub(
         if (hasCampusExtras) add("campus" to "资讯")
     }
 
+    val spinAngle = if (syncing && !reduced) {
+        val transition = rememberInfiniteTransition(label = "hk-refresh-spin")
+        val angle by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(durationMillis = 800, easing = LinearEasing)),
+            label = "hk-refresh-angle",
+        )
+        angle
+    } else {
+        0f
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -231,6 +268,7 @@ fun HekehuiHub(
                 options = hubOptions,
                 selected = hubTab,
                 onSelect = { v ->
+                    haptics.light()
                     hubTab = v
                     when (v) {
                         "ai" -> onTrack("hk_ai")
@@ -240,21 +278,13 @@ fun HekehuiHub(
                 modifier = Modifier.weight(1f),
                 size = CCSegmentSize.Sm,
             )
-            if (syncing) {
-                Box(Modifier.size(38.dp), contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = CCThemeColor.iris,
-                    )
-                }
-            } else {
-                CCGlassIconButton(
-                    icon = CCIcons.Refresh,
-                    contentDescription = "刷新河科汇目录",
-                    onClick = { haptics.light(); refreshCatalog(true) },
-                )
-            }
+            CCGlassIconButton(
+                icon = CCIcons.Refresh,
+                contentDescription = "刷新河科汇目录",
+                enabled = !syncing,
+                iconModifier = Modifier.graphicsLayer { rotationZ = spinAngle },
+                onClick = { haptics.light(); refreshCatalog(true) },
+            )
         }
 
         // ── 状态行 ────────────────────────────────────────────────────
@@ -273,96 +303,106 @@ fun HekehuiHub(
             )
         }
 
-        when (hubTab) {
-            "resources" -> ResourcesSection(
-                catalog = catalog,
-                query = query,
-                onQuery = { query = it },
-                discipline = discipline,
-                onDiscipline = { haptics.light(); discipline = it },
-                disciplineCounts = disciplineCounts,
-                favoritesCount = favorites.size,
-                favSet = favSet,
-                visibleResources = visibleResources,
-                filteredTotal = filteredResources.size,
-                hasMore = hasMore,
-                onLoadMore = {
-                    visibleCount = (visibleCount + HekehuiConstants.RESOURCE_PAGE_SIZE)
-                        .coerceAtMost(filteredResources.size)
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AnimatedContent(
+                targetState = hubTab,
+                transitionSpec = {
+                    val animMs = CCMotion.duration(220, reduced)
+                    fadeIn(tween(animMs, easing = CCMotion.SpringEasing)) togetherWith
+                        fadeOut(tween(CCMotion.duration(150, reduced)))
                 },
-                onToggleFavorite = { haptics.light(); toggleFavorite(it) },
-                onOpenPreview = {
-                    haptics.light()
-                    onTrack("hk_preview")
-                    previewItem = it
-                },
-            )
+                label = "hk-hub-tab-switch",
+            ) { targetTab ->
+                when (targetTab) {
+                    "resources" -> ResourcesSection(
+                        catalog = catalog,
+                        query = query,
+                        onQuery = { query = it },
+                        discipline = discipline,
+                        onDiscipline = { haptics.light(); discipline = it },
+                        disciplineCounts = disciplineCounts,
+                        favoritesCount = favorites.size,
+                        favSet = favSet,
+                        visibleResources = visibleResources,
+                        filteredTotal = filteredResources.size,
+                        hasMore = hasMore,
+                        onLoadMore = {
+                            visibleCount = (visibleCount + HekehuiConstants.RESOURCE_PAGE_SIZE)
+                                .coerceAtMost(filteredResources.size)
+                        },
+                        onToggleFavorite = { haptics.light(); toggleFavorite(it) },
+                        onOpenPreview = {
+                            haptics.light()
+                            onTrack("hk_preview")
+                            previewItem = it
+                        },
+                    )
 
-            "ai" -> AiSection(
-                items = filteredAi,
-                category = aiCategory,
-                onCategory = { haptics.light(); aiCategory = it },
-                onOpen = { haptics.light(); openAiItem = it },
-            )
+                    "ai" -> AiSection(
+                        items = filteredAi,
+                        category = aiCategory,
+                        onCategory = { haptics.light(); aiCategory = it },
+                        onOpen = { haptics.light(); openAiItem = it },
+                    )
 
-            "gpa" -> GpaSection(
-                summary = gpaSummary,
-                courses = gpaCourses,
-                newName = newCourseName,
-                onNewName = { newCourseName = it },
-                newCredits = newCourseCredits,
-                onNewCredits = { newCourseCredits = it },
-                newScore = newCourseScore,
-                onNewScore = { newCourseScore = it },
-                onAdd = {
-                    val credits = newCourseCredits.trim().toDoubleOrNull()
-                    val score = newCourseScore.trim().toDoubleOrNull()
-                    if (credits == null) {
-                        onToast("请输入有效学分（0.5 ~ 20）")
-                        return@GpaSection
-                    }
-                    if (score == null) {
-                        onToast("请输入有效百分制成绩（0 ~ 100）")
-                        return@GpaSection
-                    }
-                    val error = HekehuiPure.validateGpaInput(credits, score)
-                    if (error != null) {
-                        onToast(error)
-                        return@GpaSection
-                    }
-                    haptics.light()
-                    val name = HekehuiPure.resolveCourseName(newCourseName, gpaCourses.size)
-                    val next = listOf(
-                        GpaCourseEntry(
-                            id = "gpa-${System.currentTimeMillis()}-${(0..9999).random()}",
-                            name = name,
-                            credits = credits,
-                            score = score,
-                        ),
-                    ) + gpaCourses
-                    gpaCourses = next
-                    scope.launch { withContext(Dispatchers.IO) { repository.writeGpaCourses(next) } }
-                    newCourseName = ""
-                },
-                onRemove = { id ->
-                    haptics.light()
-                    val next = gpaCourses.filter { it.id != id }
-                    gpaCourses = next
-                    scope.launch { withContext(Dispatchers.IO) { repository.writeGpaCourses(next) } }
-                },
-            )
+                    "gpa" -> GpaSection(
+                        summary = gpaSummary,
+                        courses = gpaCourses,
+                        newName = newCourseName,
+                        onNewName = { newCourseName = it },
+                        newCredits = newCourseCredits,
+                        onNewCredits = { newCourseCredits = it },
+                        newScore = newCourseScore,
+                        onNewScore = { newCourseScore = it },
+                        onAdd = {
+                            val credits = newCourseCredits.trim().toDoubleOrNull()
+                            val score = newCourseScore.trim().toDoubleOrNull()
+                            if (credits == null) {
+                                onToast("请输入有效学分（0.5 ~ 20）")
+                                return@GpaSection
+                            }
+                            if (score == null) {
+                                onToast("请输入有效百分制成绩（0 ~ 100）")
+                                return@GpaSection
+                            }
+                            val error = HekehuiPure.validateGpaInput(credits, score)
+                            if (error != null) {
+                                onToast(error)
+                                return@GpaSection
+                            }
+                            haptics.light()
+                            val name = HekehuiPure.resolveCourseName(newCourseName, gpaCourses.size)
+                            val next = listOf(
+                                GpaCourseEntry(
+                                    id = "gpa-${System.currentTimeMillis()}-${(0..9999).random()}",
+                                    name = name,
+                                    credits = credits,
+                                    score = score,
+                                ),
+                            ) + gpaCourses
+                            gpaCourses = next
+                            scope.launch { withContext(Dispatchers.IO) { repository.writeGpaCourses(next) } }
+                            newCourseName = ""
+                        },
+                        onRemove = { id ->
+                            haptics.light()
+                            val next = gpaCourses.filter { it.id != id }
+                            gpaCourses = next
+                            scope.launch { withContext(Dispatchers.IO) { repository.writeGpaCourses(next) } }
+                        },
+                    )
 
-            "campus" -> if (hasCampusExtras) {
-                CampusSection(
-                    announcements = catalog.announcements,
-                    jobs = catalog.jobs,
-                    onOpenNotice = { haptics.light(); openNotice = it },
-                    onOpenJob = { haptics.light(); openJob = it },
-                )
+                    "campus" -> if (hasCampusExtras) {
+                        CampusSection(
+                            announcements = catalog.announcements,
+                            jobs = catalog.jobs,
+                            onOpenNotice = { haptics.light(); openNotice = it },
+                            onOpenJob = { haptics.light(); openJob = it },
+                        )
+                    }
+                }
             }
         }
-
-        Spacer(Modifier.height(96.dp))
     }
 
     // ── 预览弹窗 ──────────────────────────────────────────────────────
@@ -458,60 +498,89 @@ private fun ResourcesSection(
     onToggleFavorite: (String) -> Unit,
     onOpenPreview: (ResourceItem) -> Unit,
 ) {
-    val dark = LocalIsDark.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        HkSearchBox(query = query, onQuery = onQuery)
+    val listState = rememberLazyListState()
+    val latestHasMore by rememberUpdatedState(hasMore)
+    val latestOnLoadMore by rememberUpdatedState(onLoadMore)
+    val haptics = LocalHaptics.current
 
-        // 学科 chips（横向滚动）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScrollCompat(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            HkChip(
-                label = "全部 (${catalog.resources.size})",
-                active = discipline == "全部",
-                onClick = { onDiscipline("全部") },
-            )
-            HkChip(
-                label = "收藏 ($favoritesCount)",
-                active = discipline == "收藏",
-                onClick = { onDiscipline("收藏") },
-            )
-            HekehuiConstants.STUDY_DISCIPLINES.forEach { d ->
-                val cnt = disciplineCounts[d] ?: 0
+    LaunchedEffect(listState, visibleResources.size, filteredTotal) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val total = info.totalItemsCount
+            latestHasMore && total > 0 && lastVisible >= total - 4
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect { latestOnLoadMore() }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "res-search") {
+            HkSearchBox(query = query, onQuery = onQuery)
+        }
+        item(key = "res-chips") {
+            // 学科 chips（横向滚动）
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScrollCompat(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 HkChip(
-                    label = if (cnt > 0) "$d ($cnt)" else d,
-                    active = discipline == d,
-                    empty = cnt == 0,
-                    onClick = { onDiscipline(d) },
+                    label = "全部 (${catalog.resources.size})",
+                    active = discipline == "全部",
+                    onClick = { onDiscipline("全部") },
                 )
+                HkChip(
+                    label = "收藏 ($favoritesCount)",
+                    active = discipline == "收藏",
+                    onClick = { onDiscipline("收藏") },
+                )
+                HekehuiConstants.STUDY_DISCIPLINES.forEach { d ->
+                    val cnt = disciplineCounts[d] ?: 0
+                    HkChip(
+                        label = if (cnt > 0) "$d ($cnt)" else d,
+                        active = discipline == d,
+                        empty = cnt == 0,
+                        onClick = { onDiscipline(d) },
+                    )
+                }
             }
         }
 
         if (visibleResources.isEmpty()) {
-            CCEmpty(
-                title = if (discipline == "收藏") "暂无收藏资料" else "当前条件下暂无学习资料",
-                sub = "可切换学科或清空关键词查看全部资料。",
-                icon = CCIcons.Book,
-            )
+            item(key = "res-empty") {
+                CCEmpty(
+                    title = if (discipline == "收藏") "暂无收藏资料" else "当前条件下暂无学习资料",
+                    sub = "可切换学科或清空关键词查看全部资料。",
+                    icon = CCIcons.Book,
+                )
+            }
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                visibleResources.forEach { item ->
-                    ResourceCard(
-                        item = item,
-                        favorited = item.id in favSet,
-                        onToggleFavorite = { onToggleFavorite(item.id) },
-                        onOpen = { onOpenPreview(item) },
-                    )
-                }
-                if (hasMore) {
+            items(visibleResources, key = { it.id }) { item ->
+                ResourceCard(
+                    item = item,
+                    favorited = item.id in favSet,
+                    onToggleFavorite = { onToggleFavorite(item.id) },
+                    onOpen = { onOpenPreview(item) },
+                )
+            }
+            if (hasMore) {
+                item(key = "res-more") {
                     Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
                         HkSoftButton(
                             text = "已显示 ${visibleResources.size} / $filteredTotal 份 · 加载更多",
-                            onClick = onLoadMore,
+                            onClick = {
+                                haptics.light()
+                                onLoadMore()
+                            },
                         )
                     }
                 }
@@ -523,6 +592,14 @@ private fun ResourcesSection(
 @Composable
 private fun HkSearchBox(query: String, onQuery: (String) -> Unit) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) CCThemeColor.iris else if (dark) CCDarkColor.Hairline else CCColor.Hairline,
+        animationSpec = tween(CCMotion.duration(160, reduced)),
+        label = "hk-search-border",
+    )
     val shape = RoundedCornerShape(14.dp)
     Row(
         modifier = Modifier
@@ -530,7 +607,7 @@ private fun HkSearchBox(query: String, onQuery: (String) -> Unit) {
             .height(40.dp)
             .clip(shape)
             .background(if (dark) CCDarkColor.Card else CCColor.Card)
-            .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, shape)
+            .border(1.dp, borderColor, shape)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -545,7 +622,10 @@ private fun HkSearchBox(query: String, onQuery: (String) -> Unit) {
             value = query,
             onValueChange = onQuery,
             singleLine = true,
-            modifier = Modifier.weight(1f).semantics { contentDescription = "搜索学习资料" },
+            modifier = Modifier
+                .weight(1f)
+                .onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = "搜索学习资料" },
             textStyle = TextStyle(
                 color = if (dark) CCDarkColor.Ink else CCColor.Ink,
                 fontSize = 13.5.sp,
@@ -571,7 +651,10 @@ private fun HkSearchBox(query: String, onQuery: (String) -> Unit) {
                 modifier = Modifier
                     .size(24.dp)
                     .clip(CircleShape)
-                    .clickable { onQuery("") }
+                    .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE) {
+                        haptics.light()
+                        onQuery("")
+                    }
                     .semantics { contentDescription = "清空搜索" },
                 contentAlignment = Alignment.Center,
             ) {
@@ -589,16 +672,38 @@ private fun HkSearchBox(query: String, onQuery: (String) -> Unit) {
 @Composable
 private fun HkChip(label: String, active: Boolean, empty: Boolean = false, onClick: () -> Unit) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    val haptics = LocalHaptics.current
     val shape = RoundedCornerShape(CCRadius.Full)
-    val bg = if (active) CCThemeColor.iris else if (dark) CCDarkColor.Card else CCColor.Card
-    val fg = if (active) Color.White else if (dark) CCDarkColor.Grey else CCColor.Grey
-    val border = if (active) CCThemeColor.iris else if (dark) CCDarkColor.Hairline else CCColor.Hairline
+    val bg by animateColorAsState(
+        targetValue = if (active) CCThemeColor.iris else if (dark) CCDarkColor.Card else CCColor.Card,
+        animationSpec = tween(CCMotion.duration(150, reduced)),
+        label = "hk-chip-bg",
+    )
+    val fg by animateColorAsState(
+        targetValue = when {
+            active && dark -> CCDarkColor.BrandInk
+            active -> Color.White
+            dark -> CCDarkColor.Grey
+            else -> CCColor.Grey
+        },
+        animationSpec = tween(CCMotion.duration(150, reduced)),
+        label = "hk-chip-fg",
+    )
+    val border by animateColorAsState(
+        targetValue = if (active) CCThemeColor.iris else if (dark) CCDarkColor.Hairline else CCColor.Hairline,
+        animationSpec = tween(CCMotion.duration(150, reduced)),
+        label = "hk-chip-border",
+    )
     Box(
         modifier = Modifier
             .clip(shape)
             .background(bg)
             .border(1.dp, border, shape)
-            .clickablePressable(onClick = onClick)
+            .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                haptics.light()
+                onClick()
+            }
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .then(if (empty && !active) Modifier.alpha(0.62f) else Modifier),
     ) {
@@ -606,6 +711,7 @@ private fun HkChip(label: String, active: Boolean, empty: Boolean = false, onCli
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ResourceCard(
     item: ResourceItem,
@@ -614,6 +720,7 @@ private fun ResourceCard(
     onOpen: () -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val cardShape = RoundedCornerShape(CCRadius.Card)
     val shape = cardShape
     Column(
@@ -634,13 +741,13 @@ private fun ResourceCard(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 HkTypePill(
                     text = item.fileType.uppercase(),
@@ -653,22 +760,32 @@ private fun ResourceCard(
                 modifier = Modifier
                     .size(30.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onToggleFavorite)
+                    .clickablePressable(targetScale = 0.9f) {
+                        haptics.light()
+                        onToggleFavorite()
+                    }
                     .semantics { contentDescription = if (favorited) "取消收藏" else "收藏资料" },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    CCIcons.Heart,
-                    contentDescription = null,
-                    tint = if (favorited) CCColor.NoticesDot else if (dark) CCDarkColor.Grey else CCColor.Grey,
-                    modifier = Modifier.size(17.dp),
-                )
+                if (favorited) {
+                    FilledHeartIcon(tint = CCColor.NoticesDot, size = 17.dp)
+                } else {
+                    Icon(
+                        CCIcons.Heart,
+                        contentDescription = null,
+                        tint = if (dark) CCDarkColor.Grey else CCColor.Grey,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
             }
         }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickablePressable(onClick = onOpen),
+                .clickablePressable {
+                    haptics.light()
+                    onOpen()
+                },
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
@@ -725,20 +842,27 @@ private fun AiSection(
     onCategory: (String) -> Unit,
     onOpen: (AiNewsItem) -> Unit,
 ) {
-    val dark = LocalIsDark.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScrollCompat(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            HekehuiConstants.AI_CATEGORIES.forEach { cat ->
-                HkChip(label = cat, active = category == cat, onClick = { onCategory(cat) })
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "ai-chips") {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScrollCompat(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                HekehuiConstants.AI_CATEGORIES.forEach { cat ->
+                    HkChip(label = cat, active = category == cat, onClick = { onCategory(cat) })
+                }
             }
         }
         if (items.isEmpty()) {
-            CCEmpty(title = "当前分类暂无文章", sub = "稍后刷新同步最新 AI 学习与科研动态。", icon = CCIcons.Sparkles)
+            item(key = "ai-empty") {
+                CCEmpty(title = "当前分类暂无文章", sub = "稍后刷新同步最新 AI 学习与科研动态。", icon = CCIcons.Sparkles)
+            }
         } else {
-            items.forEach { item ->
+            items(items, key = { it.id }) { item ->
                 AiCard(item = item, onClick = { onOpen(item) })
             }
         }
@@ -748,6 +872,7 @@ private fun AiSection(
 @Composable
 private fun AiCard(item: AiNewsItem, onClick: () -> Unit) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val shape = RoundedCornerShape(CCRadius.Card)
     Column(
         modifier = Modifier
@@ -762,7 +887,10 @@ private fun AiCard(item: AiNewsItem, onClick: () -> Unit) {
             )
             .clip(shape)
             .background(if (dark) CCDarkColor.Card else CCColor.Card)
-            .clickablePressable(onClick = onClick)
+            .clickablePressable {
+                haptics.light()
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -772,8 +900,15 @@ private fun AiCard(item: AiNewsItem, onClick: () -> Unit) {
         }
         Text(item.title, color = if (dark) CCDarkColor.Ink else CCColor.Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold, lineHeight = 20.7.sp)
         Text(item.summary, color = if (dark) CCDarkColor.Grey else CCColor.Grey, fontSize = 12.5.sp, lineHeight = 18.75.sp)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp)
+                .height(1.dp)
+                .background(if (dark) CCDarkColor.Hairline else CCColor.Hairline),
+        )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(item.sourceName, color = if (dark) CCDarkColor.Grey else CCColor.Grey, fontSize = 11.5.sp)
@@ -789,9 +924,12 @@ private fun CampusSection(
     onOpenNotice: (AnnouncementItem) -> Unit,
     onOpenJob: (JobItem) -> Unit,
 ) {
-    val dark = LocalIsDark.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        announcements.forEach { a ->
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(announcements, key = { "ann:${it.id}" }) { a ->
             CampusCard(
                 pill = { HkTypePill(a.category, HkPillKind.Pdf) },
                 tag = a.department,
@@ -800,7 +938,7 @@ private fun CampusSection(
                 onClick = { onOpenNotice(a) },
             )
         }
-        jobs.forEach { j ->
+        items(jobs, key = { "job:${it.id}" }) { j ->
             CampusCard(
                 pill = { HkTypePill(j.salaryText, HkPillKind.Docx) },
                 tag = j.company,
@@ -810,7 +948,6 @@ private fun CampusSection(
             )
         }
     }
-    if (dark) Unit
 }
 
 @Composable
@@ -822,13 +959,25 @@ private fun CampusCard(
     onClick: () -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     val shape = RoundedCornerShape(CCRadius.Card)
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(
+                if (dark) Modifier else Modifier.shadow(
+                    elevation = CCShadow.CardElevation,
+                    shape = shape,
+                    ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                    spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                ),
+            )
             .clip(shape)
             .background(if (dark) CCDarkColor.Card else CCColor.Card)
-            .clickablePressable(onClick = onClick)
+            .clickablePressable {
+                haptics.light()
+                onClick()
+            }
             .padding(horizontal = 14.dp, vertical = 13.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -859,7 +1008,15 @@ private fun GpaSection(
     onRemove: (String) -> Unit,
 ) {
     val dark = LocalIsDark.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val haptics = LocalHaptics.current
+    val cardShape = RoundedCornerShape(CCRadius.Card)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GpaStatCard("河科大 5.0 绩点", HekehuiPure.threeDecimals(summary.gpa5), Modifier.weight(1f))
             GpaStatCard("标准 4.0 绩点", HekehuiPure.threeDecimals(summary.gpa4), Modifier.weight(1f))
@@ -875,7 +1032,15 @@ private fun GpaSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(CCRadius.Card))
+                .then(
+                    if (dark) Modifier else Modifier.shadow(
+                        elevation = CCShadow.CardElevation,
+                        shape = cardShape,
+                        ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                        spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                    ),
+                )
+                .clip(cardShape)
                 .background(if (dark) CCDarkColor.Card else CCColor.Card)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -915,13 +1080,21 @@ private fun GpaSection(
                 Box(
                     modifier = Modifier
                         .height(38.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(RoundedCornerShape(CCRadius.Full))
                         .background(CCThemeColor.iris)
-                        .clickablePressable(onClick = onAdd)
-                        .padding(horizontal = 16.dp),
+                        .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
+                            haptics.light()
+                            onAdd()
+                        }
+                        .padding(horizontal = 18.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("添加", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "添加",
+                        color = if (dark) CCDarkColor.BrandInk else Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }
@@ -934,9 +1107,17 @@ private fun GpaSection(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(CCRadius.Card))
+                            .then(
+                                if (dark) Modifier else Modifier.shadow(
+                                    elevation = CCShadow.CardElevation,
+                                    shape = cardShape,
+                                    ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                                    spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                                ),
+                            )
+                            .clip(cardShape)
                             .background(if (dark) CCDarkColor.Card else CCColor.Card)
-                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                            .padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
@@ -946,23 +1127,14 @@ private fun GpaSection(
                                 "${trimNum(c.credits)} 学分 · ${trimNum(c.score)} 分 · 5.0 绩点 ${HekehuiPure.twoDecimals(HekehuiPure.scoreToGpa5(c.score))}",
                                 color = if (dark) CCDarkColor.Grey else CCColor.Grey,
                                 fontSize = 12.sp,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
                             )
                         }
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .clickable { onRemove(c.id) }
-                                .semantics { contentDescription = "删除 ${c.name}" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                CCIcons.Close,
-                                contentDescription = null,
-                                tint = if (dark) CCDarkColor.Grey else CCColor.Grey,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
+                        CCIconButton(
+                            icon = CCIcons.Close,
+                            contentDescription = "删除 ${c.name}",
+                            onClick = { onRemove(c.id) },
+                        )
                     }
                 }
             }
@@ -976,9 +1148,18 @@ private fun trimNum(v: Double): String =
 @Composable
 private fun GpaStatCard(label: String, value: String, modifier: Modifier = Modifier, suffix: String = "") {
     val dark = LocalIsDark.current
+    val shape = RoundedCornerShape(CCRadius.Card)
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(CCRadius.Card))
+            .then(
+                if (dark) Modifier else Modifier.shadow(
+                    elevation = CCShadow.CardElevation,
+                    shape = shape,
+                    ambientColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                    spotColor = CCShadow.VioletGrey.copy(alpha = CCShadow.CardAlpha),
+                ),
+            )
+            .clip(shape)
             .background(if (dark) CCDarkColor.Card else CCColor.Card)
             .padding(horizontal = 10.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -991,6 +1172,7 @@ private fun GpaStatCard(label: String, value: String, modifier: Modifier = Modif
                 color = if (dark) CCDarkColor.Ink else CCColor.Ink,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.ExtraBold,
+                style = TextStyle(fontFeatureSettings = "tnum"),
             )
             if (suffix.isNotEmpty()) {
                 Text(
@@ -998,6 +1180,7 @@ private fun GpaStatCard(label: String, value: String, modifier: Modifier = Modif
                     color = if (dark) CCDarkColor.Grey else CCColor.Grey,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
             }
         }
@@ -1013,6 +1196,13 @@ private fun HkInput(
     keyboardType: KeyboardType,
 ) {
     val dark = LocalIsDark.current
+    val reduced = LocalReducedMotion.current
+    var focused by remember { mutableStateOf(false) }
+    val borderColor by animateColorAsState(
+        targetValue = if (focused) CCThemeColor.iris else if (dark) CCDarkColor.Hairline else CCColor.Hairline,
+        animationSpec = tween(CCMotion.duration(150, reduced)),
+        label = "hk-input-border",
+    )
     val shape = RoundedCornerShape(11.dp)
     Box(
         modifier = Modifier
@@ -1020,7 +1210,7 @@ private fun HkInput(
             .height(38.dp)
             .clip(shape)
             .background(if (dark) CCDarkColor.Ground else CCColor.Ground)
-            .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, shape)
+            .border(1.dp, borderColor, shape)
             .padding(horizontal = 11.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
@@ -1029,7 +1219,10 @@ private fun HkInput(
             onValueChange = onValue,
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = contentDesc },
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged { focused = it.isFocused }
+                .semantics { contentDescription = contentDesc },
             textStyle = TextStyle(color = if (dark) CCDarkColor.Ink else CCColor.Ink, fontSize = 13.sp),
             cursorBrush = SolidColor(CCThemeColor.iris),
             decorationBox = { inner ->
@@ -1048,6 +1241,7 @@ private fun HkInput(
 //  预览弹窗（PDF / DOCX）
 // ══════════════════════════════════════════════════════════════════════════
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HekehuiPreviewDialog(
     resource: ResourceItem,
@@ -1067,10 +1261,11 @@ private fun HekehuiPreviewDialog(
 
     var loading by remember(resource.id) { mutableStateOf(true) }
     var errorMsg by remember(resource.id) { mutableStateOf("") }
-    var docxParagraphs by remember(resource.id) { mutableStateOf<List<String>>(emptyList()) }
+    var docxBlocks by remember(resource.id) { mutableStateOf<List<DocxPreviewParser.DocxBlock>>(emptyList()) }
     var pdfBitmap by remember(resource.id) { mutableStateOf<android.graphics.Bitmap?>(null) }
     var pdfPage by remember(resource.id) { mutableStateOf(1) }
     var pdfTotal by remember(resource.id) { mutableStateOf(0) }
+    var pdfPageLoading by remember(resource.id) { mutableStateOf(false) }
     var pdfRenderer by remember(resource.id) { mutableStateOf<PdfPreviewRenderer?>(null) }
     var cachedBytes by remember(resource.id) { mutableStateOf<ByteArray?>(null) }
     var downloading by remember(resource.id) { mutableStateOf(false) }
@@ -1084,25 +1279,34 @@ private fun HekehuiPreviewDialog(
 
     fun renderPdfPage(index: Int) {
         val renderer = pdfRenderer ?: return
-        val bmp = renderer.renderPage(index - 1, 1.5f * density.density)
-        if (bmp != null) {
-            pdfBitmap = bmp
-            pdfPage = index
+        if (pdfPageLoading) return
+        pdfPageLoading = true
+        val scale = 1.5f * density.density
+        scope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                renderer.renderPage(index - 1, scale)
+            }
+            if (bmp != null) {
+                pdfBitmap = bmp
+                pdfPage = index
+            }
+            pdfPageLoading = false
         }
     }
 
     LaunchedEffect(resource.id) {
         loading = true
         errorMsg = ""
-        docxParagraphs = emptyList()
+        docxBlocks = emptyList()
         pdfBitmap = null
         pdfPage = 1
         pdfTotal = 0
+        pdfPageLoading = false
         runCatching {
             withContext(Dispatchers.IO) {
                 val bytes = loadBytes()
                 if (resource.fileType.equals("docx", ignoreCase = true)) {
-                    docxParagraphs = DocxPreviewParser.extractParagraphs(bytes)
+                    docxBlocks = DocxPreviewParser.extractBlocks(bytes)
                 } else {
                     val file = File(context.cacheDir, "hekehui_${resource.id}.pdf")
                     file.writeBytes(bytes)
@@ -1121,63 +1325,39 @@ private fun HekehuiPreviewDialog(
         }
     }
 
-    androidx.compose.runtime.DisposableEffect(resource.id) {
+    DisposableEffect(resource.id) {
         onDispose { pdfRenderer?.close() }
     }
 
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    CCModal(
+        title = resource.title,
+        onClose = onClose,
+        maxHeightFraction = 0.90f,
+    ) { _ ->
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            HkTypePill(
+                text = resource.fileType.uppercase(),
+                kind = if (resource.fileType.equals("docx", ignoreCase = true)) HkPillKind.Docx else HkPillKind.Pdf,
+            )
+            HkMetaText(resource.discipline)
+            HkMetaText("·")
+            HkMetaText(resource.course)
+            HkMetaText("·")
+            HkMetaText(HekehuiPure.formatBytes(resource.fileSizeBytes))
+        }
+
         Column(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
                 .fillMaxWidth()
-                .widthIn(max = 440.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(if (dark) CCDarkColor.Card else CCColor.Card)
-                .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, RoundedCornerShape(24.dp))
-                .padding(20.dp)
+                .weight(1f, fill = false)
+                .padding(top = 10.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // 标题 + 关闭
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    resource.title,
-                    modifier = Modifier.weight(1f),
-                    color = if (dark) CCDarkColor.Ink else CCColor.Ink,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                CCGlassIconButton(
-                    icon = CCIcons.Close,
-                    contentDescription = "关闭弹窗",
-                    onClick = onClose,
-                )
-            }
-
-            // meta
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                HkTypePill(
-                    text = resource.fileType.uppercase(),
-                    kind = if (resource.fileType.equals("docx", ignoreCase = true)) HkPillKind.Docx else HkPillKind.Pdf,
-                )
-                HkMetaText(resource.discipline)
-                HkMetaText("·")
-                HkMetaText(resource.course)
-                HkMetaText("·")
-                HkMetaText(HekehuiPure.formatBytes(resource.fileSizeBytes))
-            }
-
             if (resource.summary.isNotBlank()) {
                 Text(
                     resource.summary,
@@ -1192,7 +1372,7 @@ private fun HekehuiPreviewDialog(
                 )
             }
 
-            // 预览框
+            // 预览框（bordered Card 风格）
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1207,7 +1387,7 @@ private fun HekehuiPreviewDialog(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
                     ) {
-                        androidx.compose.material3.CircularProgressIndicator(
+                        CircularProgressIndicator(
                             modifier = Modifier.size(24.dp),
                             strokeWidth = 2.5.dp,
                             color = CCThemeColor.iris,
@@ -1237,16 +1417,44 @@ private fun HekehuiPreviewDialog(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            if (docxParagraphs.isEmpty()) {
+                            if (docxBlocks.isEmpty()) {
                                 Text(DocxPreviewParser.EMPTY_DOC_TEXT, color = if (dark) CCDarkColor.Ink else CCColor.Ink, fontSize = 13.5.sp)
                             } else {
-                                docxParagraphs.forEach { p ->
-                                    Text(
-                                        p,
-                                        color = if (dark) CCDarkColor.Ink else CCColor.Ink,
-                                        fontSize = 13.5.sp,
-                                        lineHeight = 22.3.sp,
-                                    )
+                                docxBlocks.forEach { block ->
+                                    val inkColor = if (dark) CCDarkColor.Ink else CCColor.Ink
+                                    when (block.kind) {
+                                        DocxPreviewParser.DocxBlockKind.Heading1 -> Text(
+                                            text = block.text,
+                                            color = inkColor,
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = 23.sp,
+                                            modifier = Modifier.padding(top = 4.dp),
+                                        )
+                                        DocxPreviewParser.DocxBlockKind.Heading2 -> Text(
+                                            text = block.text,
+                                            color = inkColor,
+                                            fontSize = 14.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            lineHeight = 21.sp,
+                                            modifier = Modifier.padding(top = 2.dp),
+                                        )
+                                        DocxPreviewParser.DocxBlockKind.Bullet -> Text(
+                                            text = "• ${block.text}",
+                                            color = inkColor,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = if (block.bold) FontWeight.SemiBold else FontWeight.Normal,
+                                            lineHeight = 22.sp,
+                                            modifier = Modifier.padding(start = 6.dp),
+                                        )
+                                        DocxPreviewParser.DocxBlockKind.Body -> Text(
+                                            text = block.text,
+                                            color = inkColor,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = if (block.bold) FontWeight.SemiBold else FontWeight.Normal,
+                                            lineHeight = 22.3.sp,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1257,23 +1465,44 @@ private fun HekehuiPreviewDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
-                            Image(
-                                bitmap = pdfBitmap!!.asImageBitmap(),
-                                contentDescription = "${resource.title} 第 $pdfPage 页",
-                                contentScale = ContentScale.FillWidth,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                Image(
+                                    bitmap = pdfBitmap!!.asImageBitmap(),
+                                    contentDescription = "${resource.title} 第 $pdfPage 页",
+                                    contentScale = ContentScale.FillWidth,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                if (pdfPageLoading) {
+                                    Box(
+                                        modifier = Modifier
+                                            .matchParentSize()
+                                            .background(Color(0x55000000)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(26.dp),
+                                            strokeWidth = 2.5.dp,
+                                            color = CCThemeColor.iris,
+                                        )
+                                    }
+                                }
+                            }
                             if (pdfTotal > 1) {
+                                val pagerShape = RoundedCornerShape(12.dp)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        .padding(10.dp)
+                                        .clip(pagerShape)
+                                        .background(if (dark) CCDarkColor.Card else CCColor.Card, pagerShape)
+                                        .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, pagerShape)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     HkSoftButton(
                                         text = "上一页",
-                                        enabled = pdfPage > 1 && !loading,
+                                        enabled = pdfPage > 1 && !loading && !pdfPageLoading,
                                         onClick = {
                                             haptics.light()
                                             renderPdfPage(pdfPage - 1)
@@ -1283,10 +1512,12 @@ private fun HekehuiPreviewDialog(
                                         "第 $pdfPage / $pdfTotal 页",
                                         color = if (dark) CCDarkColor.Grey else CCColor.Grey,
                                         fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
                                     )
                                     HkSoftButton(
                                         text = "下一页",
-                                        enabled = pdfPage < pdfTotal && !loading,
+                                        enabled = pdfPage < pdfTotal && !loading && !pdfPageLoading,
                                         onClick = {
                                             haptics.light()
                                             renderPdfPage(pdfPage + 1)
@@ -1298,73 +1529,101 @@ private fun HekehuiPreviewDialog(
                     }
                 }
             }
-
-            // 动作区
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                HkSoftButton(
-                    text = if (isFavorited) "已收藏" else "收藏",
-                    icon = CCIcons.Heart,
-                    modifier = Modifier.weight(1f),
-                    onClick = onToggleFavorite,
-                )
-                HkSoftButton(
-                    text = "应用内打开",
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        haptics.light()
-                        if (!HekehuiPure.isAllowedDocumentUrl(resource.r2Url)) {
-                            onToast("不支持的文档来源地址")
-                        } else {
-                            onOpenInApp(resource.r2Url, resource.title)
-                        }
-                    },
-                )
-                HkPrimaryButton(
-                    text = "下载原文件",
-                    icon = CCIcons.External,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        haptics.light()
-                        if (downloading) return@HkPrimaryButton
-                        if (!HekehuiPure.isAllowedDocumentUrl(resource.r2Url)) {
-                            onToast("不支持的文档来源地址")
-                            return@HkPrimaryButton
-                        }
-                        downloading = true
-                        scope.launch {
-                            val ok = runCatching {
-                                withContext(Dispatchers.IO) {
-                                    val bytes = loadBytes()
-                                    val mime = if (resource.fileType.equals("docx", ignoreCase = true)) {
-                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                                    } else {
-                                        "application/pdf"
-                                    }
-                                    val name = resource.title
-                                        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
-                                        .take(80)
-                                        .ifBlank { resource.id } + "." + resource.fileType.lowercase()
-                                    CampusMedia.saveDownload(
-                                        context,
-                                        name,
-                                        "河科汇",
-                                        mime,
-                                        java.io.ByteArrayInputStream(bytes),
-                                    )
-                                }
-                            }.isSuccess
-                            downloading = false
-                            if (ok) onToast("已保存到 Download/科小喵/河科汇") else {
-                                if (!onOpenExternal(resource.r2Url)) onToast("下载失败，请稍后重试")
-                            }
-                        }
-                    },
-                )
-            }
         }
+
+        Spacer(Modifier.height(12.dp))
+        // 动作区（FlowRow 自动适配窄屏）
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            HkSoftButton(
+                text = if (isFavorited) "已收藏" else "收藏",
+                icon = if (isFavorited) null else CCIcons.Heart,
+                leadingSlot = if (isFavorited) {
+                    { FilledHeartIcon(tint = CCColor.NoticesDot, size = 15.dp) }
+                } else null,
+                modifier = Modifier.weight(1f),
+                onClick = onToggleFavorite,
+            )
+            HkSoftButton(
+                text = "应用内打开",
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    haptics.light()
+                    if (!HekehuiPure.isAllowedDocumentUrl(resource.r2Url)) {
+                        onToast("不支持的文档来源地址")
+                    } else {
+                        onOpenInApp(resource.r2Url, resource.title)
+                    }
+                },
+            )
+            HkPrimaryButton(
+                text = if (downloading) "下载中…" else "下载原文件",
+                icon = CCIcons.Download,
+                enabled = !downloading,
+                modifier = Modifier.weight(1f),
+                onClick = {
+                    haptics.light()
+                    if (downloading) return@HkPrimaryButton
+                    if (!HekehuiPure.isAllowedDocumentUrl(resource.r2Url)) {
+                        onToast("不支持的文档来源地址")
+                        return@HkPrimaryButton
+                    }
+                    downloading = true
+                    scope.launch {
+                        val ok = runCatching {
+                            withContext(Dispatchers.IO) {
+                                val bytes = loadBytes()
+                                val mime = if (resource.fileType.equals("docx", ignoreCase = true)) {
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                } else {
+                                    "application/pdf"
+                                }
+                                val name = resource.title
+                                    .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                                    .take(80)
+                                    .ifBlank { resource.id } + "." + resource.fileType.lowercase()
+                                CampusMedia.saveDownload(
+                                    context,
+                                    name,
+                                    "河科汇",
+                                    mime,
+                                    java.io.ByteArrayInputStream(bytes),
+                                )
+                            }
+                        }.isSuccess
+                        downloading = false
+                        if (ok) {
+                            haptics.success()
+                            onToast("已保存到 Download/科小喵/河科汇")
+                        } else {
+                            if (!onOpenExternal(resource.r2Url)) onToast("下载失败，请稍后重试")
+                        }
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilledHeartIcon(tint: Color, size: Dp) {
+    Canvas(modifier = Modifier.size(size)) {
+        val sx = this.size.width / 24f
+        val sy = this.size.height / 24f
+        val p = Path().apply {
+            moveTo(12f * sx, 20.5f * sy)
+            cubicTo(4f * sx, 15.2f * sy, 4f * sx, 12.2f * sy, 4f * sx, 9.5f * sy)
+            cubicTo(4f * sx, 6.8f * sy, 6.2f * sx, 4.8f * sy, 8.8f * sx, 4.8f * sy)
+            cubicTo(10.3f * sx, 4.8f * sy, 11.4f * sx, 5.6f * sy, 12f * sx, 6.8f * sy)
+            cubicTo(12.6f * sx, 5.6f * sy, 13.7f * sx, 4.8f * sy, 15.2f * sx, 4.8f * sy)
+            cubicTo(17.8f * sx, 4.8f * sy, 20f * sx, 6.8f * sy, 20f * sx, 9.5f * sy)
+            cubicTo(20f * sx, 12.2f * sy, 20f * sx, 15.2f * sy, 12f * sx, 20.5f * sy)
+            close()
+        }
+        drawPath(path = p, color = tint)
     }
 }
 
@@ -1423,6 +1682,7 @@ private fun HkSoftButton(
     text: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    leadingSlot: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
@@ -1430,6 +1690,7 @@ private fun HkSoftButton(
     val shape = RoundedCornerShape(CCRadius.Full)
     Row(
         modifier = modifier
+            .alpha(if (enabled) 1f else 0.5f)
             .defaultMinSize(minHeight = 36.dp)
             .clip(shape)
             .background(if (dark) CCDarkColor.Chip else CCColor.Chip)
@@ -1439,7 +1700,10 @@ private fun HkSoftButton(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
+        if (leadingSlot != null) {
+            leadingSlot()
+            Spacer(Modifier.width(5.dp))
+        } else if (icon != null) {
             Icon(
                 icon,
                 contentDescription = null,
@@ -1463,28 +1727,33 @@ private fun HkPrimaryButton(
     text: String,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val dark = LocalIsDark.current
+    val fg = if (dark) CCDarkColor.BrandInk else Color.White
     val shape = RoundedCornerShape(CCRadius.Full)
     Row(
         modifier = modifier
+            .alpha(if (enabled) 1f else 0.5f)
             .defaultMinSize(minHeight = 36.dp)
             .clip(shape)
             .background(CCThemeColor.iris)
-            .clickablePressable(onClick = onClick)
+            .clickablePressable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(5.dp))
         }
-        Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
 /** 文章类详情弹窗（AI / 公告 / 兼职共用）。 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HekehuiArticleDialog(
     title: String,
@@ -1496,45 +1765,25 @@ private fun HekehuiArticleDialog(
     onAction: () -> Unit,
 ) {
     val dark = LocalIsDark.current
-    Dialog(
-        onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
+    val haptics = LocalHaptics.current
+    CCModal(
+        title = title,
+        onClose = onClose,
+        maxHeightFraction = 0.88f,
+    ) { _ ->
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) { meta() }
+        Spacer(Modifier.height(10.dp))
         Column(
             modifier = Modifier
-                .padding(horizontal = 20.dp)
                 .fillMaxWidth()
-                .widthIn(max = 440.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(if (dark) CCDarkColor.Card else CCColor.Card)
-                .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, RoundedCornerShape(24.dp))
-                .padding(20.dp)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    title,
-                    modifier = Modifier.weight(1f),
-                    color = if (dark) CCDarkColor.Ink else CCColor.Ink,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-                CCGlassIconButton(
-                    icon = CCIcons.Close,
-                    contentDescription = "关闭弹窗",
-                    onClick = onClose,
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) { meta() }
             if (keyPoints.isNotEmpty()) {
                 Column(
                     modifier = Modifier
@@ -1562,14 +1811,18 @@ private fun HekehuiArticleDialog(
                     lineHeight = 23.sp,
                 )
             }
-            if (actionLabel != null) {
-                HkPrimaryButton(
-                    text = actionLabel,
-                    icon = CCIcons.External,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onAction,
-                )
-            }
+        }
+        if (actionLabel != null) {
+            Spacer(Modifier.height(12.dp))
+            HkPrimaryButton(
+                text = actionLabel,
+                icon = CCIcons.External,
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    haptics.light()
+                    onAction()
+                },
+            )
         }
     }
 }

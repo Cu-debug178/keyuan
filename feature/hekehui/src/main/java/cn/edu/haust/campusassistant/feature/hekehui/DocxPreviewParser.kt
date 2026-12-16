@@ -99,6 +99,76 @@ object DocxPreviewParser {
         }
     }
 
+    private val P_STYLE = Regex(
+        "<(?:[A-Za-z0-9]+:)?pStyle\\b[^>]*w:val=[\"']([^\"']+)[\"']",
+        RegexOption.IGNORE_CASE,
+    )
+    private val NUM_PR = Regex("<(?:[A-Za-z0-9]+:)?numPr\\b", RegexOption.IGNORE_CASE)
+    private val BOLD_TAG = Regex("<(?:[A-Za-z0-9]+:)?b\\b([^>]*)>", RegexOption.IGNORE_CASE)
+
+    enum class DocxBlockKind { Heading1, Heading2, Bullet, Body }
+
+    data class DocxBlock(
+        val kind: DocxBlockKind,
+        val text: String,
+        val bold: Boolean = false,
+    )
+
+    /** 从 DOCX 字节提取带结构类型的段落块（供 UI 分级排版使用）。 */
+    fun extractBlocks(bytes: ByteArray): List<DocxBlock> {
+        val xml = readDocumentXml(bytes) ?: return emptyList()
+        return parseBlocks(xml.toString(Charsets.UTF_8))
+    }
+
+    /** 解析 `word/document.xml` → 结构化段落块（标题 / 列表 / 粗体 / 正文）。 */
+    fun parseBlocks(xml: String): List<DocxBlock> {
+        val blocks = ArrayList<DocxBlock>()
+        PARAGRAPH.findAll(xml).forEach { m ->
+            val inner = m.groupValues[1]
+            val text = extractInnerText(inner)
+            if (text.isEmpty()) return@forEach
+            val style = P_STYLE.find(inner)?.groupValues?.getOrNull(1).orEmpty()
+            val isHeading1 = style.equals("Title", ignoreCase = true) ||
+                style.equals("Heading1", ignoreCase = true) ||
+                style == "1"
+            val isHeading2 = !isHeading1 && (
+                style.startsWith("Heading", ignoreCase = true) ||
+                    style.equals("Subtitle", ignoreCase = true) ||
+                    style == "2" ||
+                    style == "3"
+                )
+            val isBullet = NUM_PR.containsMatchIn(inner)
+            val hasBold = BOLD_TAG.findAll(inner).any { bm ->
+                val attrs = bm.groupValues[1]
+                !attrs.contains("0") && !attrs.contains("false", ignoreCase = true)
+            }
+            val kind = when {
+                isHeading1 -> DocxBlockKind.Heading1
+                isHeading2 -> DocxBlockKind.Heading2
+                isBullet -> DocxBlockKind.Bullet
+                else -> DocxBlockKind.Body
+            }
+            blocks.add(DocxBlock(kind = kind, text = text, bold = hasBold))
+        }
+        if (blocks.isEmpty()) {
+            val runs = StringBuilder()
+            TEXT_RUN.findAll(xml).forEach { t -> runs.append(decodeEntities(t.groupValues[1])) }
+            val text = decodeEntities(ANY_TAG.replace(runs.toString(), "")).trim()
+            if (text.isNotEmpty()) blocks.add(DocxBlock(DocxBlockKind.Body, text))
+        }
+        return blocks
+    }
+
+    private fun extractInnerText(inner: String): String {
+        val builder = StringBuilder()
+        TEXT_RUN.findAll(inner).forEach { t -> builder.append(decodeEntities(t.groupValues[1])) }
+        var text = builder.toString()
+        text = TAB.replace(text, " ")
+        text = BREAK.replace(text, "\n")
+        text = ANY_TAG.replace(text, "")
+        return decodeEntities(text).trim()
+    }
+
     /** 预览区空文档文案（对齐参考端 `文档内容为空`）。 */
     const val EMPTY_DOC_TEXT = "文档内容为空"
 }
