@@ -127,6 +127,13 @@ internal fun AirconBindingDialog(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            // DormBinding.tsx:70-78：空调专用电表说明条。
+            Text(
+                "空调专用电表：仅管宿舍空调供电，与日常照明/插座电表分开计费、需分别绑定。",
+                color = grey,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            )
             RoomPicker(
                 label = "校区／园区",
                 options = BindingOptions(listOf(area), busy = false),
@@ -306,7 +313,14 @@ private data class BindingOptions(
 )
 
 @Composable
-fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin: () -> Unit, onDismiss: () -> Unit) {
+fun DormBindingDialog(
+    repository: DormPowerRepository,
+    loginEpoch: Int,
+    onLogin: () -> Unit,
+    onDismiss: () -> Unit,
+    schoolLoggedIn: Boolean = false,
+    onAuthorizeDorm: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
@@ -371,18 +385,28 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            RoomPicker("校区／园区", areas, selectedArea) { area = it; building = null; room = null }
+            // DormElecBinding.tsx:86-96：照明电表说明条。
+            Text(
+                "宿舍照明电表：管日常照明与桌边插座用电，与空调专用电表分开计费、需分别绑定。",
+                color = grey,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+            )
+            RoomPicker("园区（乾园 / 西苑 / 嘉园 / 菁园）", areas, selectedArea) { area = it; building = null; room = null }
             RoomPicker("楼栋", buildings, selectedBuilding) { building = it; room = null }
             RoomPicker("房间", rooms, selectedRoom) { room = it }
             problem?.error?.let {
-                Text(it, color = CCColor.HueRose, fontSize = 12.5.sp)
+                val authMessage = if (auth && schoolLoggedIn) {
+                    "教务已登录，但统一支付平台（宿舍电费）会话未就绪。点击下方完成一次授权即可加载园区。"
+                } else it
+                Text(authMessage, color = CCColor.HueRose, fontSize = 12.5.sp)
             }
             if (auth) {
                 CCGlassButton(
-                    onClick = { onLogin() },
-                    variant = CCGlassVariant.Secondary,
+                    onClick = { if (schoolLoggedIn && onAuthorizeDorm != null) onAuthorizeDorm() else onLogin() },
+                    variant = if (schoolLoggedIn && onAuthorizeDorm != null) CCGlassVariant.Primary else CCGlassVariant.Secondary,
                     size = CCGlassSize.Sm,
-                    text = "登录统一支付平台",
+                    text = if (schoolLoggedIn && onAuthorizeDorm != null) "授权支付平台" else "去登录教务",
                     block = true,
                 )
             }
@@ -397,7 +421,7 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
                     },
                     variant = CCGlassVariant.Secondary,
                     size = CCGlassSize.Sm,
-                    text = "重试加载",
+                    text = "重新加载",
                     block = true,
                 )
             }
@@ -468,7 +492,7 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
                     },
                     variant = CCGlassVariant.Primary,
                     size = CCGlassSize.Md,
-                    text = if (saving) "保存中…" else "保存绑定",
+                    text = if (saving) "保存中…" else "保存宿舍",
                     pending = saving,
                     enabled = !saving && stages.none { it.busy } &&
                         selectedArea != null && selectedBuilding != null && selectedRoom != null,

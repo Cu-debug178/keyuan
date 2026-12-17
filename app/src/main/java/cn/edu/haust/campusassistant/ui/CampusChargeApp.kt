@@ -1227,6 +1227,9 @@ fun CampusChargeApp() {
                 dormPower, powerLoginEpoch,
                 onLogin = { globalAuthTarget = CampusAuthTarget.DORM_POWER },
                 onDismiss = { powerPanel = null },
+                schoolLoggedIn = !displayedStudy.eamsAuthRequired &&
+                    (displayedStudy.eamsBusy || displayedStudy.courses.hasTable),
+                onAuthorizeDorm = { globalAuthTarget = CampusAuthTarget.DORM_POWER },
             )
         null -> Unit
     }
