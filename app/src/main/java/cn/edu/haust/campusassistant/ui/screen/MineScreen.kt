@@ -944,8 +944,11 @@ fun MineScreen(
                                 add(SearchHit("推送与提醒", null, pushValue, pushEnabled, !pushEnabled && studyState.courses.courses.isNotEmpty(), "bell", CCIosIconTone.Red) { page = ProfileSubPage.NOTIFICATIONS })
                             }
                             if (rowMatches("软件更新", null, updateValue, "")) {
-                                add(SearchHit("桌面小组件", null, null, false, false, "calendar", CCIosIconTone.Violet) { page = ProfileSubPage.WIDGETS })
                                 add(SearchHit("软件更新", null, updateValue, false, hasUpdate, "refresh", CCIosIconTone.Violet) { onOpenUpdateSettings?.invoke() })
+                            }
+                            // Profile.tsx:474-481：桌面小组件拥有独立搜索行。
+                            if (rowMatches("桌面小组件", "今日课表 4×2 / 整周课表 4×4 / 校园状态 2×2", "3 款可添加", "")) {
+                                add(SearchHit("桌面小组件", "今日课表 4×2 / 整周课表 4×4 / 校园状态 2×2", "3 款可添加", false, false, "calendar", CCIosIconTone.Violet) { page = ProfileSubPage.WIDGETS })
                             }
                             if (onOpenGuide != null && rowMatches("河科大生存指北", "报道 / 校园网 / 快递 / 澡堂 / 选课 / 体测 · 致谢 HAUST-guide", "开源指南", "")) {
                                 add(SearchHit("河科大生存指北", null, "开源指南", false, false, "book", CCIosIconTone.Teal, onClick = onOpenGuide))
