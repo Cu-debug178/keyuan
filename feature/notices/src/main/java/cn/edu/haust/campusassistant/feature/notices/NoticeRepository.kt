@@ -28,6 +28,7 @@ import cn.edu.haust.campusassistant.core.database.CachedNoticeBody
 import cn.edu.haust.campusassistant.core.database.NoticeStore
 import cn.edu.haust.campusassistant.core.network.CampusHttpClient
 import cn.edu.haust.campusassistant.core.network.CampusHttpResponse
+import cn.edu.haust.campusassistant.core.network.CampusPageHtml
 
 /**
  * 按来源独立聚合的认证结果（N-07，`notices.ts:1089-1102`）：
@@ -56,6 +57,14 @@ data class NoticesUiState(
     val lastSyncedAt: Long = 0L,
     /** N-01：正文图片远程拉取器（由 app 层注入 CampusHttpClient；测试可为 null）。 */
     val imageFetcher: suspend (String, String?) -> ByteArray? = { _, _ -> null },
+)
+
+/** 原仓 notices.fetchList(engine) WebView 回退结果（api.ts:2239-2249）。 */
+data class NoticeWebListResult(
+    val items: List<NoticeItem>,
+    val failedSources: List<String>,
+    val portalAuthRequired: Boolean = false,
+    val authRequired: Boolean = false,
 )
 
 /** 正文加载结果：成功时带 [NoticeBody]，失败时带机器可读原因（N-11）。 */
@@ -247,6 +256,36 @@ class NoticeRepository(
                 lastSyncedAt = if (succeeded > 0) System.currentTimeMillis() else it.lastSyncedAt,
             )
         }
+        // 原仓 api.ts:2239-2249：HTTP 全部源失败时，改用隐藏官方 WebView 渲染后的页面
+        // （fetchList(engine)）兜底；成功源的结果写入缓存。
+        val allSourcesFailed = succeeded == 0 && failedIds.isNotEmpty()
+        if (allSourcesFailed && onlySources == null && !recoveredOnce) {
+            val fallback = runCatching { fetchListViaWebView(collegeIds) }.getOrNull()
+            if (fallback != null && fallback.items.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val merged = NoticeParser.sortAndMatchMirrors(fallback.items)
+                store.upsertNotices(merged.map { it.toEntity(now) }, NoticeRegistry.NOTICE_MAX_ITEMS)
+                val latestFallback = store.listAll().map { it.toDomain() }
+                _state.update {
+                    it.copy(
+                        items = latestFallback,
+                        busy = false,
+                        error = when {
+                            fallback.authRequired -> "校园网统一身份认证已过期，当前展示本地离线缓存"
+                            fallback.failedSources.isNotEmpty() -> "部分栏目未更新（" + fallback.failedSources.joinToString("、") + "），已保留本地缓存"
+                            else -> null
+                        },
+                        authRequired = fallback.authRequired,
+                        portalAuthRequired = fallback.portalAuthRequired,
+                        authFailedSources = if (fallback.authRequired) fallback.failedSources else emptyList(),
+                        failedSources = fallback.failedSources,
+                        stale = fallback.failedSources.isNotEmpty() || fallback.authRequired,
+                        lastSyncedAt = now,
+                    )
+                }
+                return@withContext
+            }
+        }
         // 原仓 api.ts:2231-2238：认证失败时尝试无感恢复，成功后仅重试失败来源并合并去重。
         if (anyAuth && retryAfterRecovery && !recoveredOnce) {
             val recover = sessionRecovery
@@ -405,6 +444,10 @@ class NoticeRepository(
     @Volatile
     var webviewBodyLoader: (suspend (String, String) -> NoticeBody?)? = null
 
+    /** 由 app 层注入的官方 WebView 页面加载器（CampusHiddenBrowser.loadSchoolPageHtml）。 */
+    @Volatile
+    var webviewPageLoader: (suspend (url: String, timeoutMs: Long) -> CampusPageHtml?)? = null
+
     /**
      * N-01：正文图片远程拉取（对应 `api.ts:121-164` 的 `fetchNoticeImageDataUrl`）。
      *
@@ -471,6 +514,102 @@ class NoticeRepository(
         val failedIds: List<String> = emptyList(),
         val authIds: List<String> = emptyList(),
     )
+
+    /**
+     * 原仓 notices.ts:288-424 fetchList(engine) 的 WebView 回退：按 portal 两列、教务（直连/WebVPN）、
+     * 订阅学院顺序在官方隐藏 WebView 中打开 URL 并解析渲染后的 JSON/HTML。返回成功项与仍失败的 source id。
+     */
+    private suspend fun fetchListViaWebView(collegeIds: Collection<String>): NoticeWebListResult? {
+        val loader = webviewPageLoader ?: return null
+        val existingKeys = store.listKeys()
+        val maxPages = 3
+        val items = mutableListOf<NoticeItem>()
+        val failed = linkedSetOf<String>()
+        var authRedirectCount = 0
+        var portalAuth = false
+        var succeeded = 0
+
+        // 1) portal 两列
+        val portalCache = existingKeys.any { it.startsWith("school:") || it.startsWith("news:") }
+        val portalLimit = if (portalCache) 1 else maxPages
+        val portalOkTags = linkedSetOf<String>()
+        for ((colId, tag, name) in NoticeParser.PORTAL_COLUMNS) {
+            var colOk = false
+            for (pageNo in 1..portalLimit) {
+                val url = NoticeParser.PORTAL_API_BASE + "?kw=&columnId=" + colId + "&pageNo=" + pageNo +
+                    "&pageSize=20&loadContent=false&loadPicContents=true&sf_request_type=ajax"
+                val page = runCatching { loader(url, 15_000L) }.getOrNull() ?: break
+                if (NoticeParser.isLoginLandingUrl(page.url)) {
+                    portalAuth = true
+                    authRedirectCount++
+                    break
+                }
+                val parsed = runCatching { NoticeParser.parsePortalJson(page.html, tag, name) }.getOrDefault(emptyList())
+                if (parsed.isEmpty()) break
+                colOk = true
+                items.addAll(parsed)
+            }
+            if (colOk) {
+                portalOkTags.add(tag)
+                succeeded++
+            }
+        }
+        for ((_, tag, _) in NoticeParser.PORTAL_COLUMNS) {
+            if (tag !in portalOkTags) failed.add(tag)
+        }
+
+        // 2) 教务处（直连失败再 WebVPN）
+        var jwcOk = false
+        val jwcRoutes = listOf(NoticeParser.JWC_LIST_DIRECT, NoticeParser.JWC_LIST_VPN)
+        for (start in jwcRoutes) {
+            var nextUrl = start
+            val visited = HashSet<String>()
+            for (pageNo in 1..maxPages) {
+                if (nextUrl in visited) break
+                visited.add(nextUrl)
+                val page = runCatching { loader(nextUrl, if (start == NoticeParser.JWC_LIST_DIRECT) 10_000L else 20_000L) }.getOrNull() ?: break
+                if (NoticeParser.isLoginLandingUrl(page.url)) { authRedirectCount++; break }
+                val list = runCatching { NoticeParser.parseJwcListHtml(page.html, page.url) }.getOrDefault(emptyList())
+                if (list.isEmpty()) break
+                jwcOk = true
+                items.addAll(list)
+                val nxt = NoticeParser.findNextPageUrl(page.html, page.url)
+                if (nxt.isBlank() || nxt == nextUrl) break
+                nextUrl = nxt
+            }
+            if (jwcOk) break
+        }
+        if (jwcOk) { succeeded++; failed.remove("jwc") } else failed.add("jwc")
+
+        // 3) 订阅学院
+        for (college in NoticeRegistry.subscribedSources(collegeIds)) {
+            var collegeOk = false
+            var nextUrl = college.listUrl
+            val visited = HashSet<String>()
+            for (pageNo in 1..maxPages) {
+                if (nextUrl in visited) break
+                visited.add(nextUrl)
+                val page = runCatching { loader(nextUrl, 10_000L) }.getOrNull() ?: break
+                if (NoticeParser.isLoginLandingUrl(page.url)) { authRedirectCount++; break }
+                val landedHost = page.url.toHttpUrlOrNull()?.host.orEmpty()
+                if (landedHost.isNotBlank() && landedHost != college.host && !NoticeParser.isWebVpnHost(landedHost)) break
+                val list = runCatching { NoticeParser.parseCollegeListHtml(page.html, page.url, college) }.getOrDefault(emptyList())
+                if (list.isEmpty()) break
+                if (!collegeOk) { collegeOk = true; succeeded++; failed.remove(college.id) }
+                items.addAll(list)
+                val nxt = NoticeParser.findNextPageUrl(page.html, page.url)
+                if (nxt.isBlank() || nxt == nextUrl) break
+                nextUrl = nxt
+            }
+            if (!collegeOk) failed.add(college.id)
+        }
+        return NoticeWebListResult(
+            items = NoticeParser.sortAndMatchMirrors(items),
+            failedSources = failed.toList(),
+            portalAuthRequired = portalAuth,
+            authRequired = authRedirectCount > 0 || portalAuth,
+        )
+    }
 
     private suspend fun fetchPortal(existingKeys: Set<String>): SourceFetchResult {
         val hasCache = existingKeys.any { it.startsWith("school:") || it.startsWith("news:") }

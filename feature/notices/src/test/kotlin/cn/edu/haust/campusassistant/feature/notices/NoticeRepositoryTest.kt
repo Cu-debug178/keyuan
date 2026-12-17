@@ -17,6 +17,7 @@ import cn.edu.haust.campusassistant.core.database.CachedNotice
 import cn.edu.haust.campusassistant.core.database.CachedNoticeBody
 import cn.edu.haust.campusassistant.core.database.NoticeStore
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
+import cn.edu.haust.campusassistant.core.network.CampusPageHtml
 import cn.edu.haust.campusassistant.core.network.CampusHttpClient
 
 /**
@@ -223,6 +224,42 @@ class NoticeRepositoryTest {
         assertTrue(state.items.any { it.key == "jwc:1024_5678" })
         assertFalse(state.authRequired)
         assertTrue(state.failedSources.isEmpty())
+    }
+
+    @Test
+    fun `all HTTP sources failing falls back to rendered WebView list pages`() = runBlocking {
+        val store = MemoryNoticeStore()
+        val client = CampusHttpClient.forTests(
+            builder = OkHttpClient.Builder().addInterceptor { _ -> throw IOException("http down") },
+        )
+        val repo = NoticeRepository(client, store).apply {
+            webviewPageLoader = { url, _ ->
+                when {
+                    url.contains("columnId=remote-1120073") -> CampusPageHtml(
+                        url,
+                        """{"data":{"allContents":[{"id":"81001","title":"WebView全校通知","releaseStartTime":"2026-12-16 09:00:00","releaseDeptName":"学校办公室","url":"https://i-haust-edu-cn-s.haust.edu.cn/content/81001"}]}}""",
+                    )
+                    url.contains("columnId=remote-1120074") -> CampusPageHtml(
+                        url,
+                        """{"data":{"allContents":[{"id":"81002","title":"WebView校园新闻","releaseStartTime":"2026-12-16 10:00:00","releaseDeptName":"宣传部","url":"https://i-haust-edu-cn-s.haust.edu.cn/content/81002"}]}}""",
+                    )
+                    url == NoticeParser.JWC_LIST_DIRECT || url == NoticeParser.JWC_LIST_VPN -> CampusPageHtml(
+                        url,
+                        """<html><body><ul><li><a href="/info/1024/5678.htm">WebView教务通知</a><span>2026-12-16</span></li></ul></body></html>""",
+                    )
+                    else -> null
+                }
+            }
+        }
+        repo.refreshAll(emptyList())
+        val state = repo.state.value
+        assertTrue(state.items.any { it.key == "school:81001" })
+        assertTrue(state.items.any { it.key == "news:81002" })
+        assertTrue(state.items.any { it.key == "jwc:1024_5678" })
+        assertTrue(state.failedSources.isEmpty())
+        assertFalse(state.authRequired)
+        assertNull(state.error)
+        assertEquals(true, state.lastSyncedAt > 0L)
     }
 
     @Test

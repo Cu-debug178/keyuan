@@ -319,18 +319,33 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
             val landed = load(url, timeoutMs)
             if (settleMs > 0) kotlinx.coroutines.delay(settleMs)
             if (isChaoxingLoginUrlCompat(web.url ?: landed)) {
-                return@browser CampusPageHtml("", web.url ?: landed)
+                return@browser CampusPageHtml(web.url ?: landed, "")
             }
             val html = evaluate("(() => { const t = (document.body?.innerText || '').trim(); const c = t.charCodeAt(0); return (c === 123 || c === 91) ? t : (document.documentElement?.outerHTML || ''); })()")
             if (html.isBlank()) return@browser null
             export()
-            CampusPageHtml(html, web.url ?: landed)
+            CampusPageHtml(web.url ?: landed, html)
         }
 
     private fun isChaoxingLoginUrlCompat(url: String): Boolean {
         val host = url.toHttpUrlOrNull()?.host.orEmpty()
         return host == "passport2.chaoxing.com" || url.contains("/login", ignoreCase = true)
     }
+
+    /**
+     * 原仓 notices.ts fetchList(engine) 的 WebView 回退：在官方校园网会话中打开目标 URL，
+     * 返回渲染后的正文（JSON 接口返回纯文本 JSON，HTML 页返回 outerHTML）。
+     */
+    suspend fun loadSchoolPageHtml(url: String, timeoutMs: Long = 12_000L, settleMs: Long = 0L): CampusPageHtml? =
+        browser(SCHOOL) {
+            val landed = load(url, timeoutMs)
+            if (settleMs > 0) kotlinx.coroutines.delay(settleMs)
+            val html = evaluate("(() => { const t = (document.body?.innerText || '').trim(); const c = t.charCodeAt(0); return (c === 123 || c === 91) ? t : (document.documentElement?.outerHTML || ''); })()")
+            if (html.isBlank()) null else {
+                export()
+                CampusPageHtml(web.url ?: landed, html)
+            }
+        }
 
     suspend fun loadNoticeHtml(url: String, timeoutMs: Long = 10_000L): CampusPageHtml? = browser(SCHOOL) {
         val landed = load(url, timeoutMs)

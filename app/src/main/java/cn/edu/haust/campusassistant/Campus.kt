@@ -226,6 +226,7 @@ class Campus : Application() {
     val notices by lazy {
         NoticeRepository(campusHttp, noticeStore).apply {
             sessionRecovery = { recoverCampus(CampusAuthTarget.EAMS) == CampusRelogin.SUCCESS }
+            webviewPageLoader = { url, timeoutMs -> campusBrowser.loadSchoolPageHtml(url, timeoutMs) }
             webviewBodyLoader = { url, title ->
                 campusBrowser.loadNoticeHtml(url)?.let { page ->
                     withContext(Dispatchers.Default) {
