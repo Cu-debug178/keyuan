@@ -129,10 +129,11 @@ internal object CoursePushRuntime {
 
     fun startPreview(context: Context) {
         val now = System.currentTimeMillis()
-        val start = now + 25_000L
-        previewUntil = now + 3 * 60_000L
+        // PushSettingsView.tsx:170-172：前 20 秒课前倒计时，后 40 秒上课进度条。
+        val start = now + 20_000L
+        previewUntil = now + 60_000L
         preview = LiveCourseSessionItem("实况预览 · 课程提醒", "公教3-305", "预览课程", now, start,
-            previewUntil, "preview", listOf(start to (start + 55_000L), (start + 75_000L) to previewUntil))
+            previewUntil, "preview", listOf(start to previewUntil))
         refresh(context)
     }
 

@@ -1,6 +1,7 @@
 package cn.edu.haust.campusassistant
 
 import android.content.Context
+import cn.edu.haust.campusassistant.core.capability.XiaomiFocusIsland
 import cn.edu.haust.campusassistant.core.datastore.PushPrefs
 import cn.edu.haust.campusassistant.feature.study.BellSchedule
 import cn.edu.haust.campusassistant.feature.study.PushSchedule
@@ -27,6 +28,10 @@ object PushCenter {
         val ignoringBatteryOptimizations: Boolean = false,
         val hideFromRecents: Boolean = false,
         val sdkInt: Int = 0,
+        /** API 36+ 才展示「超级岛 / 实时更新权限」行。 */
+        val supportsPromotedCapsule: Boolean = false,
+        /** 旧款小米 HyperOS 焦点通知兼容说明行。 */
+        val xiaomiFocusLegacyNote: Boolean = false,
         val liveSessionCount: Int = 0,
         val scheduledCount: Int = 0,
     )
@@ -46,6 +51,8 @@ object PushCenter {
             ignoringBatteryOptimizations = PushRuntime.ignoringBatteryOptimizations(context),
             hideFromRecents = PushRuntime.hideFromRecents(context),
             sdkInt = app?.sdkInt() ?: 0,
+            supportsPromotedCapsule = app?.capabilities?.supportsPromotedCapsule() == true,
+            xiaomiFocusLegacyNote = XiaomiFocusIsland.isCompatibleDevice(),
             liveSessionCount = PushRuntime.liveSessionCount(context),
             scheduledCount = PushRuntime.scheduledCount(context),
         )

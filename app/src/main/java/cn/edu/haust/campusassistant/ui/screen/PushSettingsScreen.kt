@@ -233,7 +233,7 @@ fun PushSettingsScreen(
                 return@launch
             }
             cn.edu.haust.campusassistant.CoursePushRuntime.startPreview(context)
-            onToast("实时活动测试已启动")
+            onToast("实况预览已启动（前 20 秒课前倒计时，后 40 秒上课进度条）")
         }
     }
 
@@ -523,6 +523,36 @@ fun PushSettingsScreen(
                     enabled = liveEnabled && prefs.duringClassLive,
                     onChange = { scope.launch { patch(prefs.copy(breakLive = it)) } },
                 )
+                // PushSettingsView.tsx:521-545：API36 实时更新权限入口 + 旧款小米焦点通知说明。
+                if (status.supportsPromotedCapsule) {
+                    PushDivider(dark)
+                    PushLinkRow(
+                        title = "超级岛 / 实时更新权限",
+                        description = if (status.liveUpdatesAllowed) {
+                            "已开启，课程倒计时与上课进度可直接上岛显示"
+                        } else {
+                            "未开启时将退化为普通通知，点此去系统设置开启「实时更新 / 焦点通知」"
+                        },
+                        value = if (status.liveUpdatesAllowed) "已开启" else "去开启",
+                        enabled = liveEnabled,
+                        onClick = { PushRuntime.openNotificationSettings(context) },
+                    )
+                }
+                if (status.xiaomiFocusLegacyNote) {
+                    PushDivider(dark)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text("小米低版本焦点通知说明", color = ink.copy(alpha = if (liveEnabled) 1f else 0.45f), fontSize = 15.2.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "当前为 Android 15 及以下，小米私有焦点通知需企业白名单；已附带兼容参数并自动降级为常驻进度通知",
+                            color = grey.copy(alpha = if (liveEnabled) 1f else 0.45f),
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.sp,
+                        )
+                    }
+                }
             }
 
             // ── 分组 4：明日课程 ────────────────────────────────────────
@@ -891,6 +921,41 @@ private fun PushDivider(dark: Boolean) {
             .height(0.6.dp)
             .background(if (dark) CCDarkColor.Hairline else CCColor.Hairline),
     )
+}
+
+@Composable
+private fun PushLinkRow(
+    title: String,
+    description: String,
+    value: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val dark = LocalIsDark.current
+    val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
+    val faint = if (dark) CCDarkColor.Faint else CCColor.Faint
+    val haptics = LocalHaptics.current
+    val alpha = if (enabled) 1f else 0.45f
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) {
+                haptics.light()
+                onClick()
+            }
+            .padding(horizontal = 16.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = ink.copy(alpha = alpha), fontSize = 15.2.sp, fontWeight = FontWeight.Medium)
+            Text(description, color = grey.copy(alpha = alpha), fontSize = 12.5.sp, lineHeight = 17.sp)
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(value, color = grey.copy(alpha = alpha), fontSize = 13.5.sp)
+        Spacer(Modifier.width(4.dp))
+        Icon(CCIcons.Arrow, contentDescription = null, tint = faint.copy(alpha = alpha), modifier = Modifier.size(15.dp))
+    }
 }
 
 @Composable
