@@ -1,7 +1,5 @@
 package cn.edu.haust.campusassistant.core.design.component
 
-import android.os.SystemClock
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -29,7 +27,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,7 +59,6 @@ import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
 import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
@@ -161,8 +157,7 @@ fun CCGlassButton(
         animationSpec = if (animateGlass) spring(dampingRatio = 0.6f, stiffness = 256f) else tween(0),
         label = "glass-button-press",
     )
-    val glow = remember { Animatable(0f) }
-    var pressStartedAt by remember { mutableLongStateOf(0L) }
+    val glow = rememberGlassPressGlow(pressedOrHeld, animateGlass)
     var pressPoint by remember { mutableStateOf(Offset.Unspecified) }
     // 参考 LIGHT：亮斑固定在按下落点，不跟随拖动。图标钮无 pointerInput 也由交互事件拿到落点。
     LaunchedEffect(interaction) {
@@ -172,28 +167,6 @@ fun CCGlassButton(
             }
         }
     }
-    val showGlow = animateGlass && (pressed || (enablePull && pull.holding))
-    LaunchedEffect(showGlow, animateGlass) {
-        if (!animateGlass) {
-            glow.snapTo(0f)
-            pressStartedAt = 0L
-            return@LaunchedEffect
-        }
-        if (showGlow) {
-            if (pressStartedAt == 0L) pressStartedAt = SystemClock.uptimeMillis()
-            glow.animateTo(1f, tween(105))
-        } else {
-            // 参考 GLOW.hold = 0.2s：短点也要亮够 200ms 再以约 420ms 淡出。
-            if (pressStartedAt != 0L) {
-                val held = SystemClock.uptimeMillis() - pressStartedAt
-                val remain = (200L - held).coerceAtLeast(0L)
-                if (remain > 0L) delay(remain)
-                pressStartedAt = 0L
-            }
-            glow.animateTo(0f, tween(420))
-        }
-    }
-
     // 帧循环：按住跟手 → 松手回弹。只在 pulling 期间运行，静止时零开销。
     LaunchedEffect(pull.pulling, enablePull) {
         if (!enablePull) {

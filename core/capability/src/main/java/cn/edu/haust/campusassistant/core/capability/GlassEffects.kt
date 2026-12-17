@@ -106,7 +106,8 @@ object GlassEffects {
 
             float topFactor = clamp(1.0 - (fragCoord.y / max(1.0, iResolution.y)) * 1.85, 0.0, 1.0);
             float rimBoost = rim * (isDark > 0.5 ? 0.12 : 0.22) * (0.35 + 0.65 * topFactor);
-            color.rgb = clamp(color.rgb + half3(rimBoost), half3(0.0), half3(1.0));
+            // The backdrop is premultiplied. Transparent pixels must stay transparent at the rim.
+            color.rgb = min(color.rgb + half3(rimBoost) * color.a, half3(color.a));
             return color;
         }
     """

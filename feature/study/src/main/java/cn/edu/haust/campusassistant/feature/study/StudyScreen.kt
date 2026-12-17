@@ -525,13 +525,20 @@ fun ScheduleTabContent(
         )
     }
     fun dateFor(day: Int): LocalDate = anchorMonday.plusDays((day - 1).toLong())
-    fun dateLabel(day: Int): String = "%d/%d".format(dateFor(day).monthValue, dateFor(day).dayOfMonth)
-    fun dateFull(day: Int): String = "%d 月 %d 日".format(dateFor(day).monthValue, dateFor(day).dayOfMonth)
+    fun dateLabel(day: Int): String =
+        if (officialWeek == null) "" else "%d/%d".format(dateFor(day).monthValue, dateFor(day).dayOfMonth)
+    fun dateFull(day: Int): String =
+        if (officialWeek == null) "日期待同步" else "%d 月 %d 日".format(dateFor(day).monthValue, dateFor(day).dayOfMonth)
 
+    val showWeekSelection = !state.courses.hasTable || officialWeek != null || weekTouched
     val isCurrentWeek = officialWeek != null && selectedWeek == officialWeek
     val isToday = { d: Int -> isCurrentWeek && d == todayWd }
-    LaunchedEffect(selectedWeek, officialWeek, selectedDay, userPrefs.weekAnchorMonday) {
-        onSubtitleChange("${dateLabel(1)} – ${dateLabel(7)}" + if (isCurrentWeek) " · 本周" else "")
+    LaunchedEffect(selectedWeek, officialWeek, selectedDay, userPrefs.weekAnchorMonday, showWeekSelection) {
+        onSubtitleChange(when {
+            officialWeek == null && !weekTouched -> "教学周待同步"
+            officialWeek == null -> "第 $selectedWeek 周 · 历史周浏览"
+            else -> "${dateLabel(1)} – ${dateLabel(7)}" + if (isCurrentWeek) " · 本周" else ""
+        })
     }
 
     val weekSessions = remember(state.courses, selectedWeek, today) {
@@ -574,7 +581,7 @@ fun ScheduleTabContent(
     fun selectWeek(target: Int) {
         val w = target.coerceIn(1, 20)
         weeksOpen = false
-        if (w == selectedWeek) return
+        if (w == selectedWeek && showWeekSelection) return
         weekTouched = true
         daySlideDir = 0
         selectedWeek = w
@@ -648,7 +655,7 @@ fun ScheduleTabContent(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     Text(
-                                        text = "第 $selectedWeek 周",
+                                        text = if (showWeekSelection) "第 $selectedWeek 周" else "选择周次",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp,
                                         color = ink,
@@ -673,7 +680,7 @@ fun ScheduleTabContent(
                                         targetScale = CCMotion.CONTROL_PRESS_SCALE,
                                     ) {
                                         haptics.light()
-                                        selectWeek(selectedWeek + 1)
+                                        selectWeek(if (showWeekSelection) selectedWeek + 1 else 1)
                                     },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -800,7 +807,7 @@ fun ScheduleTabContent(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
                                     rowWeeks.forEach { w ->
-                                        val active = w == selectedWeek
+                                        val active = showWeekSelection && w == selectedWeek
                                         val isCur = w == currentWeek
                                         val cellBg by animateColorAsState(
                                             targetValue = if (active) CCThemeColor.irisTint else CCThemeColor.chip,
@@ -861,6 +868,20 @@ fun ScheduleTabContent(
                     onAction = if (state.eamsAuthRequired) onLogin else onRefresh,
                 )
             }
+        }
+
+        if (!showWeekSelection) {
+            item {
+                ScheduleEmptyCard(
+                    title = "当前教学周待同步",
+                    sub = "刷新教务课表，或选择一个教学周查看已同步的课程。",
+                    actionLabel = "刷新课表",
+                    onAction = onRefresh,
+                    ink = ink,
+                    grey = grey,
+                )
+            }
+            return@LazyColumn
         }
 
         // ── 日视图（`Schedule.tsx:318-399`）──────────────────────────────

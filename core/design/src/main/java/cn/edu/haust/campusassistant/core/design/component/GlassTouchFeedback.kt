@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -50,28 +51,7 @@ fun Modifier.ccGlassTouchFeedback(
 
     var pressPoint by remember { mutableStateOf(Offset.Unspecified) }
     var pressed by remember { mutableStateOf(false) }
-    var pressStartedAt by remember { mutableLongStateOf(0L) }
-    val glow = remember { Animatable(0f) }
-
-    LaunchedEffect(pressed, enabled, reduced) {
-        if (!enabled || reduced) {
-            glow.snapTo(0f)
-            pressStartedAt = 0L
-            return@LaunchedEffect
-        }
-        if (pressed) {
-            if (pressStartedAt == 0L) pressStartedAt = SystemClock.uptimeMillis()
-            glow.animateTo(1f, tween(105))
-        } else {
-            if (pressStartedAt != 0L) {
-                val held = SystemClock.uptimeMillis() - pressStartedAt
-                val remain = (200L - held).coerceAtLeast(0L)
-                if (remain > 0L) delay(remain)
-                pressStartedAt = 0L
-            }
-            glow.animateTo(0f, tween(420))
-        }
-    }
+    val glow = rememberGlassPressGlow(pressed, enabled && !reduced)
 
     val feedbackModifier = if (!enabled || reduced) {
         Modifier
@@ -85,7 +65,6 @@ fun Modifier.ccGlassTouchFeedback(
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        pressPoint = change.position
                         if (!change.pressed) break
                     }
                 } finally {
@@ -104,4 +83,29 @@ fun Modifier.ccGlassTouchFeedback(
             pressPosition = { pressPoint },
             pressAmount = { if (enabled && !reduced) glow.value else 0f },
         )
+}
+
+@Composable
+internal fun rememberGlassPressGlow(pressed: Boolean, enabled: Boolean): State<Float> {
+    val glow = remember { Animatable(0f) }
+    var startedAt by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(pressed, enabled) {
+        if (!enabled) {
+            glow.snapTo(0f)
+            startedAt = 0L
+        } else if (pressed) {
+            startedAt = SystemClock.uptimeMillis()
+            glow.animateTo(1f, tween(105))
+        } else if (startedAt != 0L) {
+            // A quick release can interrupt the rise. Finish it before the reference hold elapses.
+            val elapsed = SystemClock.uptimeMillis() - startedAt
+            val remainingRise = (105L - elapsed).coerceAtLeast(0L)
+            if (remainingRise > 0) glow.animateTo(1f, tween(remainingRise.toInt()))
+            val remainingHold = (startedAt + 200L - SystemClock.uptimeMillis()).coerceAtLeast(0L)
+            if (remainingHold > 0) delay(remainingHold)
+            glow.animateTo(0f, tween(420))
+            startedAt = 0L
+        }
+    }
+    return glow.asState()
 }

@@ -694,8 +694,8 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
             var userPrefs by remember {
                 mutableStateOf(
                     UserPreferences(
-                        weekAnchorWeek = if (mode == "schedule-empty") 0 else week,
-                        weekAnchorMonday = if (mode == "schedule-empty") "" else "2026-12-14",
+                        weekAnchorWeek = if (mode in setOf("schedule-empty", "schedule-unknown-week")) 0 else week,
+                        weekAnchorMonday = if (mode in setOf("schedule-empty", "schedule-unknown-week")) "" else "2026-12-14",
                         scheduleWeekendPref = if (mode == "schedule-weekends") "7" else "auto",
                         scheduleViewMode = viewMode,
                     ),
