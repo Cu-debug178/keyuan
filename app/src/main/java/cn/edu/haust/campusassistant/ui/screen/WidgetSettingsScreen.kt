@@ -213,9 +213,8 @@ private fun WidgetPreview(
                 }
             }
             AcademicWidgetKind.WEEK -> {
-                // 上游预览列数只看 showWeekend；有周末课时小组件实际渲染 7 列，这里保持一致。
-                val hasWeekendCourses = schedule?.courses?.any { it.weekday >= 6 } == true
-                val days = if (appearance.showWeekend || hasWeekendCourses) 7 else 5
+                // 上游 WidgetSettingsView.tsx:272：预览列数严格只看 showWeekend。
+                val days = if (appearance.showWeekend) 7 else 5
                 WidgetPreviewLine("${meta}课表",
                     "周一至${if (days == 7) "周日" else "周五"} · ${schedule?.courses?.size ?: 0} 门", ink, accent)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
