@@ -226,6 +226,45 @@ class NoticeRepositoryTest {
     }
 
     @Test
+    fun `successful WebVPN jwc list becomes preferred route for next refresh`() = runBlocking {
+        val store = MemoryNoticeStore()
+        val requestedUrls = mutableListOf<String>()
+        var directAttempts = 0
+        var vpnAttempts = 0
+        val client = CampusHttpClient.forTests(
+            builder = OkHttpClient.Builder().addInterceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                if (url == NoticeParser.JWC_LIST_DIRECT) {
+                    requestedUrls += url
+                    directAttempts++
+                    htmlResp(req, 500, "down")
+                } else if (url == NoticeParser.JWC_LIST_VPN) {
+                    requestedUrls += url
+                    vpnAttempts++
+                    htmlResp(req, 200, """<html><body><ul><li><a href="/info/1024/5678.htm">教务通知</a><span>2026-12-16</span></li></ul></body></html>""")
+                } else if (url.contains("portal-api")) {
+                    jsonResp(req, 200, """{"data":{"allContents":[]}}""")
+                } else {
+                    htmlResp(req, 200, """<html><body></body></html>""")
+                }
+            },
+        )
+        val repo = NoticeRepository(client, store)
+        repo.refreshAll(emptyList())
+        assertTrue(repo.state.value.items.any { it.key == "jwc:1024_5678" })
+        assertEquals(1, directAttempts)
+        assertEquals(1, vpnAttempts)
+        // 第二次刷新应优先 WebVPN，直接路由不应再被先请求。
+        directAttempts = 0
+        vpnAttempts = 0
+        repo.refreshAll(emptyList())
+        assertEquals(0, directAttempts)
+        assertEquals(1, vpnAttempts)
+        assertTrue(requestedUrls.size >= 2)
+    }
+
+    @Test
     fun `loadBodyDetailed falls back to WebVPN detects CAS login and caches validated articles only`() = runBlocking {
         val store = MemoryNoticeStore()
         val seenHosts = mutableListOf<String>()

@@ -86,6 +86,25 @@ class NoticeRepository(
 ) {
     private val refreshes = RefreshQueue()
     private val _state = MutableStateFlow(NoticesUiState())
+
+    // api.ts:928-970：通知路由偏好 10 分钟内有效；成功读取后记 direct/webvpn，
+    // 下次先走偏好路由，初测无结果时才走另一条。
+    private var preferredNoticeRoute: String? = null
+    private var preferredNoticeRouteAt: Long = 0L
+
+    private fun currentNoticeRoute(now: Long = System.currentTimeMillis()): String? {
+        val kind = preferredNoticeRoute ?: return null
+        if (now - preferredNoticeRouteAt > NOTICE_ROUTE_TTL_MS) {
+            preferredNoticeRoute = null
+            return null
+        }
+        return kind
+    }
+
+    private fun recordNoticeRoute(kind: String, now: Long = System.currentTimeMillis()) {
+        preferredNoticeRoute = kind
+        preferredNoticeRouteAt = now
+    }
     val state: StateFlow<NoticesUiState> = _state.asStateFlow()
 
     /** 清除本地通知缓存（「缓存管理」用；保留订阅学院偏好）。 */
@@ -342,6 +361,8 @@ class NoticeRepository(
                 )
                 // 只有身份核对通过才允许落缓存（N-04）
                 store.saveBody(finalBody.toEntity(item))
+                // api.ts:1168：非学院公共页正文成功也记录路由偏好（direct/webvpn 10 分钟）。
+                if (!publicCollege) recordNoticeRoute(if (viaVpn) "webvpn" else "direct")
                 return@withContext NoticeBodyResult.Success(finalBody)
             }
             parseHit = parseHit ?: NoticeBodyResult.Failure("parse", "未能识别正文。可打开原文查看。", sourceUrl = target, pageType = body.pageType)
@@ -425,6 +446,8 @@ class NoticeRepository(
     companion object {
         /** `api.ts:119` 的 `MAX_NOTICE_IMAGE_BASE64_LEN = 5_600_000`（≈4.2MB 二进制）。 */
         const val MAX_NOTICE_IMAGE_BYTES = 4_200_000
+        /** `api.ts:928` 的通知路由偏好有效期 10 分钟。 */
+        const val NOTICE_ROUTE_TTL_MS = 10 * 60_000L
     }
 
     private fun isAuthResponse(resp: CampusHttpResponse): Boolean {
@@ -490,7 +513,12 @@ class NoticeRepository(
         val maxPages = if (hasCache) 1 else 3
         var authRequired = false
 
-        for (entry in listOf(NoticeParser.JWC_LIST_DIRECT, NoticeParser.JWC_LIST_VPN)) {
+        val routes = if (currentNoticeRoute() == "webvpn") {
+            listOf(NoticeParser.JWC_LIST_VPN to "webvpn", NoticeParser.JWC_LIST_DIRECT to "direct")
+        } else {
+            listOf(NoticeParser.JWC_LIST_DIRECT to "direct", NoticeParser.JWC_LIST_VPN to "webvpn")
+        }
+        for ((entry, routeKind) in routes) {
             val pages = mutableListOf<List<NoticeItem>>()
             var nextUrl = entry
             for (pageNo in 1..maxPages) {
@@ -513,6 +541,8 @@ class NoticeRepository(
                 nextUrl = nxt
             }
             if (pages.isNotEmpty()) {
+                // api.ts:1071-1073：命中路由后记录偏好（10 分钟）；下次先走该路由。
+                recordNoticeRoute(routeKind)
                 val plan = NoticeParser.collectIncrementalPages(pages, existingKeys, maxPages)
                 return SourceFetchResult(ok = true, items = plan.newItems, authRequired = false)
             }
