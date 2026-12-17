@@ -1361,10 +1361,9 @@ private fun AboutSubPage(
     val dark = LocalIsDark.current
     val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
-    val currentWeek = remember(prefs.weekAnchorWeek, prefs.weekAnchorMonday) {
-        BellSchedule.computeCurrentWeek(prefs.weekAnchorWeek, prefs.weekAnchorMonday, LocalDate.now())
+    val week = remember(prefs.weekAnchorWeek, prefs.weekAnchorMonday) {
+        BellSchedule.resolveCurrentWeekOrNull(prefs.weekAnchorWeek, prefs.weekAnchorMonday, LocalDate.now()) ?: 0
     }
-    val week = if (prefs.weekAnchorWeek > 0) currentWeek else 1
     val credits = listOf(
         Triple("Kotlin + Jetpack Compose", "原生 Android 界面与状态架构", CCIcons.Grid to CCIosIconTone.Blue.iconTint(dark)),
         Triple("MapLibre + Material 3", "原生 3D 校园地图与系统组件", CCIcons.Bolt to CCIosIconTone.Teal.iconTint(dark)),
@@ -1546,7 +1545,7 @@ private fun AboutSubPage(
                 CCSettingDivider()
                 CCSettingRow(
                     title = "当前学期与教学周",
-                    description = "第 $week 教学周" + if (term.isNotBlank()) " · $term" else "",
+                    description = (if (week > 0) "第 $week 教学周" else "教学周未同步") + if (term.isNotBlank()) " · $term" else "",
                 )
             }
 

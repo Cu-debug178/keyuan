@@ -8,6 +8,7 @@ import org.jsoup.nodes.Element
 data class EamsPageInfo(
     val ids: String,
     val semesterId: String,
+    val currentWeek: Int = 0,
 )
 
 data class EamsCourseParseResult(
@@ -55,8 +56,33 @@ object EamsParser {
     fun isLoginUrl(url: String): Boolean {
         val parsed = url.toHttpUrlOrNull() ?: return false
         return parsed.host in setOf("cas.haust.edu.cn", "cas-haust-edu-cn-s.haust.edu.cn", "vpn.haust.edu.cn", "webvpn.haust.edu.cn") ||
-            (parsed.host == "jwgl-haust-edu-cn-s.haust.edu.cn" &&
+            (parsed.host in setOf("jwgl-haust-edu-cn-s.haust.edu.cn", "jwgl.haust.edu.cn") &&
                 parsed.encodedPath.trimEnd('/').substringAfterLast('/').contains("login", ignoreCase = true))
+    }
+
+    internal fun extractCurrentWeek(
+        doc: org.jsoup.nodes.Document,
+        rawHtml: String,
+        bodyText: String = norm(doc.body()?.text()),
+    ): Int {
+        val textPatterns = listOf(
+            Regex("""第\s*(\d{1,2})\s*教学周"""),
+            Regex("""(?:当前|本周|当前学期)[为是：:\s]*第\s*(\d{1,2})\s*周"""),
+            Regex("""教学周[：:\s]*第?\s*(\d{1,2})\s*周?"""),
+        )
+        for (re in textPatterns) {
+            val w = re.find(bodyText)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (w != null && w in 1..30) return w
+        }
+        for (el in doc.select("[id*=week i],[class*=week i],[data-week]")) {
+            val candidate = el.attr("data-week").ifBlank { el.text() }
+            val w = Regex("""(\d{1,2})""").find(candidate)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            if (w != null && w in 1..30) return w
+        }
+        val scriptWeek = Regex("""(?:currentWeek|curWeek|weekIndex)\s*[:=]\s*['"]?(\d{1,2})['"]?""")
+            .find(rawHtml)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (scriptWeek != null && scriptWeek in 1..30) return scriptWeek
+        return 0
     }
 
     fun extractPageInfo(html: String, cookieHeader: String = "", setCookie: String = ""): EamsPageInfo {
@@ -72,7 +98,7 @@ object EamsParser {
             doc.selectFirst("select[name=project.id] option[selected]")?.attr("value").orEmpty().trim()
                 .takeIf { it.all(Char::isDigit) }.orEmpty()
         }
-        return EamsPageInfo(ids = ids, semesterId = semester)
+        return EamsPageInfo(ids = ids, semesterId = semester, currentWeek = extractCurrentWeek(doc, html))
     }
 
     private fun expandedRows(table: Element): List<List<String>> {
@@ -193,7 +219,7 @@ object EamsParser {
         val bodyText = norm(doc.body()?.text())
         val loginRequired = LOGIN_TEXT_RE.containsMatchIn(bodyText) || doc.selectFirst("input[type=password]") != null
         val term = TERM_RE.find(bodyText)?.value?.replace(Regex("\\s+"), "").orEmpty()
-        val currentWeek = Regex("第\\s*(\\d{1,2})\\s*教学周").find(bodyText)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val currentWeek = extractCurrentWeek(doc, html, bodyText)
 
         val tables = doc.select("table")
         val theoryTb = tables.firstOrNull { tb ->

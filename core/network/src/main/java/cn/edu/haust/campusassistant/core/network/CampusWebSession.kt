@@ -20,7 +20,7 @@ object CampusWebSession {
     enum class Realm(val profile: String, val hosts: List<String>) {
         SCHOOL("campus-web-school", listOf(
             "haust.edu.cn", "vpn.haust.edu.cn", "webvpn.haust.edu.cn", "cas.haust.edu.cn",
-            "cas-haust-edu-cn-s.haust.edu.cn", "jwgl-haust-edu-cn-s.haust.edu.cn",
+            "cas-haust-edu-cn-s.haust.edu.cn", "jwgl.haust.edu.cn", "jwgl-haust-edu-cn-s.haust.edu.cn",
             "www-haust-edu-cn-s.haust.edu.cn", "portal.haust.edu.cn", "portal-haust-edu-cn-s.haust.edu.cn",
             "i-haust-edu-cn-s.haust.edu.cn", "jwc-haust-edu-cn-s.haust.edu.cn", "idle-classroom.haust.edu.cn",
             "cwpay.haust.edu.cn",
@@ -54,7 +54,11 @@ object CampusWebSession {
         }
         settings.allowFileAccess = false
         settings.allowContentAccess = false
-        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        settings.mixedContentMode = if (allowLoginCompatibility) {
+            android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        } else {
+            android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
         settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(view, allowLoginCompatibility)
@@ -127,6 +131,7 @@ object CampusWebSession {
             if (realm == Realm.SCHOOL) {
                 add("https://haust.edu.cn/")
                 add("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/")
+                add("https://jwgl.haust.edu.cn/eams/")
                 add("https://cas-haust-edu-cn-s.haust.edu.cn/cas/")
                 add("https://cas.haust.edu.cn/cas/")
                 add("https://cwpay.haust.edu.cn/xysf/")
@@ -177,7 +182,12 @@ object CampusWebSession {
         val default = CookieManager.getInstance()
         for (realm in realms) {
             if (isolated()) {
-                for (name in listOf(realm.profile, realm.profile + "-background", realm.profile + "-signin")) {
+                for (name in listOf(
+                    realm.profile,
+                    realm.profile + "-background",
+                    realm.profile + "-signin",
+                    realm.profile + "-verify-login",
+                )) {
                     ProfileStore.getInstance().getProfile(name)?.let { profile ->
                         removeAll(profile.cookieManager)
                         profile.webStorage.deleteAllData()
@@ -222,4 +232,6 @@ object CampusWebSession {
         }
         cookies.flush()
     }
+
+    fun cookieNamesSummary(header: String?): String = CampusAuthDiag.cookieNamesSummary(header)
 }

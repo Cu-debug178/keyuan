@@ -475,17 +475,16 @@ fun ScheduleTabContent(
         }
     }
     val todayWd = today.dayOfWeek.value
-    // S7：周上限 20（`Schedule.tsx:10`）；「回本周」只回当前周，不改锚点、不持久化。
-    val currentWeek = remember(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday, today) {
-        if (userPrefs.weekAnchorWeek > 0) {
-            BellSchedule.computeCurrentWeek(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday, today)
-        } else 1
+    // S7：周上限 20（`Schedule.tsx:10`）；「回本周」只回官方当前周，不编造第 1 周、不持久化。
+    val officialWeek = remember(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday, today) {
+        BellSchedule.resolveCurrentWeekOrNull(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday, today)
     }
-    var selectedWeek by remember { mutableIntStateOf(currentWeek) }
+    val currentWeek = officialWeek ?: 0
+    var selectedWeek by remember { mutableIntStateOf(officialWeek ?: 1) }
     var weekTouched by remember { mutableStateOf(false) }
-    LaunchedEffect(currentWeek) {
-        // 参考端 `App.tsx:1464`：仅在用户没手动选过周时跟随当前周
-        if (!weekTouched) selectedWeek = currentWeek
+    LaunchedEffect(officialWeek) {
+        // 参考端 `App.tsx:1464`：仅在用户没手动选过周时跟随官方当前周
+        if (!weekTouched && officialWeek != null) selectedWeek = officialWeek
     }
     var selectedDay by remember { mutableIntStateOf(todayWd) }
     var daySlideDir by remember { mutableIntStateOf(0) }
@@ -529,9 +528,9 @@ fun ScheduleTabContent(
     fun dateLabel(day: Int): String = "%d/%d".format(dateFor(day).monthValue, dateFor(day).dayOfMonth)
     fun dateFull(day: Int): String = "%d 月 %d 日".format(dateFor(day).monthValue, dateFor(day).dayOfMonth)
 
-    val isCurrentWeek = selectedWeek == currentWeek
+    val isCurrentWeek = officialWeek != null && selectedWeek == officialWeek
     val isToday = { d: Int -> isCurrentWeek && d == todayWd }
-    LaunchedEffect(selectedWeek, currentWeek, selectedDay, userPrefs.weekAnchorMonday) {
+    LaunchedEffect(selectedWeek, officialWeek, selectedDay, userPrefs.weekAnchorMonday) {
         onSubtitleChange("${dateLabel(1)} – ${dateLabel(7)}" + if (isCurrentWeek) " · 本周" else "")
     }
 
@@ -686,7 +685,7 @@ fun ScheduleTabContent(
                                 )
                             }
                         }
-                        if (!isCurrentWeek) {
+                        if (officialWeek != null && !isCurrentWeek) {
                             val pillShape = RoundedCornerShape(CCRadius.Full)
                             Box(
                                 modifier = Modifier
@@ -697,7 +696,7 @@ fun ScheduleTabContent(
                                         haptics.light()
                                         weeksOpen = false
                                         weekTouched = false
-                                        selectedWeek = currentWeek
+                                        selectedWeek = officialWeek
                                         daySlideDir = 0
                                         selectedDay = todayWd
                                     }
@@ -710,6 +709,14 @@ fun ScheduleTabContent(
                                     color = accent,
                                 )
                             }
+                        } else if (officialWeek == null && hasTable) {
+                            Text(
+                                text = "周次待同步",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = grey,
+                                modifier = Modifier.padding(horizontal = 6.dp),
+                            )
                         }
                         if (viewMode == "week") {
                             val weekendBg by animateColorAsState(

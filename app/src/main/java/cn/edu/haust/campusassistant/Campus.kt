@@ -216,6 +216,7 @@ class Campus : Application() {
             campusHttp, db, vault, prefs,
             loadEamsInBrowser = campusBrowser::fetchEamsTableHtml,
             readSchoolHome = campusBrowser::readSchoolHomeInfo,
+            verifySchoolSession = campusBrowser::verifySchoolSession,
             renewClassroomToken = { (casTokenAuth.fetchIdToken() as? CasTokenResult.Success)?.token },
         )
     }
@@ -278,8 +279,21 @@ class Campus : Application() {
 
     internal suspend fun acceptSchoolSession(incoming: CampusCookieJar, info: SchoolHomeInfo) = schoolLoginLock.withLock {
         // Confirm that the isolated login session can reach EAMS before replacing any saved account.
-        val eamsInfo = campusBrowser.readSchoolHomeInfo(incoming)
-            ?: error("教务会话尚未通过校验")
+        val verify = campusBrowser.verifySchoolSession(incoming)
+        if (!verify.verified) {
+            val failure = verify.failure ?: cn.edu.haust.campusassistant.core.network.SchoolVerifyFailure.UNKNOWN
+            cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(
+                stage = "accept_school_session",
+                url = if (verify.finalHost.isNotBlank()) "https://${verify.finalHost}${verify.finalPath}" else "",
+                outcome = "rejected",
+                reason = failure.name,
+            )
+            throw cn.edu.haust.campusassistant.core.network.SchoolSessionVerifyException(
+                failure = failure,
+                message = "教务会话尚未通过校验 (${failure.name})",
+            )
+        }
+        val eamsInfo = verify.info
         require(info.account.isBlank() || eamsInfo.account.isBlank() || info.account == eamsInfo.account)
         val verified = SchoolHomeInfo(
             studentName = eamsInfo.studentName.ifBlank { info.studentName },
@@ -306,6 +320,13 @@ class Campus : Application() {
             vault.write(Vault.KEY_CAMPUS_COOKIES, campusCookies.exportJson())
         }
         if (verified.account.isNotBlank()) vault.write(Vault.KEY_SCHOOL_SESSION_ACCOUNT, verified.account)
+        cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(
+            stage = "accept_school_session",
+            url = if (verify.finalHost.isNotBlank()) "https://${verify.finalHost}${verify.finalPath}" else CampusHiddenBrowser.EAMS_HOME,
+            cookieNames = campusCookies.cookiesForRealm(CampusWebSession.Realm.SCHOOL.hosts).map { it.name },
+            outcome = "persisted",
+            reason = "week=${verified.currentWeek}",
+        )
         study.updateSchoolIdentity(verified)
     }
 
@@ -328,6 +349,11 @@ class Campus : Application() {
         } catch (_: Exception) {
             CampusRelogin.UNAVAILABLE
         }
+        cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(
+            stage = "recover_campus",
+            url = target.startUrl,
+            outcome = result.name,
+        )
         when (result) {
             CampusRelogin.SUCCESS -> campusLogin.confirmed(realm, null, true)
             CampusRelogin.CHALLENGE, CampusRelogin.CREDENTIALS_REJECTED -> campusLogin.blockRecovery(realm)

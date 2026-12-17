@@ -42,4 +42,38 @@ class EamsSessionParityTest {
         assertEquals("开元校区", ClassroomParser.campusFor("", campuses))
         assertEquals("", ClassroomParser.campusFor("未知", campuses))
     }
+
+    @Test fun verifyTimeoutOrNetworkFailureDoesNotForceSchoolRelogin() {
+        val verified = StudyRepository.classifyEamsAuthOutcome(
+            cn.edu.haust.campusassistant.core.network.SchoolVerifyResult(verified = true),
+        )
+        assertFalse(verified.first)
+
+        val timeout = StudyRepository.classifyEamsAuthOutcome(
+            cn.edu.haust.campusassistant.core.network.SchoolVerifyResult(
+                verified = false,
+                failure = cn.edu.haust.campusassistant.core.network.SchoolVerifyFailure.TIMEOUT,
+            ),
+        )
+        assertFalse(timeout.first)
+
+        val network = StudyRepository.classifyEamsAuthOutcome(
+            cn.edu.haust.campusassistant.core.network.SchoolVerifyResult(
+                verified = false,
+                failure = cn.edu.haust.campusassistant.core.network.SchoolVerifyFailure.NETWORK,
+            ),
+        )
+        assertFalse(network.first)
+
+        val expired = StudyRepository.classifyEamsAuthOutcome(
+            cn.edu.haust.campusassistant.core.network.SchoolVerifyResult(
+                verified = false,
+                failure = cn.edu.haust.campusassistant.core.network.SchoolVerifyFailure.EXPIRED,
+            ),
+        )
+        assertTrue(expired.first)
+        assertTrue(StudyRepository.classifyEamsAuthOutcome(null).first)
+
+        assertTrue(EamsParser.requiresSchoolLogin(302, "https://jwgl.haust.edu.cn/eams/sso/login.action", ""))
+    }
 }

@@ -74,9 +74,9 @@ object PushCenter {
         val study = app?.study?.state?.value
         val table = study?.courses?.takeIf { it.courses.isNotEmpty() }
         val currentWeek = if (table != null) {
-            BellSchedule.computeCurrentWeek(anchorWeek, anchorMonday)
+            BellSchedule.resolveCurrentWeekOrNull(anchorWeek, anchorMonday) ?: 0
         } else {
-            1
+            0
         }
         val exams = study?.exams?.exams.orEmpty()
         val chaoxing = study?.chaoxing

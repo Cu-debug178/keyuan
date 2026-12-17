@@ -79,4 +79,29 @@ class CampusAuthPolicyTest {
         assertTrue(CampusAuthPolicy.inspectPage.contains("退出|个人信息|课表查询|考试安排|成绩查询|我的课程"))
         assertTrue(CampusAuthPolicy.inspectPage.contains("统一身份认证|用户登录|用户名|忘记密码|请先登录"))
     }
+
+    @Test fun twoHopCasTraceUrlsClassifyGatesLandingAndHomeAccurately() {
+        val gate1 = "https://cas.haust.edu.cn/cas/login?service=https://vpn.haust.edu.cn:443/passport/v1/auth/cas?sfDomain=xkp"
+        val gate2 = "https://cas-haust-edu-cn-s.haust.edu.cn/cas/login?service=https%3A%2F%2Fjwgl.haust.edu.cn%3A443%2Feams%2Fsso%2Flogin.action%3FtargetUrl%3DaHR0cHM6Ly9qd2ds"
+        val ssoHop = "https://jwgl.haust.edu.cn:443/eams/sso/login.action?ticket=ST-1&targetUrl=abc"
+        val landingVpn = "https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/loginExt.action"
+        val landingDirect = "https://jwgl.haust.edu.cn/eams/loginExt.action"
+
+        assertEquals("cas.haust.edu.cn", CampusAuthPolicy.passwordHost(gate1, false))
+        assertEquals("cas-haust-edu-cn-s.haust.edu.cn", CampusAuthPolicy.passwordHost(gate2, false))
+        assertFalse(CampusAuthPolicy.isSecondCasGate(gate1))
+        assertTrue(CampusAuthPolicy.isSecondCasGate(gate2))
+
+        assertTrue(CampusAuthPolicy.isEamsLanding(landingVpn))
+        assertTrue(CampusAuthPolicy.isEamsLanding(landingDirect))
+        assertFalse(CampusAuthPolicy.isEamsLanding(ssoHop))
+        assertFalse(CampusAuthPolicy.schoolHome(ssoHop))
+        assertFalse(CampusAuthPolicy.schoolHome(landingVpn))
+        assertTrue(CampusAuthPolicy.schoolHome("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/homeExt.action"))
+
+        // silentRelogin matches on "missing", so confirm passwordScript references 'missing' (never 'absent').
+        val script = CampusAuthPolicy.passwordScript("cas-haust-edu-cn-s.haust.edu.cn", "20240001", "pw")
+        assertTrue(script.contains("'missing'"))
+        assertFalse(script.contains("'absent'"))
+    }
 }

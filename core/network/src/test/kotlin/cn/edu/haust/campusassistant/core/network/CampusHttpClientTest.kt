@@ -172,4 +172,26 @@ class CampusHttpClientTest {
                 .contains("CASTGC"),
         )
     }
+
+    @Test
+    fun schoolRealmIncludesDirectJwglHostAndAuthDiagRedactsSensitiveValues() {
+        assertTrue("jwgl.haust.edu.cn" in CampusWebSession.Realm.SCHOOL.hosts)
+        assertTrue(CampusWebSession.allowsResource("https://jwgl.haust.edu.cn/eams/sso/login.action?ticket=secret-123", true, CampusWebSession.Realm.SCHOOL))
+
+        CampusAuthDiag.clearForTest()
+        val ev = CampusAuthDiag.record(
+            stage = "verify_school",
+            url = "https://jwgl.haust.edu.cn:443/eams/sso/login.action?ticket=ST-secret999&targetUrl=abc",
+            httpStatus = 302,
+            cookieHeader = "JSESSIONID=topsecretvalue123; semester.id=42; TGC=TGT-999",
+            outcome = "redirect",
+            reason = "account=20240001234 cookie=secret",
+        )
+        assertEquals("jwgl.haust.edu.cn", ev.host)
+        assertEquals("/eams/sso/login.action", ev.pathNoQuery)
+        assertEquals("count=3[JSESSIONID,TGC,semester.id]", ev.cookieSummary)
+        assertFalse(ev.formatLine().contains("topsecretvalue123"))
+        assertFalse(ev.formatLine().contains("ST-secret999"))
+        assertFalse(ev.formatLine().contains("20240001234"))
+    }
 }

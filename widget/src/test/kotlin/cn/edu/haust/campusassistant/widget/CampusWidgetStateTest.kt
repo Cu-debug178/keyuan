@@ -78,4 +78,35 @@ class CampusWidgetStateTest {
         )
         assertEquals("今日结束", ended.classTag)
     }
+
+    @Test
+    fun unknownWeekAnchorDoesNotDisplayFinishedWeek1Courses() {
+        val finishedJson = """
+            {"courses":[{
+              "no":"1","code":"CS100","name":"已结课导论","teacher":"李老师","weeks":"1-8周","category":"专业",
+              "slots":[{"weeks":"1-8周","weekday":1,"periods":[1,2],"room":"公教1-101"}]
+            }]}
+        """.trimIndent()
+        val unknown = CampusWidgetStateBuilder.build(
+            stationsJson = null,
+            coursesJson = finishedJson,
+            anchorWeek = 0,
+            anchorMondayIso = "",
+            today = LocalDate.of(2026, 12, 14),
+            now = LocalTime.of(8, 30),
+        )
+        assertEquals("周次待同步", unknown.classTag)
+        assertEquals("待同步当前教学周", unknown.classTitle)
+
+        val week9 = CampusWidgetStateBuilder.build(
+            stationsJson = null,
+            coursesJson = finishedJson,
+            anchorWeek = 9,
+            anchorMondayIso = "2026-12-14",
+            today = LocalDate.of(2026, 12, 14),
+            now = LocalTime.of(8, 30),
+        )
+        assertEquals("第 9 周", week9.classTag)
+        assertEquals("今天无课", week9.classTitle)
+    }
 }

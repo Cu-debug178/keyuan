@@ -112,7 +112,8 @@ object CampusWidgetStateBuilder {
             CourseTableData(courses = courses)
         }.getOrNull() ?: return Triple("课表", "课表缓存异常", "打开应用重新同步")
 
-        val week = BellSchedule.computeCurrentWeek(anchorWeek, anchorMondayIso, today)
+        val week = BellSchedule.resolveCurrentWeekOrNull(anchorWeek, anchorMondayIso, today)
+            ?: return Triple("周次待同步", "待同步当前教学周", "打开应用刷新教务课表")
         val todaySessions = BellSchedule.sessionsForWeek(table, week, today)
             .filter { it.weekday == today.dayOfWeek.value }
         if (todaySessions.isEmpty()) {

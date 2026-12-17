@@ -26,6 +26,7 @@ internal object CampusAuthPolicy {
     fun upgradeCampusHttp(url: String): String? = CampusDomainGuard.upgradeOfficialHttp(url)
 
     private val casHosts = setOf("cas.haust.edu.cn", "cas-haust-edu-cn-s.haust.edu.cn")
+    private val eamsHosts = setOf("jwgl-haust-edu-cn-s.haust.edu.cn", "jwgl.haust.edu.cn")
     private val schoolTransit = casHosts + setOf("vpn.haust.edu.cn", "webvpn.haust.edu.cn")
     private val authPath = Regex("/(?:login|verify|captcha|auth)(?:[/._]|$)", RegexOption.IGNORE_CASE)
     private val eamsLandingPath = Regex("/eams/(?:loginExt|.*login[^/]*\\.action)", RegexOption.IGNORE_CASE)
@@ -39,6 +40,13 @@ internal object CampusAuthPolicy {
         }
     }
 
+    fun isSecondCasGate(url: String): Boolean {
+        val parsed = url.toHttpUrlOrNull() ?: return false
+        return parsed.scheme == "https" &&
+            parsed.host == "cas-haust-edu-cn-s.haust.edu.cn" &&
+            parsed.encodedPath.trimEnd('/') == "/cas/login"
+    }
+
     fun schoolHome(url: String): Boolean {
         val u = url.toHttpUrlOrNull() ?: return false
         return u.scheme == "https" && u.host == "jwgl-haust-edu-cn-s.haust.edu.cn" &&
@@ -49,7 +57,8 @@ internal object CampusAuthPolicy {
 
     fun isEamsLanding(url: String): Boolean {
         val u = url.toHttpUrlOrNull() ?: return false
-        return u.scheme == "https" && u.host == "jwgl-haust-edu-cn-s.haust.edu.cn" &&
+        return u.scheme == "https" && u.host in eamsHosts &&
+            !u.encodedPath.contains("/sso/", ignoreCase = true) &&
             eamsLandingPath.containsMatchIn(u.encodedPath)
     }
 

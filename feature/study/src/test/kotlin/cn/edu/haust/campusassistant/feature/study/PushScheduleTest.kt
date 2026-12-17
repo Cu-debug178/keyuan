@@ -267,4 +267,32 @@ class PushScheduleTest {
         )
         assertEquals(sessions[1], quietAt1145[0])
     }
+
+    @Test
+    fun `unknown currentWeek never falls back to week 1 reminders or live sessions`() {
+        val now = ms(LocalDate.of(2026, 12, 14), 7, 0)
+        val finishedCourseTable = CourseTableData(
+            term = "2026-2027学年1学期",
+            courses = listOf(
+                CourseItem(
+                    no = "1",
+                    code = "CS100",
+                    name = "已结课导论",
+                    teacher = "李老师",
+                    weeks = "1-8周",
+                    slots = listOf(CourseSlot("1-8周", 1, listOf(1, 2), "A101")),
+                ),
+            ),
+            fetchedAt = 1L,
+        )
+        val prefs = PushPrefs(enabled = true, course = true, liveCourse = false, digest = true, exam = true, chaoxing = true)
+        val exam = ExamItem(name = "高等数学", date = "2026-12-16", time = "09:00")
+        val items = PushSchedule.build(finishedCourseTable, 0, listOf(exam), null, prefs, now)
+        assertTrue("未知周次时不应为 1-8 周已结课课程排上课提醒", items.none { it.channel == PushSchedule.CHANNEL_COURSE })
+        assertTrue("未知周次时早报标题不应编造第 1 周", items.filter { it.channel == PushSchedule.CHANNEL_DIGEST }.none { it.title.contains("第 1 周") })
+        assertTrue("未知周次仍应保留已知日期的考试提醒", items.any { it.channel == PushSchedule.CHANNEL_EXAM })
+
+        val livePrefs = PushPrefs(enabled = true, course = true, liveCourse = true)
+        assertTrue("未知周次时不应生成实况课表会话", PushSchedule.buildLiveSessions(finishedCourseTable, 0, livePrefs, now).isEmpty())
+    }
 }

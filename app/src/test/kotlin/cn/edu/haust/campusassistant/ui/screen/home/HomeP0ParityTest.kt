@@ -209,4 +209,62 @@ class HomeP0ParityTest {
         assertEquals(p.chargerKey, p.stationKey)
         assertNotNull(p.center)
     }
+
+    @Test
+    fun `home feed does not show finished 1-8w courses when current week anchor is missing or past week 8`() {
+        val study = cn.edu.haust.campusassistant.feature.study.StudyUiState(
+            courses = cn.edu.haust.campusassistant.feature.study.CourseTableData(
+                term = "2026-2027学年1学期",
+                courses = listOf(
+                    cn.edu.haust.campusassistant.feature.study.CourseItem(
+                        no = "1",
+                        code = "CS100",
+                        name = "已结课导论",
+                        teacher = "李老师",
+                        weeks = "1-8周",
+                        slots = listOf(
+                            cn.edu.haust.campusassistant.feature.study.CourseSlot(
+                                weeks = "1-8周",
+                                weekday = 1,
+                                periods = listOf(1, 2),
+                                room = "开元公教1-101",
+                            ),
+                        ),
+                    ),
+                ),
+                fetchedAt = 1L,
+            ),
+        )
+        val monday = java.time.LocalDate.of(2026, 12, 14)
+        val feed = Feed(devices = emptyList(), busy = false, timestamp = 1L)
+
+        val unknown = feed.home(
+            study = study,
+            prefs = cn.edu.haust.campusassistant.core.datastore.UserPreferences(weekAnchorWeek = 0, weekAnchorMonday = ""),
+            today = monday,
+            now = java.time.LocalTime.of(8, 30),
+        )
+        assertEquals(0, unknown.week)
+        assertTrue(unknown.classes.isEmpty())
+        assertNull(unknown.focus)
+
+        val week9 = feed.home(
+            study = study,
+            prefs = cn.edu.haust.campusassistant.core.datastore.UserPreferences(weekAnchorWeek = 9, weekAnchorMonday = "2026-12-14"),
+            today = monday,
+            now = java.time.LocalTime.of(8, 30),
+        )
+        assertEquals(9, week9.week)
+        assertTrue(week9.classes.isEmpty())
+
+        val week8 = feed.home(
+            study = study,
+            prefs = cn.edu.haust.campusassistant.core.datastore.UserPreferences(weekAnchorWeek = 8, weekAnchorMonday = "2026-12-14"),
+            today = monday,
+            now = java.time.LocalTime.of(8, 30),
+        )
+        assertEquals(8, week8.week)
+        assertEquals(1, week8.classes.size)
+        assertEquals("已结课导论", week8.classes.first().name)
+    }
 }

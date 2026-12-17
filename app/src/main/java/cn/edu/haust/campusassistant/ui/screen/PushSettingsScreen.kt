@@ -136,10 +136,10 @@ fun PushSettingsScreen(
         val now = System.currentTimeMillis()
         val table = studyState.courses.takeIf { it.courses.isNotEmpty() }
         val week = if (table != null) {
-            cn.edu.haust.campusassistant.feature.study.BellSchedule.computeCurrentWeek(
+            cn.edu.haust.campusassistant.feature.study.BellSchedule.resolveCurrentWeekOrNull(
                 prefsState.weekAnchorWeek, prefsState.weekAnchorMonday,
-            )
-        } else 1
+            ) ?: 0
+        } else 0
         val items = PushSchedule.build(table, week, studyState.exams.exams, studyState.chaoxing, currentPrefs, now)
         val live = PushSchedule.buildLiveSessions(table, week, currentPrefs, now)
         val next = PushSchedule.earliest(items, live, currentPrefs, now)

@@ -335,4 +335,23 @@ class ScheduleTest {
         assertEquals(14, BellSchedule.computeCurrentWeek(13, "2026-11-23", thursday))
         assertEquals(mondayEarly, BellSchedule.mondayForWeek(13, "2026-11-23", 14, mondayEarly))
     }
+
+    @Test
+    fun resolveCurrentWeekOrNullReturnsNullWithoutAnchorAndParsesMultiSourceHtml() {
+        val today = LocalDate.of(2026, 12, 14)
+        assertEquals(null, BellSchedule.resolveCurrentWeekOrNull(0, "", today))
+        assertEquals(null, BellSchedule.resolveCurrentWeekOrNull(-1, "2026-12-14", today))
+        assertEquals(null, BellSchedule.resolveCurrentWeekOrNull(12, "", today))
+        assertEquals(null, BellSchedule.resolveCurrentWeekOrNull(12, "invalid", today))
+        assertEquals(16, BellSchedule.resolveCurrentWeekOrNull(16, "2026-12-14", today))
+
+        val domWeekHtml = """<html><body><div class="week-info" data-week="17">2026-2027学年 1 学期</div></body></html>"""
+        assertEquals(17, EamsParser.extractPageInfo(domWeekHtml).currentWeek)
+
+        val scriptWeekHtml = """<html><body><script>var currentWeek = 15;</script></body></html>"""
+        assertEquals(15, EamsParser.extractPageInfo(scriptWeekHtml).currentWeek)
+
+        val prefixWeekHtml = """<html><body><div>本周为第 14 周</div></body></html>"""
+        assertEquals(14, EamsParser.extractPageInfo(prefixWeekHtml).currentWeek)
+    }
 }

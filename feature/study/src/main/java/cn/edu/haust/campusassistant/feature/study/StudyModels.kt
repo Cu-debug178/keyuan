@@ -207,15 +207,20 @@ object BellSchedule {
     fun mondayOf(date: LocalDate = LocalDate.now()): LocalDate =
         date.with(DayOfWeek.MONDAY)
 
+    /** 解析已知锚点对应的当前教学周（1..20）；未同步有效锚点时返回 null（绝不静默回退到第 1 周）。 */
+    fun resolveCurrentWeekOrNull(
+        anchorWeek: Int,
+        anchorMondayIso: String,
+        today: LocalDate = LocalDate.now(),
+    ): Int? {
+        if (anchorWeek !in 1..30 || anchorMondayIso.isBlank()) return null
+        val base = runCatching { LocalDate.parse(anchorMondayIso) }.getOrNull() ?: return null
+        val diffWeeks = ChronoUnit.WEEKS.between(base, mondayOf(today)).toInt()
+        return (anchorWeek + diffWeeks).coerceIn(1, 20)
+    }
+
     fun computeCurrentWeek(anchorWeek: Int, anchorMondayIso: String, today: LocalDate = LocalDate.now()): Int {
-        if (anchorWeek > 0 && anchorMondayIso.isNotBlank()) {
-            val base = runCatching { LocalDate.parse(anchorMondayIso) }.getOrNull()
-            if (base != null) {
-                val diffWeeks = ChronoUnit.WEEKS.between(base, mondayOf(today)).toInt()
-                return (anchorWeek + diffWeeks).coerceIn(1, 20)
-            }
-        }
-        return 1
+        return resolveCurrentWeekOrNull(anchorWeek, anchorMondayIso, today) ?: 1
     }
 
     /** 根据锚点周次与周一日期推导任意教学周（`targetWeek`）的周一日期。 */

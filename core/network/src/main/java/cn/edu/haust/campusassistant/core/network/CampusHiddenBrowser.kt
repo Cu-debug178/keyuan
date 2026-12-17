@@ -28,6 +28,29 @@ import kotlin.coroutines.resume
 
 data class SchoolHomeInfo(val studentName: String = "", val currentWeek: Int = 0, val account: String = "")
 
+enum class SchoolVerifyFailure {
+    EXPIRED,
+    TIMEOUT,
+    NETWORK,
+    LANDING_STUCK,
+    UNKNOWN,
+}
+
+data class SchoolVerifyResult(
+    val verified: Boolean,
+    val info: SchoolHomeInfo = SchoolHomeInfo(),
+    val failure: SchoolVerifyFailure? = null,
+    val stage: String = "",
+    val finalHost: String = "",
+    val finalPath: String = "",
+    val detail: String = "",
+)
+
+class SchoolSessionVerifyException(
+    val failure: SchoolVerifyFailure,
+    message: String,
+) : IllegalStateException(message)
+
 data class CampusPageHtml(val url: String, val html: String)
 
 sealed interface CampusCardPage {
@@ -86,18 +109,157 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         true
     }
 
-    suspend fun readSchoolHomeInfo(sessionCookies: CampusCookieJar = jar): SchoolHomeInfo? =
+    suspend fun verifySchoolSession(sessionCookies: CampusCookieJar = jar): SchoolVerifyResult =
         browser(SCHOOL, sessionCookies) {
-            val url = load(EAMS_HOME, 10_000L)
-            if (url.toHttpUrlOrNull()?.host != EAMS_HOST || isSchoolLogin(url)) return@browser null
-            val info = await(3_000L, 250L) {
-                decodeSchoolHomeInfo(evaluate(INFO_JS)).takeIf {
-                    it.account.isNotBlank() || it.studentName.isNotBlank() || it.currentWeek > 0
+            if (sessionCookies !== jar) {
+                CampusWebSession.clearCookies(cookies, SCHOOL)
+            }
+            var landed = try {
+                load(EAMS_HOME, 15_000L)
+            } catch (err: IOException) {
+                val failure = if (err.message?.contains("超时") == true) SchoolVerifyFailure.TIMEOUT else SchoolVerifyFailure.NETWORK
+                val current = web.url.orEmpty()
+                val (h, p) = CampusAuthDiag.sanitizeUrl(current)
+                CampusAuthDiag.record("verify_school_load", current, outcome = "fail", reason = failure.name)
+                return@browser SchoolVerifyResult(
+                    verified = false,
+                    failure = failure,
+                    stage = "load_home",
+                    finalHost = h,
+                    finalPath = p,
+                    detail = err.message.orEmpty(),
+                )
+            }
+
+            if (isEamsLanding(landed)) {
+                CampusAuthDiag.record("verify_school_landing", landed, outcome = "click_landing")
+                evaluate(LANDING_CLICK_JS)
+                delay(1_500L)
+                landed = try {
+                    load(EAMS_HOME, 15_000L)
+                } catch (err: IOException) {
+                    val failure = if (err.message?.contains("超时") == true) SchoolVerifyFailure.TIMEOUT else SchoolVerifyFailure.NETWORK
+                    val current = web.url.orEmpty().ifBlank { landed }
+                    val (h, p) = CampusAuthDiag.sanitizeUrl(current)
+                    CampusAuthDiag.record("verify_school_reload", current, outcome = "fail", reason = failure.name)
+                    return@browser SchoolVerifyResult(
+                        verified = false,
+                        failure = failure,
+                        stage = "reload_after_landing",
+                        finalHost = h,
+                        finalPath = p,
+                        detail = err.message.orEmpty(),
+                    )
+                }
+            }
+
+            val (landedHost, landedPath) = CampusAuthDiag.sanitizeUrl(landed)
+            if (isEamsLanding(landed)) {
+                CampusAuthDiag.record("verify_school", landed, outcome = "fail", reason = "LANDING_STUCK")
+                return@browser SchoolVerifyResult(
+                    verified = false,
+                    failure = SchoolVerifyFailure.LANDING_STUCK,
+                    stage = "landing_stuck",
+                    finalHost = landedHost,
+                    finalPath = landedPath,
+                )
+            }
+            if (landedHost != EAMS_HOST || isSchoolLogin(landed)) {
+                CampusAuthDiag.record("verify_school", landed, outcome = "fail", reason = "EXPIRED")
+                return@browser SchoolVerifyResult(
+                    verified = false,
+                    failure = SchoolVerifyFailure.EXPIRED,
+                    stage = "redirect_login",
+                    finalHost = landedHost,
+                    finalPath = landedPath,
+                )
+            }
+
+            var lastProbe: JsonObject? = null
+            val verifiedProbe = await(4_800L, 300L) {
+                val curUrl = web.url.orEmpty()
+                if (isSchoolLogin(curUrl)) return@await JsonObject(emptyMap())
+                val probe = json(LOGGED_IN_JS)
+                if (probe != null) lastProbe = probe
+                val info = decodeSchoolHomeInfo(evaluate(INFO_JS))
+                val isLoggedIn = probe?.flag("ok") == true ||
+                    info.account.isNotBlank() || info.studentName.isNotBlank() || info.currentWeek > 0
+                if (isLoggedIn) probe ?: JsonObject(emptyMap()) else null
+            }
+            val currentUrl = web.url.orEmpty().ifBlank { landed }
+            val (finalHost, finalPath) = CampusAuthDiag.sanitizeUrl(currentUrl)
+            val finalProbe = verifiedProbe?.takeIf { it.isNotEmpty() } ?: lastProbe ?: json(LOGGED_IN_JS)
+
+            if (isSchoolLogin(currentUrl) || isEamsLanding(currentUrl) || finalProbe?.flag("loginPrompt") == true) {
+                val failure = if (isEamsLanding(currentUrl)) SchoolVerifyFailure.LANDING_STUCK else SchoolVerifyFailure.EXPIRED
+                CampusAuthDiag.record(
+                    "verify_school",
+                    currentUrl,
+                    cookieHeader = cookies.getCookie(currentUrl),
+                    outcome = "fail",
+                    reason = failure.name,
+                )
+                return@browser SchoolVerifyResult(
+                    verified = false,
+                    failure = failure,
+                    stage = "probe_login",
+                    finalHost = finalHost,
+                    finalPath = finalPath,
+                )
+            }
+
+            var info = decodeSchoolHomeInfo(evaluate(INFO_JS))
+            val probeOk = finalProbe?.flag("ok") == true ||
+                info.account.isNotBlank() || info.studentName.isNotBlank() || info.currentWeek > 0
+            if (!probeOk) {
+                CampusAuthDiag.record(
+                    "verify_school",
+                    currentUrl,
+                    cookieHeader = cookies.getCookie(currentUrl),
+                    outcome = "fail",
+                    reason = "TIMEOUT",
+                )
+                return@browser SchoolVerifyResult(
+                    verified = false,
+                    failure = SchoolVerifyFailure.TIMEOUT,
+                    stage = "probe_timeout",
+                    finalHost = finalHost,
+                    finalPath = finalPath,
+                    detail = "len=${finalProbe?.get("len")?.primitive()?.intOrNull ?: 0}",
+                )
+            }
+
+            if (info.studentName.isBlank() || info.currentWeek <= 0) {
+                repeat(2) {
+                    delay(350L)
+                    val retry = decodeSchoolHomeInfo(evaluate(INFO_JS))
+                    info = SchoolHomeInfo(
+                        studentName = info.studentName.ifBlank { retry.studentName },
+                        currentWeek = info.currentWeek.takeIf { it > 0 } ?: retry.currentWeek,
+                        account = info.account.ifBlank { retry.account },
+                    )
+                    if (info.studentName.isNotBlank() && info.currentWeek > 0) return@repeat
                 }
             }
             export()
-            info
+            CampusAuthDiag.record(
+                "verify_school",
+                currentUrl,
+                cookieHeader = cookies.getCookie(currentUrl),
+                outcome = "ok",
+                reason = "week=${info.currentWeek}",
+            )
+            SchoolVerifyResult(
+                verified = true,
+                info = info,
+                stage = "verified",
+                finalHost = finalHost,
+                finalPath = finalPath,
+            )
         }
+
+    suspend fun readSchoolHomeInfo(sessionCookies: CampusCookieJar = jar): SchoolHomeInfo? =
+        verifySchoolSession(sessionCookies).takeIf { it.verified }?.info
 
     suspend fun fetchEamsTableHtml(
         infoUrl: String,
@@ -207,29 +369,49 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         password: String,
         page: CampusLoginPage,
     ): CampusRelogin = browser(realm) {
-        load(page.start, 13_000L)
+        CampusAuthDiag.record("silent_relogin_start", page.start, outcome = realm.name)
+        try {
+            load(page.start, 15_000L)
+        } catch (err: IOException) {
+            CampusAuthDiag.record("silent_relogin_load", page.start, outcome = "fail", reason = "NETWORK")
+            return@browser CampusRelogin.UNAVAILABLE
+        }
         val submitted = mutableSetOf<String>()
         val entered = mutableSetOf<String>()
-        await(18_000L, 300L) {
+        val outcome = await(45_000L, 300L) {
             val url = web.url?.takeIf { allowed(it) } ?: return@await null
             val state = json(page.inspect) ?: return@await null
             if (page.signedIn(url, state, cookies.getCookie(url).orEmpty())) {
                 export()
+                CampusAuthDiag.record("silent_relogin", url, cookieHeader = cookies.getCookie(url), outcome = "ok")
                 return@await CampusRelogin.SUCCESS
             }
-            if (state.flag("challenge") || state.flag("slide")) return@await CampusRelogin.CHALLENGE
-            page.rejection(state.text("message"))?.let { return@await it }
+            if (state.flag("challenge") || state.flag("slide")) {
+                CampusAuthDiag.record("silent_relogin", url, outcome = "fail", reason = "CHALLENGE")
+                return@await CampusRelogin.CHALLENGE
+            }
+            page.rejection(state.text("message"))?.let { rej ->
+                CampusAuthDiag.record("silent_relogin", url, outcome = "fail", reason = rej.name)
+                return@await rej
+            }
 
-            if (page.canEnterPortal(url) && entered.add(url)) evaluate(page.openPortal)
+            if (page.canEnterPortal(url) && url !in entered) {
+                if (evaluate(page.openPortal) == "clicked") entered.add(url)
+            }
             val host = page.passwordHost(url)
             if (host != null && state.flag("password") && submitted.add(host)) {
-                when (evaluate(page.passwordScript(host, account, password))) {
+                val res = evaluate(page.passwordScript(host, account, password))
+                CampusAuthDiag.record("silent_relogin_submit", url, outcome = res)
+                when (res) {
                     "verify", "captcha", "abort-captcha", "abort-risk" -> return@await CampusRelogin.CHALLENGE
-                    "absent" -> submitted.remove(host)
+                    "missing", "wrong-page", "" -> submitted.remove(host)
                 }
             }
             null
-        } ?: CampusRelogin.UNAVAILABLE
+        } ?: CampusRelogin.UNAVAILABLE.also {
+            CampusAuthDiag.record("silent_relogin", web.url.orEmpty(), outcome = "fail", reason = "TIMEOUT")
+        }
+        outcome
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -363,13 +545,62 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         const val INFO_JS = """
             (() => {
               if (location.hostname !== "jwgl-haust-edu-cn-s.haust.edu.cn") return "";
-              const text = document.body?.innerText || '';
+              const text = (document.body?.innerText || '').replace(/\s+/g, ' ');
               const n = text.match(/您好[，,\s]*([\u4e00-\u9fa5]{2,4})/) ||
                 text.match(/([\u4e00-\u9fa5]{2,4})\s*[（(]\s*\d{8,}\s*[)）]/) ||
                 text.match(/学生[：:\s]*([\u4e00-\u9fa5]{2,4})/);
-              const w = text.match(/第\s*(\d{1,2})\s*教学周/);
+              let weekNum = 0;
+              const pickWeek = (m) => {
+                const v = m && Number(m[1]);
+                return Number.isInteger(v) && v >= 1 && v <= 30 ? v : 0;
+              };
+              const textPatterns = [
+                /第\s*(\d{1,2})\s*教学周/,
+                /(?:当前|本周|当前学期)[为是：:\s]*第\s*(\d{1,2})\s*周/,
+                /教学周[：:\s]*第?\s*(\d{1,2})\s*周?/,
+              ];
+              for (const re of textPatterns) {
+                const w = pickWeek(text.match(re));
+                if (w > 0) { weekNum = w; break; }
+              }
+              if (!weekNum) {
+                const nodes = document.querySelectorAll('[id*="week" i],[class*="week" i],[data-week]');
+                for (const el of nodes) {
+                  const raw = el.getAttribute('data-week') || el.innerText || '';
+                  const w = pickWeek(String(raw).match(/(\d{1,2})/));
+                  if (w > 0) { weekNum = w; break; }
+                }
+              }
+              if (!weekNum) {
+                const html = document.documentElement?.innerHTML || '';
+                const hm = html.match(/(?:currentWeek|curWeek|weekIndex)\s*[:=]\s*['"]?(\d{1,2})['"]?/);
+                weekNum = pickWeek(hm);
+              }
               const id = text.match(/(?:学号[：:\s]*|[（(])(\d{8,20})(?!\d)/);
-              return JSON.stringify({name:n ? n[1] : '', week:w ? Number(w[1]) : 0, account:id ? id[1] : ''});
+              return JSON.stringify({name:n ? n[1] : '', week:weekNum, account:id ? id[1] : ''});
+            })()
+        """
+
+        private const val LOGGED_IN_JS = """
+            (() => {
+              const text = (document.body?.innerText || '').trim();
+              const hasPass = !!document.querySelector('input[type="password"]');
+              const loginPrompt = hasPass || /统一身份认证|用户登录|忘记密码|请(?:先|重新)登录/.test(text);
+              const hit = /退出|个人信息|课表查询|考试安排|成绩查询|我的课程|教务|课表|学籍|教学周|当前学期/.test(text);
+              return JSON.stringify({ ok: !loginPrompt && hit, loginPrompt: loginPrompt, len: text.length, url: location.href });
+            })()
+        """
+
+        private const val LANDING_CLICK_JS = """
+            (() => {
+              const norm = (s) => (s || '').replace(/\s+/g, '');
+              const visible = el => !!el && el.getClientRects().length > 0;
+              const cands = [...document.querySelectorAll('button, a, input[type=submit], input[type=button], .el-button, div, span, [role=button]')]
+                .filter(visible)
+                .filter(el => /^(?:登录|统一身份认证登录|立即登录)$/.test(norm(el.innerText || el.value || '')));
+              if (!cands.length) return 'none';
+              cands[0].click();
+              return 'clicked';
             })()
         """
 
@@ -418,7 +649,16 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
                 !url.encodedPath.contains("login", ignoreCase = true)
         }
 
-        private fun isSchoolLogin(raw: String): Boolean {
+        internal fun isEamsLanding(raw: String): Boolean {
+            val url = raw.toHttpUrlOrNull() ?: return false
+            val hostOk = url.host == EAMS_HOST || url.host == "jwgl.haust.edu.cn"
+            if (!hostOk) return false
+            val p = url.encodedPath
+            return (p.contains("/eams/login", ignoreCase = true) || p.contains("loginExt", ignoreCase = true)) &&
+                !p.contains("/sso/", ignoreCase = true)
+        }
+
+        internal fun isSchoolLogin(raw: String): Boolean {
             val url = raw.toHttpUrlOrNull() ?: return false
             return url.host in setOf("cas.haust.edu.cn", "cas-haust-edu-cn-s.haust.edu.cn", "vpn.haust.edu.cn", "webvpn.haust.edu.cn") ||
                 url.encodedPath.contains("login", true)

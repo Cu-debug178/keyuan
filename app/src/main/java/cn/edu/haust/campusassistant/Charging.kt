@@ -115,15 +115,12 @@ data class Feed(
     ): HomeUiState {
         val dayText = "周" + "一二三四五六日"[today.dayOfWeek.value - 1]
         val dateText = "${today.monthValue}月${today.dayOfMonth}日"
-        val currentWeek = if (study.courses.courses.isNotEmpty() || prefs.weekAnchorWeek > 0) {
-            BellSchedule.computeCurrentWeek(prefs.weekAnchorWeek, prefs.weekAnchorMonday, today)
-        } else {
-            0
-        }
+        val resolvedWeek = BellSchedule.resolveCurrentWeekOrNull(prefs.weekAnchorWeek, prefs.weekAnchorMonday, today)
+        val currentWeek = resolvedWeek ?: 0
 
         val nowMins = BellSchedule.nowMinutes(now)
-        val todaySessions = if (study.courses.courses.isNotEmpty()) {
-            BellSchedule.sessionsForWeek(study.courses, currentWeek.coerceAtLeast(1), today)
+        val todaySessions = if (study.courses.courses.isNotEmpty() && resolvedWeek != null) {
+            BellSchedule.sessionsForWeek(study.courses, resolvedWeek, today)
                 .filter { it.weekday == today.dayOfWeek.value }
         } else {
             emptyList()

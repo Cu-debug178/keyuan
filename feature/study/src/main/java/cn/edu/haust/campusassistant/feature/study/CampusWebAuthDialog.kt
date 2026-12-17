@@ -90,9 +90,12 @@ import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
+import cn.edu.haust.campusassistant.core.network.CampusAuthDiag
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import cn.edu.haust.campusassistant.core.network.CampusHiddenBrowser
 import cn.edu.haust.campusassistant.core.network.SchoolHomeInfo
+import cn.edu.haust.campusassistant.core.network.SchoolSessionVerifyException
+import cn.edu.haust.campusassistant.core.network.SchoolVerifyFailure
 import cn.edu.haust.campusassistant.core.network.CampusWebSession
 import kotlin.coroutines.resume
 import kotlin.math.hypot
@@ -234,6 +237,12 @@ fun CampusWebAuthDialog(
                     val account = reported.account.ifBlank { credentials?.account?.takeIf { submitted }.orEmpty() }
                     val freshCookies = CampusCookieJar()
                     CampusWebSession.exportRealm(cookies, freshCookies, realm, currentUrl)
+                    CampusAuthDiag.record(
+                        stage = "dialog_verified",
+                        url = currentUrl,
+                        cookieNames = freshCookies.cookiesForRealm(realm.hosts).map { it.name },
+                        outcome = "handover",
+                    )
                     onSchoolSessionReady(freshCookies, reported.copy(account = account))
                 } else {
                     CampusWebSession.exportRealm(cookies, cookieJar, realm, currentUrl)
@@ -254,9 +263,22 @@ fun CampusWebAuthDialog(
                 onAuthenticated(classroomToken)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (err: Exception) {
                 finished = false
-                message = "登录会话未建立，请点击「更换方式」后重试，或继续使用官方页面登录。"
+                val failure = (err as? SchoolSessionVerifyException)?.failure
+                CampusAuthDiag.record(
+                    stage = "dialog_verify_error",
+                    url = currentUrl,
+                    outcome = "fail",
+                    reason = failure?.name ?: err.javaClass.simpleName,
+                )
+                message = when (failure) {
+                    SchoolVerifyFailure.EXPIRED -> "尚未完成教务系统认证，请在下方官方页面继续完成认证。"
+                    SchoolVerifyFailure.LANDING_STUCK -> "停留在教务登录引导页，请点击页面上的「登录」继续。"
+                    SchoolVerifyFailure.TIMEOUT -> "教务系统响应较慢（校验超时），请稍候重试。"
+                    SchoolVerifyFailure.NETWORK -> "教务网络连接异常，请检查校园网或 VPN 后重试。"
+                    else -> "登录会话未建立，请点击「更换方式」后重试，或继续使用官方页面登录。"
+                }
                 revealed = true
             } finally {
                 loading = false
@@ -339,6 +361,10 @@ fun CampusWebAuthDialog(
                 message = if (mode == AuthMode.SMS) "请在官方页面完成安全验证。" else "请在官方页面完成安全验证。"
                 smsSubmitting = false
                 revealed = true
+            } else if (target == CampusAuthTarget.EAMS && mode == AuthMode.OFFICIAL && CampusAuthPolicy.isSecondCasGate(pageUrl)) {
+                if (message.isBlank() || message.startsWith("已通过校园网")) {
+                    message = "已通过校园网认证（第 1/2 步），请继续完成教务统一认证（第 2/2 步）"
+                }
             } else if (mode == AuthMode.QR) {
                 val qrState = str("qr").ifBlank { "waiting" }
                 qrStatus = qrState
@@ -667,7 +693,12 @@ fun CampusWebAuthDialog(
                                             val candidate = credentials?.account
                                             val old = if (target == CampusAuthTarget.EAMS) readSchoolAccount?.invoke() else null
                                             val startFresh = target == CampusAuthTarget.EAMS &&
-                                                (mode == AuthMode.OFFICIAL || (candidate != null && old != null && candidate != old))
+                                                candidate != null && old != null && candidate != old
+                                            CampusAuthDiag.record(
+                                                stage = "dialog_open",
+                                                url = url,
+                                                outcome = if (startFresh) "clear_for_switch" else "seed_${mode.name}",
+                                            )
                                             if (startFresh) {
                                                 CampusWebSession.clearCookies(cookies, realm)
                                                 if (view === browser) browser.loadUrl(url)

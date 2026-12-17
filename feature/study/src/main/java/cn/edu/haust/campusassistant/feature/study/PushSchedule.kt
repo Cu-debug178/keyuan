@@ -197,7 +197,8 @@ object PushSchedule {
             .filter { it.second > nowMs }
             .sortedBy { it.second }
 
-        val hasCourses = table != null && table.courses.isNotEmpty()
+        val hasKnownWeek = currentWeek in 1..30
+        val hasCourses = table != null && table.courses.isNotEmpty() && hasKnownWeek
         val digestHm = parseHm(prefs.digestTime) ?: (7 to 30)
 
         if (hasCourses || prefs.digest) {
@@ -206,7 +207,7 @@ object PushSchedule {
                 val dayKey = formatDateKey(dayDate)
                 val weekday = weekday1To7(dayDate)
                 val weekDelta = (todayWeekday - 1 + dayOffset) / 7
-                val weekNum = maxOf(1, currentWeek.coerceAtLeast(1) + weekDelta)
+                val weekNum = if (hasKnownWeek) (currentWeek + weekDelta).coerceIn(1, 20) else 0
                 val daySessions = if (hasCourses) {
                     BellSchedule.sessionsForWeek(table!!, weekNum, dayDate)
                         .filter { it.weekday == weekday }
@@ -267,7 +268,7 @@ object PushSchedule {
                                     id = stablePushId("digest:$dayKey"),
                                     triggerAt = digestAt,
                                     channel = CHANNEL_DIGEST,
-                                    title = "科小喵早报 · 第 $weekNum 周",
+                                    title = if (weekNum > 0) "科小喵早报 · 第 $weekNum 周" else "科小喵早报",
                                     body = parts.joinToString("；"),
                                     route = ROUTE_SCHEDULE,
                                 ),
@@ -380,7 +381,7 @@ object PushSchedule {
         val quietEnabled = prefs.autoDnd || prefs.autoMuteMedia
         if (!prefs.enabled) return emptyList()
         if (!((prefs.course && prefs.liveCourse) || quietEnabled || prefs.bedtime)) return emptyList()
-        if (table == null) return emptyList()
+        if (table == null || currentWeek !in 1..30) return emptyList()
         val today = dateOf(nowMs)
         val todayWeekday = weekday1To7(today)
         val out = ArrayList<LiveCourseSessionItem>()
@@ -391,7 +392,7 @@ object PushSchedule {
             val dayKey = formatDateKey(dayDate)
             val weekday = weekday1To7(dayDate)
             val weekDelta = (todayWeekday - 1 + dayOffset) / 7
-            val weekNum = maxOf(1, currentWeek.coerceAtLeast(1) + weekDelta)
+            val weekNum = (currentWeek + weekDelta).coerceIn(1, 20)
             val daySessions = BellSchedule.sessionsForWeek(table, weekNum, dayDate)
                 .filter { it.weekday == weekday }
                 .sortedBy { it.startPeriod }
