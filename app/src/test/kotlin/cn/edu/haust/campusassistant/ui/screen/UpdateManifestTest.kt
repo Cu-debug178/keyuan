@@ -60,6 +60,26 @@ class UpdateManifestTest {
         )
     }
 
+    @Test fun manifestAndApkCandidatesFollowUpstreamMirrorThenRawThenJsdelivrOrder() {
+        val manifest = UpdateCenter.buildRepoJsonUrls(UpdateCenter.MANIFEST_FILE, cacheBuster = 42L)
+        val raw = "https://raw.githubusercontent.com/${UpdateCenter.UPDATE_REPO}/main/update-manifest.json?t=42"
+        val expected = UpdateCenter.GITHUB_MIRROR_PREFIXES.map { it + raw } + raw +
+            "https://cdn.jsdelivr.net/gh/${UpdateCenter.UPDATE_REPO}@main/update-manifest.json"
+        assertEquals(expected, manifest)
+        assertEquals(manifest.size, manifest.distinct().size)
+
+        val githubApk = "https://github.com/q/project/releases/a.apk"
+        val apk = UpdateCenter.buildApkDownloadUrls(githubApk, listOf(" https://mirror.example/a.apk ", "http://ignored"))
+        assertEquals(
+            listOf("https://mirror.example/a.apk") +
+                UpdateCenter.GITHUB_MIRROR_PREFIXES.map { it + githubApk } + githubApk,
+            apk,
+        )
+        val direct = "https://cdn.example/a.apk"
+        assertEquals(listOf(direct), UpdateCenter.buildApkDownloadUrls(direct))
+        assertEquals(emptyList<String>(), UpdateCenter.buildApkDownloadUrls("http://cdn.example/a.apk"))
+    }
+
     @Test fun apkHashMatchesKnownSha256AndChangesOnTampering() {
         val apk = java.io.File.createTempFile("campus-update-test-", ".apk")
         try {

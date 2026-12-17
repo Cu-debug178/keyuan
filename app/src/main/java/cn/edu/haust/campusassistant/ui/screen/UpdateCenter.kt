@@ -50,9 +50,8 @@ internal class UpdateCenter(private val context: Context, private val prefs: App
 
     suspend fun check(includeBeta: Boolean): RemoteManifest = withContext(Dispatchers.IO) {
         checkLock.withLock {
-            val endpoints = if (configured != null) listOf(configured.toString()) else listOf(RAW_MANIFEST) +
-                GITHUB_MIRROR_PREFIXES.map { it + RAW_MANIFEST } +
-                "https://cdn.jsdelivr.net/gh/$UPDATE_REPO@main/$MANIFEST_FILE"
+            // 原仓 update-config.ts:28-44 buildRepoJsonUrls：mirrors→raw(带 ?t=防缓存)→jsdelivr。
+            val endpoints = if (configured != null) listOf(configured.toString()) else buildRepoJsonUrls(MANIFEST_FILE)
             for (endpoint in endpoints) {
                 currentCoroutineContext().ensureActive()
                 val parsed = runCatching {
@@ -84,14 +83,7 @@ internal class UpdateCenter(private val context: Context, private val prefs: App
         val target = File(directory, expected + ".apk")
         if (target.isFile && apkSha256(target) == expected && UpdatePackageIdentity.verify(context, target)) return@withContext target
         // 对齐 update-config.ts buildApkDownloadUrls：先声明 mirrors，再对 GitHub 主链展开代理前缀，最后直连。
-        val clean = release.apkUrl.trim()
-        val candidates = buildList {
-            release.mirrors.forEach { m -> if (m.trim().startsWith("https://")) add(m.trim()) }
-            if (Regex("^https://(?:github\\.com|objects\\.githubusercontent\\.com|release-assets\\.githubusercontent\\.com)/", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
-                GITHUB_MIRROR_PREFIXES.forEach { add(it + clean) }
-            }
-            if (clean.startsWith("https://")) add(clean)
-        }.distinct()
+        val candidates = buildApkDownloadUrls(release.apkUrl, release.mirrors)
         if (candidates.isEmpty()) throw IOException("发布清单未提供有效的下载地址")
         for (url in candidates) {
             currentCoroutineContext().ensureActive()
@@ -199,6 +191,38 @@ internal class UpdateCenter(private val context: Context, private val prefs: App
         const val UPDATE_REPO = "asweopqvcbmbko-cmyk/kexiaomiao"
         const val MANIFEST_FILE = "update-manifest.json"
         const val RAW_MANIFEST = "https://raw.githubusercontent.com/$UPDATE_REPO/main/$MANIFEST_FILE"
+        const val MANIFEST_BRANCH = "main"
+
+        /** 原仓 update-config.ts:28-44：mirrors(带 ?t=)→raw(带 ?t=)→jsdelivr 兜底，去重。 */
+        fun buildRepoJsonUrls(
+            file: String,
+            repo: String = UPDATE_REPO,
+            branch: String = MANIFEST_BRANCH,
+            cacheBuster: Long = System.currentTimeMillis(),
+        ): List<String> {
+            val cleanFile = file.trimStart('/')
+            val rawGithub = "https://raw.githubusercontent.com/$repo/$branch/$cleanFile"
+            val bustedRaw = "$rawGithub?t=$cacheBuster"
+            val jsdelivr = "https://cdn.jsdelivr.net/gh/$repo@$branch/$cleanFile"
+            return LinkedHashSet<String>().apply {
+                GITHUB_MIRROR_PREFIXES.forEach { prefix -> add("$prefix$bustedRaw") }
+                add(bustedRaw)
+                add(jsdelivr)
+            }.toList()
+        }
+
+        /** 原仓 update-config.ts:64-80：外置 mirrors 原样保留，仅 GitHub 主链加代理前缀。 */
+        fun buildApkDownloadUrls(apkUrl: String, extraMirrors: List<String> = emptyList()): List<String> {
+            val clean = apkUrl.trim()
+            if (!clean.startsWith("https://")) return emptyList()
+            val urls = LinkedHashSet<String>()
+            extraMirrors.forEach { m -> if (m.trim().startsWith("https://")) urls.add(m.trim()) }
+            if (Regex("^https://(?:github\\.com|objects\\.githubusercontent\\.com|release-assets\\.githubusercontent\\.com)/", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
+                GITHUB_MIRROR_PREFIXES.forEach { prefix -> urls.add("$prefix$clean") }
+            }
+            urls.add(clean)
+            return urls.toList()
+        }
         val GITHUB_MIRROR_PREFIXES = listOf("https://edgeone.gh-proxy.com/", "https://gh-proxy.com/", "https://ghfast.top/")
         private val mirrorHosts = GITHUB_MIRROR_PREFIXES.mapNotNull { it.toHttpUrlOrNull()?.host }
         private val MANIFEST_HOSTS = (mirrorHosts + listOf("raw.githubusercontent.com", "cdn.jsdelivr.net")).toSet()
