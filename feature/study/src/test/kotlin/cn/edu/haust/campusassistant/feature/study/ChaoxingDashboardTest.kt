@@ -990,4 +990,15 @@ class ChaoxingDashboardTest {
         assertTrue(emptyListRes.recognized)
         assertTrue(emptyListRes.items.isEmpty())
     }
+
+    @Test
+    fun errorBannerIncludesFormattedCachedTimeOnlyWhenTimestampIsValid() {
+        val cached = 1_766_000_000_000L
+        val formatted = java.text.SimpleDateFormat("yyyy/M/d HH:mm:ss", java.util.Locale.CHINA)
+            .format(java.util.Date(cached))
+        assertEquals("作业网络请求失败，显示 $formatted 的缓存", chaoxingErrorBannerText("作业", "网络请求失败", cached, hasCachedData = true))
+        assertEquals("考试列表未能识别，当前显示上次缓存", chaoxingErrorBannerText("考试", "列表未能识别", 0L, hasCachedData = true))
+        assertEquals("学习通待办网络请求失败，请稍后重试", chaoxingErrorBannerText("学习通待办", "网络请求失败", 0L, hasCachedData = false))
+    }
+
 }

@@ -1278,6 +1278,22 @@ private data class BannerSpec(
     val showDot: Boolean = false,
 )
 
+/** 原仓 Dashboard.tsx:975-983：错误横幅文案，失败分区/整页缓存存在合法时间时显示 zh-CN 缓存时间。 */
+internal fun chaoxingErrorBannerText(
+    label: String,
+    reason: String,
+    cachedAt: Long,
+    hasCachedData: Boolean,
+    now: Long = System.currentTimeMillis(),
+): String {
+    if (cachedAt > 0L) {
+        val text = java.text.SimpleDateFormat("yyyy/M/d HH:mm:ss", java.util.Locale.CHINA)
+            .format(java.util.Date(cachedAt))
+        return "$label$reason，显示 $text 的缓存"
+    }
+    return if (hasCachedData) "$label$reason，当前显示上次缓存" else "$label$reason，请稍后重试"
+}
+
 private fun dashboardBanner(
     state: StudyUiState,
     loggedIn: Boolean,
@@ -1349,8 +1365,9 @@ private fun dashboardBanner(
             else -> "学习通待办"
         }
         val reason = if (dash.error == "parse") "列表未能识别" else "网络请求失败"
+        val cachedAt = if (dash.failedSection.isNotBlank()) dash.cachedSectionAt else if (dash.stale) dash.fetchedAt else 0L
         return BannerSpec(
-            text = "$label$reason${if (hasCachedData) "，当前显示上次缓存" else "，请稍后重试"}",
+            text = chaoxingErrorBannerText(label, reason, cachedAt, hasCachedData),
             bg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint,
             border = (if (dark) CCDarkColor.Iris else CCColor.Iris).copy(alpha = 0.26f),
             actionLabel = if (loading) "刷新中" else "重试",
