@@ -1210,6 +1210,8 @@ fun CampusChargeApp() {
                 scope.launch {
                     prefs.setUpdateSettings(userPrefs.updateSettings.copy(ignoredVersion = ver))
                 }
+                // App.tsx:2539-2545：忽略版本时给出可见反馈。
+                reminders.showBanner("已忽略 v$ver 的提醒")
             },
             onClose = { dismissedUpdateVersion = bestAvailable.versionName },
         )
