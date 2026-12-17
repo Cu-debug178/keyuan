@@ -5,6 +5,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RefreshQueueTest {
@@ -59,5 +62,38 @@ class RefreshQueueTest {
         assertEquals("complete", store[RetirementMigration.RETIREMENT_COMPLETE_KEY])
         // Completed migration returns true without re-running any step.
         assertEquals(true, migration.runRetirementSteps(listOf(RetirementStep.COOKIES to { throw AssertionError("done rerun") })))
+    }
+
+    @Test
+    fun engineQueueServesHighBeforeNormalBeforeLowPromotesKeysAndGuardsOverlay() {
+        val q = EngineQueue()
+        assertFalse(q.isBusy())
+        assertEquals(0, q.pendingCount())
+        assertTrue(EngineQueue.canOpenInAppOverlay(opening = false, authOverlayBusy = false))
+        assertFalse(EngineQueue.canOpenInAppOverlay(opening = true, authOverlayBusy = false))
+        assertFalse(EngineQueue.canOpenInAppOverlay(opening = false, authOverlayBusy = true))
+
+        q.enqueue("low", EnginePriority.LOW)
+        q.enqueue("normal", EnginePriority.NORMAL)
+        q.enqueue("high", EnginePriority.HIGH)
+        assertEquals(3, q.pendingCount())
+        assertEquals(2, q.pendingCount(EnginePriority.NORMAL))
+        assertTrue(q.hasPendingHigherThan(EnginePriority.NORMAL))
+        assertEquals("high", q.takeNext()?.key)
+        assertTrue(q.isBusy())
+        assertNull(q.takeNext())
+        q.finishCurrent()
+        assertFalse(q.isBusy())
+
+        // Promote waiting normal to high; promoted key served before old low.
+        assertTrue(q.promote("normal", EnginePriority.HIGH))
+        assertFalse(q.promote("missing", EnginePriority.HIGH))
+        // Promoted entry keeps its original priority field? Upstream entry sits in high queue and is dequeued next.
+        assertEquals("normal", q.takeNext()?.key)
+        q.finishCurrent()
+        assertEquals("low", q.takeNext()?.key)
+        q.finishCurrent()
+        assertNull(q.takeNext())
+        assertEquals(0, q.pendingCount())
     }
 }
