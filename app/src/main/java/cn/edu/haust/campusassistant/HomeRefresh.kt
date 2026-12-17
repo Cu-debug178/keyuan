@@ -65,8 +65,12 @@ internal class HomeRefresh(private val app: Campus) {
             app.dormPower.clearReadingCache()
             app.aircon.clearReadingCache()
             app.db.remove(KEY)
+            clearUpdateCacheFiles(java.io.File(app.cacheDir, "updates"))
         }
+        // 原仓 clearWebCache 同时清 WebView 磁盘缓存（保留 Cookie 与登录凭据）。
+        runCatching { cn.edu.haust.campusassistant.core.network.CampusWebSession.clearWebCache(app) }
     }
+
 
     suspend fun restore() = run.run("restore") { restoreSources() }
 
@@ -145,4 +149,12 @@ internal class HomeRefresh(private val app: Campus) {
         }
     }
     private companion object { const val KEY = "school:home_refresh" }
+}
+/** 清除更新下载残留文件（只删文件，保留目录），与 SchoolBrowserPlugin.clearWebCache 对齐。 */
+internal fun clearUpdateCacheFiles(dir: java.io.File): Int {
+    var removed = 0
+    dir.listFiles()?.forEach { f ->
+        if (f.isFile && runCatching { f.delete() }.getOrDefault(false)) removed++
+    }
+    return removed
 }

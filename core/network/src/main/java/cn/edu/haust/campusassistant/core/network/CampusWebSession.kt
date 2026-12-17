@@ -179,6 +179,19 @@ object CampusWebSession {
         view.destroy()
     }
 
+    /**
+     * 原仓 SchoolBrowserPlugin.clearWebCache：清理 WebView 磁盘缓存与残留更新包，不触碰 Cookie/登录凭据。
+     * Android 无全局静态 clearCache，需在主线程临时创建 WebView 触发磁盘缓存清理后销毁。
+     */
+    suspend fun clearWebCache(context: android.content.Context): Boolean = withContext(Dispatchers.Main.immediate) {
+        runCatching {
+            val temp = WebView(context.applicationContext)
+            temp.clearCache(true)
+            temp.destroy()
+            true
+        }.getOrDefault(false)
+    }
+
     suspend fun clear(vararg realms: Realm) = withContext(Dispatchers.Main.immediate) {
         val default = CookieManager.getInstance()
         for (realm in realms) {
