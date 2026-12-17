@@ -277,8 +277,17 @@ class Campus : Application() {
         vault.read(Vault.KEY_SCHOOL_SESSION_ACCOUNT) ?: campusLogin.load(CampusAccount.SCHOOL)?.account
 
     internal suspend fun acceptSchoolSession(incoming: CampusCookieJar, info: SchoolHomeInfo) = schoolLoginLock.withLock {
+        // Confirm that the isolated login session can reach EAMS before replacing any saved account.
+        val eamsInfo = campusBrowser.readSchoolHomeInfo(incoming)
+            ?: error("教务会话尚未通过校验")
+        require(info.account.isBlank() || eamsInfo.account.isBlank() || info.account == eamsInfo.account)
+        val verified = SchoolHomeInfo(
+            studentName = eamsInfo.studentName.ifBlank { info.studentName },
+            currentWeek = eamsInfo.currentWeek.takeIf { it > 0 } ?: info.currentWeek,
+            account = eamsInfo.account.ifBlank { info.account },
+        )
         val previous = readSchoolSessionAccount()
-        val different = previous != null && info.account.isNotBlank() && info.account != previous
+        val different = previous != null && verified.account.isNotBlank() && verified.account != previous
         if (different) {
             campusBrowser.invalidateSchoolSession()
             study.clearSchoolAccountData()
@@ -290,9 +299,14 @@ class Campus : Application() {
             CampusWebSession.clear(CampusWebSession.Realm.SCHOOL)
             campusCookies.clearHostSuffix("haust.edu.cn")
         }
-        campusCookies.mergeRealmFrom(incoming, CampusWebSession.Realm.SCHOOL.hosts)
-        if (info.account.isNotBlank()) vault.write(Vault.KEY_SCHOOL_SESSION_ACCOUNT, info.account)
-        study.updateSchoolIdentity(info)
+        val eamsHost = "jwgl-haust-edu-cn-s.haust.edu.cn"
+        cookieWriteLock.withLock {
+            if (incoming.hasCookieForHost(eamsHost)) campusCookies.clearHostSuffix(eamsHost)
+            campusCookies.mergeRealmFrom(incoming, CampusWebSession.Realm.SCHOOL.hosts)
+            vault.write(Vault.KEY_CAMPUS_COOKIES, campusCookies.exportJson())
+        }
+        if (verified.account.isNotBlank()) vault.write(Vault.KEY_SCHOOL_SESSION_ACCOUNT, verified.account)
+        study.updateSchoolIdentity(verified)
     }
 
     internal suspend fun resetElectricitySession() {

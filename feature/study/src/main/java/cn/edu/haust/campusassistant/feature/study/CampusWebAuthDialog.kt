@@ -191,6 +191,7 @@ fun CampusWebAuthDialog(
             CampusLoginMemory.Credentials(username.trim(), password)
         } else null
         mode = selected
+        finished = false
         loading = true
         message = ""
         address = ""
@@ -216,6 +217,10 @@ fun CampusWebAuthDialog(
     fun verified(web: WebView, classroomToken: String? = null) {
         if (finished) return
         finished = true
+        if (target == CampusAuthTarget.EAMS) {
+            message = "正在校验教务会话…"
+            loading = true
+        }
         val currentUrl = web.url.orEmpty()
         val cookies = CampusWebSession.cookiesFor(web)
         scope.launch {
@@ -251,9 +256,10 @@ fun CampusWebAuthDialog(
                 throw cancelled
             } catch (_: Exception) {
                 finished = false
-                message = "校园会话保存失败，请重试"
+                message = "登录会话未建立，请点击「更换方式」后重试，或继续使用官方页面登录。"
                 revealed = true
             } finally {
+                loading = false
                 password = ""
                 credentials = null
             }
@@ -306,8 +312,10 @@ fun CampusWebAuthDialog(
                     return@LaunchedEffect
                 }
             } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.isEamsLanding(pageUrl) && !flag("password")) {
-                if (clickedLandingUrls.add(pageUrl)) {
-                    web.runScript(CampusAuthPolicy.landingClickScript)
+                if (pageUrl !in clickedLandingUrls &&
+                    withTimeoutOrNull(2_000L) { web.runScript(CampusAuthPolicy.landingClickScript) }?.trim('"') == "clicked"
+                ) {
+                    clickedLandingUrls.add(pageUrl)
                 }
             } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.schoolHome(pageUrl) && flag("school") && !flag("password")) {
                 verified(web)
@@ -355,9 +363,13 @@ fun CampusWebAuthDialog(
             val officialHost = CampusAuthPolicy.passwordHost(pageUrl, cx)
             val typed = credentials
             if (officialHost != null && mode == AuthMode.PASSWORD && typed != null && flag("password") &&
-                (problem == null || problem == AuthProblem.CAPTCHA) && filledHosts.add(officialHost)
+                (problem == null || problem == AuthProblem.CAPTCHA) && officialHost !in filledHosts
             ) {
-                when (web.runScript(CampusAuthPolicy.passwordScript(officialHost, typed.account, typed.password)).trim('"')) {
+                val result = withTimeoutOrNull(2_000L) {
+                    web.runScript(CampusAuthPolicy.passwordScript(officialHost, typed.account, typed.password))
+                }?.trim('"')
+                if (result in setOf("submitted", "verify", "filled")) filledHosts.add(officialHost)
+                when (result) {
                     "submitted" -> {
                         submitted = true
                         message = "正在验证账号…"
@@ -371,6 +383,7 @@ fun CampusWebAuthDialog(
                             revealed = true
                         }
                     }
+                    "wrong-page", "missing", null -> Unit
                     else -> revealed = true
                 }
             } else if (cx && mode == AuthMode.QR && officialHost != null && !qrOpened) {
@@ -845,7 +858,7 @@ fun CampusWebAuthDialog(
                                 }
                             }
                         }
-                        if (revealed && target != CampusAuthTarget.CLASSROOM) {
+                        if (revealed && !finished && target != CampusAuthTarget.CLASSROOM) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)

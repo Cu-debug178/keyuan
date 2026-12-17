@@ -236,37 +236,33 @@ object BellSchedule {
      * 解析教务周次表达式，如 `1-16周`、`1-15单周`、`1-15周 (单)`、`2-16双周`、`1-4,6-10周`、`第13周`。
      */
     fun weeksInclude(expr: String, week: Int): Boolean {
-        val clean = expr.trim()
-        if (clean.isEmpty()) return true
-        val normalized = clean
-            .replace(Regex("\\s+(?=[(\\[（【]?[单双])"), "")
-            .replace(Regex("(?<=[单双])\\s+(?=\\d)"), "")
-        val parts = normalized.split(Regex("[,，、;；\\s]+")).map { it.trim() }.filter { it.isNotEmpty() }
-        if (parts.isEmpty()) return true
-        var parsedAny = false
-        for (part in parts) {
-            val oddOnly = part.contains("单")
-            val evenOnly = part.contains("双")
-            val rangeMatch = Regex("(\\d+)\\s*[-~～—–至]\\s*(\\d+)").find(part)
-            if (rangeMatch != null) {
-                parsedAny = true
-                val from = rangeMatch.groupValues[1].toInt()
-                val to = rangeMatch.groupValues[2].toInt()
-                if (week in from..to) {
-                    if (oddOnly && week % 2 == 0) continue
-                    if (evenOnly && week % 2 != 0) continue
-                    return true
+        val normalized = java.text.Normalizer.normalize(expr, java.text.Normalizer.Form.NFKC).trim()
+        if (normalized.isEmpty() || "全周" in normalized || "每周" in normalized) return true
+        return normalized.split(weekSeparators).any { part ->
+            val odd = "单" in part
+            val even = "双" in part
+            if (odd != even && ((week % 2 == 1) != odd)) return@any false
+
+            part.replace(weekLabels, " ")
+                .replace(weekRangeMarks, "-")
+                .replace(weekRangeSpaces, "-")
+                .trim()
+                .split(weekSpaces)
+                .any tokenMatches@{ token ->
+                    val bounds = weekToken.matchEntire(token)?.groupValues ?: return@tokenMatches false
+                    val from = bounds[1].toIntOrNull() ?: return@tokenMatches false
+                    val to = bounds[2].ifEmpty { bounds[1] }.toIntOrNull() ?: return@tokenMatches false
+                    from in 1..30 && to in from..30 && week in from..to
                 }
-                continue
-            }
-            val singleMatch = Regex("\\d+").find(part)
-            if (singleMatch != null) {
-                parsedAny = true
-                if (singleMatch.value.toInt() == week) return true
-            }
         }
-        return !parsedAny
     }
+
+    private val weekSeparators = Regex("[,，、;；]+")
+    private val weekLabels = Regex("[第周单双\\[\\]()（）【】]")
+    private val weekRangeMarks = Regex("[~～—–至]")
+    private val weekRangeSpaces = Regex("\\s*-\\s*")
+    private val weekSpaces = Regex("\\s+")
+    private val weekToken = Regex("(\\d+)(?:-(\\d+))?")
 
     /** 把节次列表拆成连续段（`adapters.ts:315-331` 的 `runs`）。 */
     fun runs(periods: List<Int>): List<Pair<Int, Int>> {

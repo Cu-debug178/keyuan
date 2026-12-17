@@ -86,15 +86,18 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         true
     }
 
-    suspend fun readSchoolHomeInfo(): SchoolHomeInfo? = browser(SCHOOL) {
-        val url = load(EAMS_HOME, 10_000L)
-        if (url.toHttpUrlOrNull()?.host != EAMS_HOST || isSchoolLogin(url)) return@browser null
-        val info = await(3_000L, 250L) {
-            decodeSchoolHomeInfo(evaluate(INFO_JS)).takeIf { it.studentName.isNotBlank() || it.currentWeek > 0 }
+    suspend fun readSchoolHomeInfo(sessionCookies: CampusCookieJar = jar): SchoolHomeInfo? =
+        browser(SCHOOL, sessionCookies) {
+            val url = load(EAMS_HOME, 10_000L)
+            if (url.toHttpUrlOrNull()?.host != EAMS_HOST || isSchoolLogin(url)) return@browser null
+            val info = await(3_000L, 250L) {
+                decodeSchoolHomeInfo(evaluate(INFO_JS)).takeIf {
+                    it.account.isNotBlank() || it.studentName.isNotBlank() || it.currentWeek > 0
+                }
+            }
+            export()
+            info
         }
-        export()
-        info
-    }
 
     suspend fun fetchEamsTableHtml(
         infoUrl: String,
@@ -232,15 +235,17 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun <T> browser(
         realm: CampusWebSession.Realm,
+        sessionCookies: CampusCookieJar = jar,
         block: suspend Session.() -> T,
     ): T = lane.withLock {
         withContext(Dispatchers.Main.immediate) {
             val view = WebView(appContext)
             try {
-                val cookies = CampusWebSession.prepare(view, realm, true, realm.profile + "-background")
+                val profile = if (sessionCookies === jar) "-background" else "-verify-login"
+                val cookies = CampusWebSession.prepare(view, realm, true, realm.profile + profile)
                 view.settings.javaScriptEnabled = true
                 view.settings.domStorageEnabled = true
-                Session(view, realm, cookies).block()
+                Session(view, realm, cookies, sessionCookies).block()
             } finally {
                 view.stopLoading()
                 view.destroy()
@@ -248,7 +253,12 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         }
     }
 
-    private inner class Session(val web: WebView, val realm: CampusWebSession.Realm, val cookies: CookieManager) {
+    private inner class Session(
+        val web: WebView,
+        val realm: CampusWebSession.Realm,
+        val cookies: CookieManager,
+        private val sessionCookies: CampusCookieJar,
+    ) {
         private val epoch = schoolEpoch.get()
         private var finished: String? = null
         private var failed = false
@@ -288,7 +298,7 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
             val landed = withTimeoutOrNull(timeoutMs) {
                 if (!seeded) {
                     suspendCancellableCoroutine<Unit> { waiter ->
-                        CampusWebSession.seedRealm(cookies, jar, realm, url) { if (waiter.isActive) waiter.resume(Unit) }
+                        CampusWebSession.seedRealm(cookies, sessionCookies, realm, url) { if (waiter.isActive) waiter.resume(Unit) }
                     }
                     seeded = true
                 }
@@ -324,7 +334,7 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
 
         fun export() {
             if (realm == SCHOOL && epoch != schoolEpoch.get()) return
-            CampusWebSession.exportRealm(cookies, jar, realm, web.url.orEmpty())
+            CampusWebSession.exportRealm(cookies, sessionCookies, realm, web.url.orEmpty())
         }
     }
 

@@ -20,6 +20,22 @@ class ScheduleTest {
         assertEquals(1, BellSchedule.daysUntilExam("2026-12-18", timeRange, today, LocalTime.NOON))
     }
 
+    @Test
+    fun completedAndUnknownWeeksDoNotGenerateFutureClasses() {
+        assertTrue(BellSchedule.weeksInclude("第１ ～ ８周", 8))
+        assertFalse(BellSchedule.weeksInclude("第１ ～ ８周", 9))
+        assertFalse(BellSchedule.weeksInclude("时间待定", 9))
+        assertFalse(BellSchedule.weeksInclude("9-99周", 9))
+        assertFalse(BellSchedule.weeksInclude("第8周（单）", 8))
+        assertTrue(BellSchedule.weeksInclude("每周", 9))
+        val table = CourseTableData(courses = listOf(course(
+            name = "已结课",
+            slots = listOf(CourseSlot("1-8周", 1, listOf(1, 2), "A101")),
+        )))
+        assertEquals(1, BellSchedule.sessionsForWeek(table, 8).size)
+        assertTrue(BellSchedule.sessionsForWeek(table, 9).isEmpty())
+    }
+
     private fun course(
         no: String = "1",
         name: String,

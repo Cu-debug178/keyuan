@@ -152,13 +152,19 @@ class StudyRepository(
     }
 
     private suspend fun loadEams() = withContext(Dispatchers.IO) {
-        _state.update { it.copy(eamsBusy = true, eamsError = null, eamsAuthRequired = false) }
+        _state.update { it.copy(eamsBusy = true, eamsError = null) }
         try {
             val previous = _state.value
             val coursePage = tryEams { requestEamsTable(isCourse = true) }
             if (coursePage?.let(::eamsLogin) == true || coursePage?.body?.let(EamsParser::parseCourseTableHtml)?.loginRequired == true) {
                 vault.write(Vault.KEY_EAMS_META, null)
-                _state.update { it.copy(eamsAuthRequired = true, eamsError = "教务登录已失效，请重新登录") }
+                val stillAuthenticated = tryEams { readSchoolHome?.invoke() } != null
+                _state.update {
+                    it.copy(
+                        eamsAuthRequired = !stillAuthenticated,
+                        eamsError = if (stillAuthenticated) "课表暂未更新，已保留上次缓存" else "教务登录已失效，请重新登录",
+                    )
+                }
                 return@withContext
             }
             val parsedCourse = coursePage?.body?.let(EamsParser::parseCourseTableHtml)
@@ -172,11 +178,17 @@ class StudyRepository(
                     courses = parsedCourse.courses,
                     labs = parsedCourse.labs,
                     practice = parsedCourse.practice,
-                    currentWeek = week.takeIf { it > 0 } ?: previous.courses.currentWeek,
+                    currentWeek = week,
                     fetchedAt = now,
                     studentName = identity?.studentName.orEmpty().ifBlank { previous.courses.studentName },
                 )
-                syncWeekAnchor(week)
+                if (week in 1..30) {
+                    syncWeekAnchor(week)
+                } else if (parsedCourse.term.isNotBlank() && previous.courses.term.isNotBlank() &&
+                    parsedCourse.term != previous.courses.term
+                ) {
+                    prefs.setWeekAnchor(0, "")
+                }
                 snapshots.save(KEY_COURSES, encodeCourses(courseData))
                 _state.update { it.copy(courses = courseData) }
             }
@@ -184,8 +196,10 @@ class StudyRepository(
             delay(700L)
             val examPage = tryEams { requestEamsTable(isCourse = false) }
             val parsedExams = examPage?.body?.let(EamsParser::parseExamTableHtml)
-            val examNeedsLogin = examPage?.let(::eamsLogin) == true || parsedExams?.loginRequired == true
-            if (examNeedsLogin) vault.write(Vault.KEY_EAMS_META, null)
+            val examLoginPage = examPage?.let(::eamsLogin) == true || parsedExams?.loginRequired == true
+            val examNeedsLogin = examLoginPage && parsedCourse?.recognized != true &&
+                tryEams { readSchoolHome?.invoke() } == null
+            if (examLoginPage) vault.write(Vault.KEY_EAMS_META, null)
             val examData = if (parsedExams?.recognized == true && !examNeedsLogin) {
                 ExamTableData(parsedExams.term.ifBlank { courseData.term }, parsedExams.exams, now)
                     .also { snapshots.save(KEY_EXAMS, encodeExams(it)) }
@@ -199,7 +213,8 @@ class StudyRepository(
                         parsedExams?.recognized != true && !examNeedsLogin -> "考试安排暂未更新，已保留上次缓存"
                         else -> null
                     },
-                    eamsAuthRequired = examNeedsLogin,
+                    eamsAuthRequired = examNeedsLogin ||
+                        (parsedCourse?.recognized != true && parsedExams?.recognized != true && it.eamsAuthRequired),
                 )
             }
         } finally {
@@ -208,9 +223,10 @@ class StudyRepository(
     }
 
     suspend fun updateSchoolIdentity(info: SchoolHomeInfo) = withContext(Dispatchers.IO) {
+        vault.write(Vault.KEY_EAMS_META, null)
         syncWeekAnchor(info.currentWeek)
         _state.update { state ->
-            state.copy(courses = state.courses.copy(
+            state.copy(eamsAuthRequired = false, eamsError = null, courses = state.courses.copy(
                 currentWeek = info.currentWeek.takeIf { it > 0 } ?: state.courses.currentWeek,
                 studentName = info.studentName.ifBlank { state.courses.studentName },
             ))
@@ -279,8 +295,7 @@ class StudyRepository(
     }
 
     private fun eamsLogin(response: CampusHttpResponse): Boolean =
-        response.status in setOf(401, 403) || EamsParser.isLoginUrl(response.finalUrl) ||
-            EAMS_PASSWORD_INPUT.containsMatchIn(response.body)
+        EamsParser.requiresSchoolLogin(response.status, response.finalUrl, response.body)
 
     private suspend fun <T> tryEams(block: suspend () -> T): T? = try {
         block()
@@ -1160,7 +1175,6 @@ class StudyRepository(
     private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
 
     companion object {
-        private val EAMS_PASSWORD_INPUT = Regex("""<input\b[^>]*type\s*=\s*['"]?password\b""", RegexOption.IGNORE_CASE)
         private const val KEY_COURSES = "school:courses"
         private const val KEY_EXAMS = "school:exams"
         private const val KEY_CHAOXING = "chaoxing:dashboard"

@@ -1,5 +1,7 @@
 package cn.edu.haust.campusassistant.feature.study
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
@@ -45,13 +47,16 @@ object EamsParser {
 
     private fun norm(s: String?): String = s.orEmpty().replace(Regex("\\s+"), " ").trim()
 
+    internal fun requiresSchoolLogin(status: Int, finalUrl: String, html: String): Boolean =
+        status == 401 || isLoginUrl(finalUrl) || passwordInput.containsMatchIn(html)
+
+    private val passwordInput = Regex("""<input\b[^>]*type\s*=\s*['"]?password\b""", RegexOption.IGNORE_CASE)
+
     fun isLoginUrl(url: String): Boolean {
-        val lower = url.lowercase()
-        return lower.contains("cas.haust.edu.cn") ||
-            lower.contains("cas-haust-edu-cn-s.haust.edu.cn") ||
-            lower.contains("vpn.haust.edu.cn") ||
-            lower.contains("webvpn.haust.edu.cn") ||
-            Regex("/[^/]*login[^/]*/?(\\?.*)?$").containsMatchIn(lower)
+        val parsed = url.toHttpUrlOrNull() ?: return false
+        return parsed.host in setOf("cas.haust.edu.cn", "cas-haust-edu-cn-s.haust.edu.cn", "vpn.haust.edu.cn", "webvpn.haust.edu.cn") ||
+            (parsed.host == "jwgl-haust-edu-cn-s.haust.edu.cn" &&
+                parsed.encodedPath.trimEnd('/').substringAfterLast('/').contains("login", ignoreCase = true))
     }
 
     fun extractPageInfo(html: String, cookieHeader: String = "", setCookie: String = ""): EamsPageInfo {

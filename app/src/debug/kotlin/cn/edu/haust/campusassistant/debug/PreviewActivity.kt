@@ -721,7 +721,6 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
                         onPersistWeekendPref = { pref ->
                             userPrefs = userPrefs.copy(scheduleWeekendPref = pref)
                         },
-                        onPersistWeekAnchor = { _, _ -> },
                     )
                 }
             }

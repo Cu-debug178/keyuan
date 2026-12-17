@@ -1,9 +1,20 @@
 package cn.edu.haust.campusassistant.feature.study
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EamsSessionParityTest {
+
+    @Test
+    fun eamsPermissionErrorDoesNotExpireSchoolSession() {
+        val target = EamsParser.EXAM_TABLE_URL
+        assertFalse(EamsParser.requiresSchoolLogin(403, "$target?from=cas.haust.edu.cn", "暂无权限"))
+        assertFalse(EamsParser.requiresSchoolLogin(429, target, "请不要过快点击"))
+        assertTrue(EamsParser.requiresSchoolLogin(401, target, ""))
+        assertTrue(EamsParser.requiresSchoolLogin(200, "https://cas.haust.edu.cn/cas/login", ""))
+    }
     @Test fun semesterIsTakenFromTheLatestCookieOrOfficialInput() {
         val html = """<input name="semester.id" value="32"><input name="ids" value="1234">"""
         assertEquals(EamsPageInfo("1234", "32"), EamsParser.extractPageInfo(html))

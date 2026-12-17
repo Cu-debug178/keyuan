@@ -107,7 +107,6 @@ import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
-import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -386,7 +385,6 @@ fun StudyScreen(
                 },
                 onSubtitleChange = { scheduleSubtitle = it },
                 onPersistWeekendPref = { if (!demo) prefs.setScheduleWeekendPref(it) },
-                onPersistWeekAnchor = { week, monday -> if (!demo) prefs.setWeekAnchor(week, monday) },
             )
             StudyTab.EXAMS -> ExamsTabContent(
                 state = state,
@@ -467,9 +465,15 @@ fun ScheduleTabContent(
     onViewModeChange: (String) -> Unit = {},
     onSubtitleChange: (String) -> Unit = {},
     onPersistWeekendPref: suspend (String) -> Unit = {},
-    onPersistWeekAnchor: suspend (week: Int, mondayIso: String) -> Unit = { _, _ -> },
 ) {
-    val today = remember { LocalDate.now() }
+    val teachingZone = remember { ZoneId.of("Asia/Shanghai") }
+    var today by remember { mutableStateOf(LocalDate.now(teachingZone)) }
+    LaunchedEffect(teachingZone) {
+        while (true) {
+            today = LocalDate.now(teachingZone)
+            delay(15_000L)
+        }
+    }
     val todayWd = today.dayOfWeek.value
     // S7：周上限 20（`Schedule.tsx:10`）；「回本周」只回当前周，不改锚点、不持久化。
     val currentWeek = remember(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday, today) {
@@ -511,23 +515,6 @@ fun ScheduleTabContent(
         }
     }
     val nowMinutes = remember(clockTick) { BellSchedule.nowMinutes() }
-
-    // S5：用教务返回的「第 N 教学周」校准锚点（`App.tsx:1459-1467` 的 anchorFromSession）。
-    // 锚点周一 = 本次课表 fetchedAt 所在周的周一。
-    LaunchedEffect(state.courses.currentWeek, state.courses.fetchedAt) {
-        val cw = state.courses.currentWeek
-        if (cw !in 1..25) return@LaunchedEffect
-        val fetchedDate = if (state.courses.fetchedAt > 0L) {
-            Instant.ofEpochMilli(state.courses.fetchedAt).atZone(ZoneId.systemDefault()).toLocalDate()
-        } else today
-        val monday = BellSchedule.mondayOf(fetchedDate).toString()
-        if (userPrefs.weekAnchorWeek != cw || userPrefs.weekAnchorMonday != monday) {
-            onPersistWeekAnchor(cw, monday)
-        }
-        if (!weekTouched) {
-            selectedWeek = BellSchedule.computeCurrentWeek(cw, monday, today)
-        }
-    }
 
     // 周一的真实日期（`App.tsx:1528-1543`）：以锚点周一与锚点周次差推算选中周周一
     val anchorMonday = remember(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday, selectedWeek, today) {

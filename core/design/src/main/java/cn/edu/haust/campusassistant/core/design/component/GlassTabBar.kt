@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -126,8 +127,8 @@ fun GlassTabBar(
     val indicatorX = remember { Animatable(targetOffsetPx) }
     var offsetInitialized by remember { mutableStateOf(false) }
 
-    // 松手/切栏落位：slide 弹簧 omega=14, zeta=0.75（参考 SPRINGS.slide）。
-    LaunchedEffect(targetOffsetPx, dragPos != null, holdLensPos, reduced, refraction) {
+    // 跟手时直接定位，松手后按参考端 mobile-nav-pill 的曲线落位。
+    LaunchedEffect(targetOffsetPx, dragPos != null, holdLensPos, reduced) {
         if (!offsetInitialized || dragPos != null || reduced) {
             indicatorX.snapTo(targetOffsetPx)
             offsetInitialized = true
@@ -136,9 +137,9 @@ fun GlassTabBar(
         } else {
             indicatorX.animateTo(
                 targetValue = targetOffsetPx,
-                animationSpec = if (!refraction) tween(CCMotion.PILL_MS, easing = CCMotion.SpringEasing) else spring(
-                    dampingRatio = GlassLens.SLIDE_ZETA,
-                    stiffness = GlassLens.SLIDE_OMEGA * GlassLens.SLIDE_OMEGA,
+                animationSpec = tween(
+                    durationMillis = CCMotion.PILL_MS,
+                    easing = CubicBezierEasing(0.28f, 1.08f, 0.42f, 1f),
                 ),
             )
         }
@@ -330,16 +331,18 @@ fun GlassTabBar(
                 .drawWithContent {
                     drawContent()
                     if (GlassVisuals.drawsInnerHighlight(glassMode)) {
-                        val inset = 12.dp.toPx().coerceAtMost(size.width * 0.3f)
-                        val stroke = 1.2.dp.toPx()
+                        val inset = 1.dp.toPx()
+                        val stroke = if (dark) 1.dp.toPx() else 1.5.dp.toPx()
+                        val topLight = if (dark) Color(0x42FFFFFF) else Color(0xFAFFFFFF)
+                        val bottomShade = if (dark) Color(0x38000000) else Color(0x0F4F46E5)
                         drawLine(
-                            color = if (dark) Color(0x42FFFFFF) else Color(0xFAFFFFFF),
+                            brush = Brush.horizontalGradient(0f to Color.Transparent, 0.2f to topLight, 0.8f to topLight, 1f to Color.Transparent),
                             start = Offset(inset, stroke * 0.5f),
                             end = Offset(size.width - inset, stroke * 0.5f),
                             strokeWidth = stroke,
                         )
                         drawLine(
-                            color = if (dark) Color(0x38000000) else Color(0x0F4F46E5),
+                            brush = Brush.horizontalGradient(0f to Color.Transparent, 0.2f to bottomShade, 0.8f to bottomShade, 1f to Color.Transparent),
                             start = Offset(inset, size.height - stroke * 0.5f),
                             end = Offset(size.width - inset, size.height - stroke * 0.5f),
                             strokeWidth = stroke,
