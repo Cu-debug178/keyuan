@@ -87,9 +87,37 @@ class StudyRepository(
     private val readSchoolHome: (suspend () -> SchoolHomeInfo?)? = null,
     private val verifySchoolSession: (suspend () -> SchoolVerifyResult)? = null,
     private val renewClassroomToken: (suspend () -> String?)? = null,
+    /** 学习通 HTTP 未识别/为空时，由隐藏官方 WebView 加载渲染后页面的回退（原仓 fetchPage）。 */
+    private val loadChaoxingPage: (suspend (String, Long) -> CampusPageHtml?)? = null,
+    /** 分区鉴权失败时执行一次无感续登（原仓 silentReloginChaoxing）。 */
+    private val silentRelogin: (suspend () -> Boolean)? = null,
 ) {
     val loginMemory by lazy { cn.edu.haust.campusassistant.core.datastore.CampusLoginMemory(vault) }
     private val refreshes = RefreshQueue()
+
+    /** 旧入口 refreshChaoxing 等直接调用；仅返回一次恢复是否成功。 */
+    private suspend fun trySilentRelogin(): Boolean {
+        val action = silentRelogin ?: return false
+        return try {
+            action()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** 通过隐藏 WebView 加载渲染后的学习通页面；不可用时返回 null。 */
+    private suspend fun loadChaoxingFallback(url: String, timeoutMs: Long = 8_000L): CampusPageHtml? {
+        val loader = loadChaoxingPage ?: return null
+        return try {
+            loader(url, timeoutMs)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
     private var sessionRestored = false
     private val _state = MutableStateFlow(StudyUiState())
     val state: StateFlow<StudyUiState> = _state.asStateFlow()
@@ -479,7 +507,7 @@ class StudyRepository(
         }
     }
 
-    private suspend fun loadChaoxingDashboard() = withContext(Dispatchers.IO) {
+    private suspend fun loadChaoxingDashboard(retriedAfterRelogin: Boolean = false): Unit = withContext(Dispatchers.IO) {
         _state.update { it.copy(chaoxingBusy = true, chaoxingError = null) }
         if (isExamSafeMode()) {
             _state.update { it.copy(chaoxingBusy = false) }
@@ -508,8 +536,13 @@ class StudyRepository(
                     throw ChaoxingRiskException(response.status)
                 }
             }
-            val workPage = workResp?.let { ChaoxingParser.parseWorkListHtml(it.body, it.finalUrl) }
-            if (workPage?.loginRequired == true || (workResp != null && ChaoxingParser.isLoginUrl(workResp.finalUrl))) {
+            var workPage = workResp?.let { ChaoxingParser.parseWorkListHtml(it.body, it.finalUrl) }
+            val workLogin = workPage?.loginRequired == true || (workResp != null && ChaoxingParser.isLoginUrl(workResp.finalUrl))
+            if (workLogin) {
+                if (!retriedAfterRelogin && trySilentRelogin()) {
+                    loadChaoxingDashboard(retriedAfterRelogin = true)
+                    return@withContext
+                }
                 val recoveryMsg = if (ChaoxingRules.hasActiveChaoxingExam(cached, manualDone = manualDone)) {
                     "检测到进行中考试，已自动暂停学习通无感续登以防多端异常"
                 } else {
@@ -533,11 +566,15 @@ class StudyRepository(
 
             val examResp = examOutcome.getOrNull()
             val tableResp = tableOutcome.getOrNull()
-            val primaryExams = examResp?.let { ChaoxingParser.parseExamListHtml(it.body, it.finalUrl) }
-            val secondaryExams = tableResp?.let { ChaoxingParser.parseExamTableHtml(it.body, it.finalUrl) }
+            var primaryExams = examResp?.let { ChaoxingParser.parseExamListHtml(it.body, it.finalUrl) }
+            var secondaryExams = tableResp?.let { ChaoxingParser.parseExamTableHtml(it.body, it.finalUrl) }
             val examLogin = primaryExams?.loginRequired == true || ChaoxingParser.isLoginUrl(examResp?.finalUrl.orEmpty())
             val tableLogin = secondaryExams?.loginRequired == true || ChaoxingParser.isLoginUrl(tableResp?.finalUrl.orEmpty())
             if (examLogin && tableLogin) {
+                if (!retriedAfterRelogin && trySilentRelogin()) {
+                    loadChaoxingDashboard(retriedAfterRelogin = true)
+                    return@withContext
+                }
                 val recoveryMsg = if (ChaoxingRules.hasActiveChaoxingExam(cached, manualDone = manualDone)) {
                     "检测到进行中考试，已自动暂停学习通无感续登以防多端异常"
                 } else {
@@ -559,15 +596,59 @@ class StudyRepository(
                 return@withContext
             }
 
-            val workHttpOk = workResp != null && workResp.status in 200..299
-            val examPrimaryOk = examResp != null && examResp.status in 200..299
-            val examTableOk = tableResp != null && tableResp.status in 200..299
-            val workRecognized = workPage?.recognized == true
-            val workOk = workHttpOk && workRecognized
-            val primaryRecognized = primaryExams?.recognized == true
-            val secondaryRecognized = secondaryExams?.recognized == true
-            val examsOk = (examPrimaryOk && primaryRecognized) || (examTableOk && secondaryRecognized)
-            val examAnyUnrecognized = (examPrimaryOk && !primaryRecognized) || (examTableOk && !secondaryRecognized)
+            var workHttpOk = workResp != null && workResp.status in 200..299
+            var examPrimaryOk = examResp != null && examResp.status in 200..299
+            var examTableOk = tableResp != null && tableResp.status in 200..299
+            var workRecognized = workPage?.recognized == true
+            var workOk = workHttpOk && workRecognized
+            var primaryRecognized = primaryExams?.recognized == true
+            var secondaryRecognized = secondaryExams?.recognized == true
+            var examsOk = (examPrimaryOk && primaryRecognized) || (examTableOk && secondaryRecognized)
+            var examAnyUnrecognized = (examPrimaryOk && !primaryRecognized) || (examTableOk && !secondaryRecognized)
+
+            // 原仓 readDashboardPage：HTTP 未识别或只有空占位时，在隐藏 WebView 渲染后重读。
+            // 看板首屏仅在仍未识别时逐个兜底，不改变成功路径请求数。
+            if (!workOk && loadChaoxingPage != null) {
+                val page = loadChaoxingFallback(ChaoxingParser.WORK_URL, 8_000L)
+                if (page != null) {
+                    if (ChaoxingParser.isLoginUrl(page.url)) {
+                        if (!retriedAfterRelogin && trySilentRelogin()) {
+                            loadChaoxingDashboard(retriedAfterRelogin = true)
+                            return@withContext
+                        }
+                    } else {
+                        val parsed = runCatching { ChaoxingParser.parseWorkListHtml(page.html, page.url) }.getOrNull()
+                        if (parsed != null && parsed.recognized) {
+                            workPage = parsed
+                            workHttpOk = true
+                            workRecognized = true
+                            workOk = true
+                        }
+                    }
+                }
+            }
+            if (!examsOk && loadChaoxingPage != null) {
+                val primPage = loadChaoxingFallback(ChaoxingParser.EXAM_URL, 5_000L)
+                if (primPage != null && !ChaoxingParser.isLoginUrl(primPage.url)) {
+                    val parsed = runCatching { ChaoxingParser.parseExamListHtml(primPage.html, primPage.url) }.getOrNull()
+                    if (parsed != null && parsed.recognized) {
+                        primaryExams = parsed
+                        examPrimaryOk = true
+                        primaryRecognized = true
+                    }
+                }
+                val tablePage = loadChaoxingFallback(ChaoxingParser.EXAM_TABLE_URL, 5_000L)
+                if (tablePage != null && !ChaoxingParser.isLoginUrl(tablePage.url)) {
+                    val parsed = runCatching { ChaoxingParser.parseExamTableHtml(tablePage.html, tablePage.url) }.getOrNull()
+                    if (parsed != null && parsed.recognized) {
+                        secondaryExams = parsed
+                        examTableOk = true
+                        secondaryRecognized = true
+                    }
+                }
+                examsOk = (examPrimaryOk && primaryRecognized) || (examTableOk && secondaryRecognized)
+                examAnyUnrecognized = (examPrimaryOk && !primaryRecognized) || (examTableOk && !secondaryRecognized)
+            }
 
             val courses = if (!workOk && !examsOk) {
                 cached.courses
@@ -678,7 +759,7 @@ class StudyRepository(
         }
     }
 
-    private suspend fun loadActivities(force: Boolean) = withContext(Dispatchers.IO) {
+    private suspend fun loadActivities(force: Boolean, retriedAfterRelogin: Boolean = false): Unit = withContext(Dispatchers.IO) {
         if (isExamSafeMode()) return@withContext
         val cached = _state.value.chaoxingActivities
         val ignored = prefs.preferences.first().ignoredChaoxingCourses
@@ -694,10 +775,17 @@ class StudyRepository(
             val courses = fetchChaoxingCoursesInternal()
             val selected = ChaoxingParser.filterCoursesByIgnoredCourses(courses, ignored)
             val activities = loadChaoxingCourseBatch(selected) { course ->
-                val body = getChaoxingText(
-                    ChaoxingParser.activityListUrl(course, mapOf("_" to System.currentTimeMillis().toString())),
-                    ChaoxingParser.MOBILE_ORIGIN + "/",
-                )
+                val url = ChaoxingParser.activityListUrl(course, mapOf("_" to System.currentTimeMillis().toString()))
+                val body = try {
+                    val httpBody = getChaoxingText(url, ChaoxingParser.MOBILE_ORIGIN + "/")
+                    // JSON 接口若返回登录页/空壳则由隐藏 WebView 取渲染后的 JSON。
+                    if (httpBody.trim().startsWith("{") || httpBody.trim().startsWith("[")) httpBody
+                    else loadChaoxingFallback(url)?.html?.takeIf { it.isNotBlank() } ?: httpBody
+                } catch (auth: ChaoxingAuthException) {
+                    val page = loadChaoxingFallback(url)
+                    if (page == null || page.url.toHttpUrlOrNull()?.host == "passport2.chaoxing.com") throw auth
+                    page.html
+                }
                 ChaoxingParser.parseActivityListJson(body, course)
             }.flatten()
             val result = ChaoxingActivitiesResult(
@@ -709,6 +797,10 @@ class StudyRepository(
             activityExcludedCourses = excluded
             _state.update { it.copy(chaoxingActivities = result, chaoxingActivitiesBusy = false) }
         } catch (_: ChaoxingAuthException) {
+            if (!retriedAfterRelogin && trySilentRelogin()) {
+                loadActivities(force = true, retriedAfterRelogin = true)
+                return@withContext
+            }
             _state.update {
                 it.copy(
                     chaoxingActivitiesBusy = false,
@@ -761,7 +853,7 @@ class StudyRepository(
         }
     }
 
-    private suspend fun loadProgress(force: Boolean) = withContext(Dispatchers.IO) {
+    private suspend fun loadProgress(force: Boolean, retriedAfterRelogin: Boolean = false): Unit = withContext(Dispatchers.IO) {
         if (isExamSafeMode()) return@withContext
         val cached = _state.value.chaoxingProgress
         val ignored = prefs.preferences.first().ignoredChaoxingCourses
@@ -776,7 +868,16 @@ class StudyRepository(
         try {
             val courses = fetchChaoxingCoursesInternal()
             val selected = ChaoxingParser.filterCoursesByIgnoredCourses(courses, ignored)
-            val progress = loadChaoxingCourseBatch(selected) { course -> progressLoader.load(course, ::getChaoxingText) }
+            val progress = loadChaoxingCourseBatch(selected) { course ->
+                progressLoader.load(course) { url, referer ->
+                    val httpText = getChaoxingText(url, referer)
+                    val trimmed = httpText.trim()
+                    // 进度 index 需要页面 DOM 时可读 rendered HTML；job JSON 原样返回。
+                    if (trimmed.startsWith("{") || trimmed.startsWith("[")) return@load httpText
+                    val fallback = loadChaoxingFallback(url)?.html
+                    fallback?.takeIf { it.isNotBlank() } ?: httpText
+                }
+            }
             progressExcludedCourses = excluded
             _state.update {
                 it.copy(
@@ -790,6 +891,10 @@ class StudyRepository(
                 )
             }
         } catch (_: ChaoxingAuthException) {
+            if (!retriedAfterRelogin && trySilentRelogin()) {
+                loadProgress(force = true, retriedAfterRelogin = true)
+                return@withContext
+            }
             _state.update {
                 it.copy(
                     chaoxingProgressBusy = false,
@@ -899,13 +1004,7 @@ class StudyRepository(
         withContext(Dispatchers.IO) {
             if (isExamSafeMode()) return@withContext ChaoxingCourseMaterialsResult(error = "考试安全模式已开启")
             val url = ChaoxingParser.courseMaterialsUrl(course, folderId, folderEnc.ifBlank { course.enc })
-            try {
-                val response = http.get(url, mapOf("Referer" to ChaoxingParser.MOOC2_ORIGIN + "/"))
-                if (response.status == 401 || ChaoxingParser.isLoginUrl(response.finalUrl)) {
-                    return@withContext ChaoxingCourseMaterialsResult(authRequired = true)
-                }
-                require(response.status in 200..299)
-                val content = ChaoxingParser.parseMaterialsPage(response.body, course)
+            fun result(content: ChaoxingParser.MaterialsPage): ChaoxingCourseMaterialsResult =
                 ChaoxingCourseMaterialsResult(
                     loggedIn = true,
                     courseId = course.courseId,
@@ -915,10 +1014,50 @@ class StudyRepository(
                     fetchedAt = System.currentTimeMillis(),
                     error = if (content.recognized) null else "未能识别课程资料页面",
                 )
+            // 原仓 chaoxing.ts:1231-1490：先 HTTP，未识别/无资料时用隐藏官方 WebView 获取渲染后的页面。
+            suspend fun fallback(): ChaoxingCourseMaterialsResult? {
+                val page = loadChaoxingFallback(url, 8_000L) ?: return null
+                if (ChaoxingParser.isLoginUrl(page.url)) return ChaoxingCourseMaterialsResult(authRequired = true)
+                return runCatching { result(ChaoxingParser.parseMaterialsPage(page.html, course)) }
+                    .getOrElse {
+                        if (it is ChaoxingAuthException) ChaoxingCourseMaterialsResult(authRequired = true)
+                        else ChaoxingCourseMaterialsResult(error = "课程资料加载失败，请检查网络后再试")
+                    }
+            }
+            try {
+                val response = http.get(url, mapOf("Referer" to ChaoxingParser.MOOC2_ORIGIN + "/"))
+                if (response.status == 403 || response.status == 429) {
+                    chaoxingRiskCoolUntil = System.currentTimeMillis() + 5 * 60_000L
+                    throw ChaoxingRiskException(response.status)
+                }
+                if (response.status == 401 || ChaoxingParser.isLoginUrl(response.finalUrl)) {
+                    if (trySilentRelogin()) {
+                        val retry = http.get(url, mapOf("Referer" to ChaoxingParser.MOOC2_ORIGIN + "/"))
+                        if (retry.status in 200..299) {
+                            runCatching { result(ChaoxingParser.parseMaterialsPage(retry.body, course)) }.getOrNull()?.let { return@withContext it }
+                        }
+                    }
+                    return@withContext ChaoxingCourseMaterialsResult(authRequired = true)
+                }
+                require(response.status in 200..299)
+                val content = ChaoxingParser.parseMaterialsPage(response.body, course)
+                if (content.recognized) return@withContext result(content)
+                return@withContext fallback() ?: result(content)
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (auth: ChaoxingAuthException) {
+                if (trySilentRelogin()) {
+                    runCatching {
+                        val retry = http.get(url, mapOf("Referer" to ChaoxingParser.MOOC2_ORIGIN + "/"))
+                        if (retry.status in 200..299) result(ChaoxingParser.parseMaterialsPage(retry.body, course)) else null
+                    }.getOrNull()?.let { return@withContext it }
+                }
+                fallback()?.takeIf { !it.error.isNullOrEmpty() || it.authRequired }?.let { return@withContext it }
+                ChaoxingCourseMaterialsResult(authRequired = true)
+            } catch (risk: ChaoxingRiskException) {
+                ChaoxingCourseMaterialsResult(error = "学习通请求受限，请稍后再试")
             } catch (_: Exception) {
-                ChaoxingCourseMaterialsResult(error = "课程资料加载失败，请检查网络后再试")
+                fallback() ?: ChaoxingCourseMaterialsResult(error = "课程资料加载失败，请检查网络后再试")
             }
         }
 

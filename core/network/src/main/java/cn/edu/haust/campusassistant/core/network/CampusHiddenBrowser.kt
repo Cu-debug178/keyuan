@@ -310,6 +310,28 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         html?.let { CampusPageHtml(web.url ?: landed, it) }
     }
 
+    /**
+     * 学习通页面在隐藏 WebView 中加载并读取渲染后的 HTML（原仓 chaoxing.ts:612-666 的 WebView 兜底）。
+     * 每个页面使用独立的临时 profile + 原生 CookieJar 种子；加载完成后短暂等待前端异步渲染。
+     */
+    suspend fun loadChaoxingHtml(url: String, timeoutMs: Long = 12_000L, settleMs: Long = 900L): CampusPageHtml? =
+        browser(CHAOXING) {
+            val landed = load(url, timeoutMs)
+            if (settleMs > 0) kotlinx.coroutines.delay(settleMs)
+            if (isChaoxingLoginUrlCompat(web.url ?: landed)) {
+                return@browser CampusPageHtml("", web.url ?: landed)
+            }
+            val html = evaluate("(() => { const t = (document.body?.innerText || '').trim(); const c = t.charCodeAt(0); return (c === 123 || c === 91) ? t : (document.documentElement?.outerHTML || ''); })()")
+            if (html.isBlank()) return@browser null
+            export()
+            CampusPageHtml(html, web.url ?: landed)
+        }
+
+    private fun isChaoxingLoginUrlCompat(url: String): Boolean {
+        val host = url.toHttpUrlOrNull()?.host.orEmpty()
+        return host == "passport2.chaoxing.com" || url.contains("/login", ignoreCase = true)
+    }
+
     suspend fun loadNoticeHtml(url: String, timeoutMs: Long = 10_000L): CampusPageHtml? = browser(SCHOOL) {
         val landed = load(url, timeoutMs)
         if (isSchoolLogin(landed)) return@browser null

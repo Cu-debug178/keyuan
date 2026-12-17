@@ -14,13 +14,13 @@ internal class ChaoxingProgressLoader(private val now: () -> Long = System::curr
 
     suspend fun load(
         course: ChaoxingCourse,
-        get: (url: String, referer: String?) -> String,
+        get: suspend (url: String, referer: String?) -> String,
     ): ChaoxingCourseProgress {
         val key = course.courseId to course.clazzId
         val url = ChaoxingParser.progressIndexUrl(course, includeStuenc = false)
         val cached = cache[key]?.takeIf { now() - it.savedAt < PENC_TTL_MS }
 
-        fun readPage(): ChaoxingParser.ProgressPage {
+        suspend fun readPage(): ChaoxingParser.ProgressPage {
             val page = ChaoxingParser.parseProgressPage(get(ChaoxingParser.progressIndexUrl(course), null))
             if (page.pEnc.isNotEmpty()) cache[key] = CachedPenc(page.pEnc, now())
             return page
