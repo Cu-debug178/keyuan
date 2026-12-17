@@ -26,9 +26,18 @@ internal const val DORM_OPTIONS_CACHE_TTL_MS = 7L * 24 * 60 * 60 * 1000L
 private const val DORM_OPTIONS_CACHE_MAX_ENTRIES = 32
 
 data class RoomOption(val id: String, val name: String)
-data class PowerRoom(val area: RoomOption, val building: RoomOption, val room: RoomOption) {
+data class PowerRoom(
+    val area: RoomOption,
+    val building: RoomOption,
+    val room: RoomOption,
+    /** 上游 DormRoom.displayName：查询后由 Czxm 或 area/build/room 归一化写入绑定。 */
+    val displayName: String = "",
+) {
     val key get() = area.id + ":" + building.id + ":" + room.id
-    val label get() = building.name + " " + room.name
+    /** 上游 Home.tsx:1686 / DormBinding：displayName || `${areaName} ${buildName} ${roomName}`。 */
+    val label get() = displayName.ifBlank {
+        listOf(area.name, building.name, room.name).filter { it.isNotBlank() }.joinToString(" ")
+    }
 }
 data class DormPowerReading(val remaining: Double, val used: Double?, val title: String, val syncedAt: Long)
 data class DormPowerState(
@@ -246,11 +255,7 @@ class DormPowerRepository(
 
     suspend fun bind(room: PowerRoom) = withContext(Dispatchers.IO) {
         require(DormPowerFormat.validRoom(room))
-        vault.write(DORM_BINDING_KEY, buildJsonObject {
-            for ((key, option) in listOf("area" to room.area, "building" to room.building, "room" to room.room)) {
-                putJsonObject(key) { put("id", option.id); put("name", option.name) }
-            }
-        }.toString())
+        vault.write(DORM_BINDING_KEY, encodeRoom(room))
         _state.value = DormPowerState(room)
         refresh()
     }
@@ -302,13 +307,18 @@ class DormPowerRepository(
                 val reading = DormPowerFormat.reading(
                     post("/xysf/aAppPage/index.aspx/GetRechargeInfo", data), room, System.currentTimeMillis(),
                 )
+                // 原仓 dorm-electricity.ts:375-382：查询成功把 displayName(Czxm) 归一回绑定并持久化。
+                val canonical = if (reading.title.isNotBlank() && reading.title != room.displayName) {
+                    room.copy(displayName = reading.title)
+                } else room
+                if (canonical != room) vault.write(DORM_BINDING_KEY, encodeRoom(canonical))
                 if (_state.value.room == room) {
                     snapshots.save(DORM_READING_CACHE, buildJsonObject {
                         put("room", room.key); put("remaining", reading.remaining)
                         reading.used?.let { put("used", it) }
                         put("title", reading.title); put("at", reading.syncedAt)
                     }.toString())
-                    _state.value = DormPowerState(room, reading)
+                    _state.value = DormPowerState(canonical, reading)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -397,12 +407,22 @@ class DormPowerRepository(
         put("IsLxr", false); put("IsDefault", false); put("IsFirst", false)
     }
 
+    private fun encodeRoom(room: PowerRoom): String = buildJsonObject {
+        for ((key, option) in listOf("area" to room.area, "building" to room.building, "room" to room.room)) {
+            putJsonObject(key) { put("id", option.id); put("name", option.name) }
+        }
+        if (room.displayName.isNotBlank()) put("displayName", room.displayName)
+    }.toString()
+
     private fun decodeRoom(raw: String): PowerRoom? = runCatching {
         val obj = Json.parseToJsonElement(raw).jsonObject
         fun option(key: String): RoomOption {
             val saved = obj.getValue(key).jsonObject
             return RoomOption(saved.str("id"), saved.str("name"))
         }
-        PowerRoom(option("area"), option("building"), option("room")).takeIf(DormPowerFormat::validRoom)
+        PowerRoom(
+            option("area"), option("building"), option("room"),
+            obj["displayName"]?.jsonPrimitive?.contentOrNull.orEmpty().trim(),
+        ).takeIf(DormPowerFormat::validRoom)
     }.getOrNull()
 }

@@ -31,4 +31,10 @@ class DormPowerFormatTest {
         val reading = """{"RetCode":"T","Content":{"CzThirdInfo":{"DepName":12.5}}}"""
         assertEquals("开元/乾园4号楼/001", DormPowerFormat.reading(reading, room, 1000L).title)
     }
+
+    @Test fun roomLabelUsesDisplayNameOrAreaBuildingRoomLikeUpstream() {
+        assertEquals("开元 乾园4号楼 001", room.label)
+        assertEquals("开元-乾园4号楼001", room.copy(displayName = "开元-乾园4号楼001").label)
+    }
+
 }
