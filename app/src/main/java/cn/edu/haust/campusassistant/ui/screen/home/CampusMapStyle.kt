@@ -51,6 +51,8 @@ object CampusMapStyle {
         dark: Boolean,
         layers: Map<String, String>,
         details: CampusMapDetails? = null,
+        /** `fine3D && campusId === 'kaiyuan'`：GPT/开元精细 3D 专用底图调色板（KaiyuanMap.tsx:83）。 */
+        gptPalette: Boolean = false,
     ): String {
         val sb = StringBuilder(128 * 1024)
 
@@ -123,25 +125,25 @@ object CampusMapStyle {
         // 1. bg
         addLayer(
             "bg", "background",
-            "{\"paint\":{\"background-color\":\"${if (dark) "#111b28" else "#edf2f7"}\"}}",
+            "{\"paint\":{\"background-color\":\"${when { gptPalette && dark -> "#172a32"; gptPalette -> "#dbe6de"; dark -> "#111b28"; else -> "#edf2f7" }}\"}}",
         )
         // 2. campus-ground
         addLayer(
             "campus-ground", "fill",
-            "{\"source\":\"campus\",\"paint\":{\"fill-color\":\"${if (dark) "#192738" else "#f1f5f9"}\"}}",
+            "{\"source\":\"campus\",\"paint\":{\"fill-color\":\"${when { gptPalette && dark -> "#243e44"; gptPalette -> "#cde0cb"; dark -> "#192738"; else -> "#f1f5f9" }}\"}}",
         )
         // 3. campus-outline
         addLayer(
             "campus-outline", "line",
-            "{\"source\":\"campus\",\"paint\":{\"line-color\":\"${if (dark) "#314763" else "#c4d0df"}\",\"line-width\":1.2}}",
+            "{\"source\":\"campus\",\"paint\":{\"line-color\":\"${when { gptPalette && dark -> "#34535c"; gptPalette -> "#b2c8b4"; dark -> "#314763"; else -> "#c4d0df" }}\",\"line-width\":1.2}}",
         )
         // 4. paved-areas（surface 里 kind != bridge 的部分）
         addLayer(
             "paved-areas", "fill",
             "{\"source\":\"surfaces\"," +
                 "\"filter\":[\"!=\",[\"get\",\"kind\"],\"bridge\"]," +
-                "\"paint\":{\"fill-color\":${matchKind(dark)}," +
-                "\"fill-outline-color\":\"${if (dark) "#30435c" else "#d8dde6"}\"}}",
+                "\"paint\":{\"fill-color\":${matchKind(dark, gptPalette)}," +
+                "\"fill-outline-color\":\"${when { gptPalette && dark -> "#3b535e"; gptPalette -> "#d5d2c8"; dark -> "#30435c"; else -> "#d8dde6" }}\"}}",
         )
         // 5. sports-track-pads（西苑南院操场补全外圈跑道底面，置于绿地与球场下方）
         addLayer(
@@ -152,7 +154,7 @@ object CampusMapStyle {
         // 6. green-areas
         addLayer(
             "green-areas", "fill",
-            "{\"source\":\"green\",\"paint\":{\"fill-color\":${greenColor(dark)}}}",
+            "{\"source\":\"green\",\"paint\":{\"fill-color\":${greenColor(dark, gptPalette)}}}",
         )
         // 7. sports-court-pads（独立篮球场 / 网球排球场内场底面，高德同款青蓝底色）
         addLayer(
@@ -202,26 +204,30 @@ object CampusMapStyle {
         // 12. water-areas
         addLayer(
             "water-areas", "fill",
-            "{\"source\":\"water\",\"paint\":{\"fill-color\":\"${if (dark) "#113357" else "#96cef7"}\"}}",
+            "{\"source\":\"water\",\"paint\":{\"fill-color\":\"${when { gptPalette && dark -> "#174969"; gptPalette -> "#55aacb"; dark -> "#113357"; else -> "#96cef7" }}\"}}",
         )
         // 13. shoreline
         addLayer(
             "shoreline", "line",
-            "{\"source\":\"water\",\"paint\":{\"line-color\":\"${if (dark) "#2d5c8a" else "#6db3e6"}\",\"line-width\":1.0}}",
+            "{\"source\":\"water\",\"paint\":{\"line-color\":\"${when { gptPalette && dark -> "#255f7e"; gptPalette -> "#b7d0cb"; dark -> "#2d5c8a"; else -> "#6db3e6" }}\",\"line-width\":1.0}}",
         )
         // 14-19. 三级道路 × 双层描边（`KaiyuanMap.tsx:126-139`）
         // 每条道路先画 casing（描边，宽一点），再画内芯（白）。
         data class RoadSpec(val kind: String, val wide: Double, val near: Double, val color: String)
-        val roads = listOf(
+        val roads = if (gptPalette) listOf(
+            RoadSpec("path", 1.1, 2.8, if (dark) "#324852" else "#eceae2"),
+            RoadSpec("campus", 2.3, 7.2, if (dark) "#384e58" else "#e4e6e1"),
+            RoadSpec("major", 4.5, 14.0, if (dark) "#3f5662" else "#d2d8d9"),
+        ) else listOf(
             RoadSpec("path", 1.0, 2.6, if (dark) "#213044" else "#f8f9fb"),
             RoadSpec("campus", 2.2, 7.2, if (dark) "#26384f" else "#ffffff"),
             RoadSpec("major", 4.5, 14.0, if (dark) "#2e435e" else "#ffffff"),
         )
         for (r in roads) {
             for (casing in listOf(true, false)) {
-                val edge = if (casing) 1.2 else 0.0
+                val edge = if (casing) (if (gptPalette) 0.6 else 1.2) else 0.0
                 val id = if (casing) "roads-${r.kind}-casing" else "roads-${r.kind}"
-                val color = if (casing) (if (dark) "#0d1520" else "#cfd8e3") else r.color
+                val color = if (casing) (when { gptPalette && dark -> "#23363f"; gptPalette -> "#c6d1c8"; dark -> "#0d1520"; else -> "#cfd8e3" }) else r.color
                 addLayer(
                     id, "line",
                     "{\"source\":\"roads\"," +
@@ -248,6 +254,7 @@ object CampusMapStyle {
         addLayer(
             "bridge-decks", "fill",
             "{\"source\":\"surfaces\",\"filter\":[\"==\",[\"get\",\"kind\"],\"bridge\"]," +
+                (if (gptPalette) "\"layout\":{\"visibility\":\"none\"}," else "") +
                 "\"paint\":{\"fill-color\":\"${if (dark) "#3e5370" else "#ece4d5"}\"," +
                 "\"fill-outline-color\":\"${if (dark) "#6883a8" else "#b9ac96"}\"}}",
         )
@@ -255,8 +262,8 @@ object CampusMapStyle {
         addLayer(
             "building-contact-shadow", "fill",
             "{\"source\":\"buildings\",\"paint\":{" +
-                "\"fill-color\":\"${if (dark) "#050a12" else "#6b7285"}\"," +
-                "\"fill-opacity\":${if (dark) "0.34" else "0.12"}," +
+                "\"fill-color\":\"${when { gptPalette && dark -> "#0c1820"; gptPalette -> "#6a7c70"; dark -> "#050a12"; else -> "#6b7285" }}\"," +
+                "\"fill-opacity\":${when { gptPalette && dark -> "0.3"; gptPalette -> "0.16"; dark -> "0.34"; else -> "0.12" }}," +
                 "\"fill-translate\":[2.2,2.8]}}",
         )
         // 23. building-selected-halo
@@ -330,23 +337,25 @@ object CampusMapStyle {
     private class Layer(val id: String, val type: String, val json: String)
 
     /** 数字格式化：整数不带 `.0`（MapLibre 表达式里 1 和 1.0 等价，但输出更短）。 */
-    private fun fmt(v: Double): String =
-        if (v == v.toLong().toDouble()) v.toLong().toString() else v.toString()
+    private fun fmt(v: Double): String {
+        val rounded = Math.round(v * 1_000_000.0) / 1_000_000.0
+        return if (rounded == rounded.toLong().toDouble()) rounded.toLong().toString() else rounded.toString()
+    }
 
     /** `['match', ['get','kind'], 'parking', …, 'residential', …, fallback]` */
-    private fun matchKind(dark: Boolean): String = "[\"match\",[\"get\",\"kind\"]," +
-        "\"parking\",\"${if (dark) "#203044" else "#e4e8ee"}\"," +
-        "\"residential\",\"${if (dark) "#1b2839" else "#eaedf2"}\"," +
-        "\"${if (dark) "#223146" else "#e9e6df"}\"]"
+    private fun matchKind(dark: Boolean, gpt: Boolean = false): String = "[\"match\",[\"get\",\"kind\"]," +
+        "\"parking\",\"${when { gpt && dark -> "#2c414a"; gpt -> "#dfe2db"; dark -> "#203044"; else -> "#e4e8ee" }}\"," +
+        "\"residential\",\"${when { gpt && dark -> "#283d44"; gpt -> "#e2e5de"; dark -> "#1b2839"; else -> "#eaedf2" }}\"," +
+        "\"${when { gpt && dark -> "#31464f"; gpt -> "#e7e3da"; dark -> "#223146"; else -> "#e9e6df" }}\"]"
 
     /** `KaiyuanMap.tsx:174-183` 的 green 配色（跑道红 / 球场绿 / 看台灰 / 岛绿）。 */
-    private fun greenColor(dark: Boolean): String = "[\"match\",[\"get\",\"kind\"]," +
+    private fun greenColor(dark: Boolean, gpt: Boolean = false): String = "[\"match\",[\"get\",\"kind\"]," +
         "\"track\",\"${if (dark) "#3d2f3a" else "#df9f92"}\"," +
         "\"pitch\",\"${if (dark) "#1b474d" else "#9ed8b8"}\"," +
         "\"stadium\",\"${if (dark) "#362e3a" else "#d7e3dc"}\"," +
         "\"bleachers\",\"${if (dark) "#2c3d52" else "#dfe4ec"}\"," +
-        "\"island\",\"${if (dark) "#16453c" else "#bce0b6"}\"," +
-        "\"${if (dark) "#113c34" else "#ccead4"}\"]"
+        "\"island\",\"${when { gpt && dark -> "#254444"; gpt -> "#c6dec3"; dark -> "#16453c"; else -> "#bce0b6" }}\"," +
+        "\"${when { gpt && dark -> "#214242"; gpt -> "#bcd7b8"; dark -> "#113c34"; else -> "#ccead4" }}\"]"
 
     /** `KaiyuanMap.tsx:70-84` 的 `buildingColor`（含选中态与 context 态）。 */
     private fun buildingColor(

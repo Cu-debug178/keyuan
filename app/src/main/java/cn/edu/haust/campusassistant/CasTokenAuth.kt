@@ -153,13 +153,17 @@ class CasTokenAuth(
 
     suspend fun fetchIdToken(): CasTokenResult = withContext(Dispatchers.IO) {
         val cred = vault.loadSchoolCredential()
-            ?: return@withContext CasTokenResult.Error("NO_SAVED_CREDENTIAL", "请先登录教务并勾选“保存密码”，再查询电费")
+            ?: run {
+                cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(stage = "cas_token_no_credential", outcome = "fail")
+                return@withContext CasTokenResult.Error("NO_SAVED_CREDENTIAL", "请先登录教务并勾选“保存密码”，再查询电费")
+            }
 
         val cached = readCachedJwt()
         val nowMs = now()
         val cachedValid = cached != null && cached.username == cred.account &&
             cached.expSec * 1000L - nowMs > 60_000L
         if (cachedValid && cached!!.expSec * 1000L - nowMs > 24 * 3600_000L) {
+            cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(stage = "cas_token_cache_hit", outcome = "ok")
             return@withContext CasTokenResult.Success(cached.token, cred.account)
         }
 
@@ -176,12 +180,14 @@ class CasTokenAuth(
 
             if (CampusLoginMemory.isSchoolLockActive(vault.read(CampusLoginMemory.SCHOOL_LOCK_UNTIL), curNow)) {
                 if (reValid) return@withLock CasTokenResult.Success(rechecked!!.token, latestCred.account)
+                cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(stage = "cas_token_lock_active", outcome = "blocked", reason = "school_lock")
                 return@withLock CasTokenResult.Error("CAS_TOKEN_ERROR", "统一身份认证防锁号保护中，请 5 分钟后再试")
             }
 
             val lastFail = vault.read(Vault.KEY_AIRCON_FAIL_AT)?.toLongOrNull() ?: 0L
             if (lastFail > 0L && curNow - lastFail in 0L until FAIL_COOLDOWN_MS) {
                 if (reValid) return@withLock CasTokenResult.Success(rechecked!!.token, latestCred.account)
+                cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(stage = "cas_token_cooldown", outcome = "blocked", reason = "fail_cooldown")
                 return@withLock CasTokenResult.Error(
                     "CAS_TOKEN_ERROR",
                     "电费认证冷却中（防锁号保护），请稍后重试",
@@ -209,15 +215,21 @@ class CasTokenAuth(
                 val msg = obj?.get("message")?.jsonPrimitive?.contentOrNull
                     ?: obj?.get("msg")?.jsonPrimitive?.contentOrNull
                     ?: "HTTP $status"
-                if (CAS_CREDENTIAL_REJECTED.containsMatchIn(msg)) {
+                val rejected = CAS_CREDENTIAL_REJECTED.containsMatchIn(msg)
+                if (rejected) {
                     vault.write(CampusLoginMemory.SCHOOL_LOCK_UNTIL, (now() + CampusLoginMemory.SCHOOL_LOCK_MS).toString())
                 }
+                cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(
+                    stage = if (rejected) "cas_credential_rejected" else "cas_token_failed",
+                    httpStatus = status, outcome = "fail", reason = if (rejected) "credentials" else "no_token",
+                )
                 if (reValid) return@withLock CasTokenResult.Success(rechecked!!.token, latestCred.account)
                 return@withLock CasTokenResult.Error("CAS_TOKEN_ERROR", "统一身份认证换取电费令牌失败（$msg）")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
                 vault.write(Vault.KEY_AIRCON_FAIL_AT, now().toString())
+                cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(stage = "cas_token_network", outcome = "fail", reason = e.javaClass.simpleName)
                 if (reValid) return@withLock CasTokenResult.Success(rechecked!!.token, latestCred.account)
                 return@withLock CasTokenResult.Error(
                     "CAS_TOKEN_NETWORK",

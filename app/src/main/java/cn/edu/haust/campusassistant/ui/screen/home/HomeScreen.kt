@@ -251,7 +251,9 @@ fun HomeScreen(
     var mapStyleJson by remember { mutableStateOf<String?>(null) }
     var mapLoadFailed by remember { mutableStateOf(false) }
     var roadLabels by remember { mutableStateOf<List<RoadLabelAnchor>>(emptyList()) }
-    LaunchedEffect(dark, campusId) {
+    // 声明在样式生成之前：开元 D3 精细模型要求 GPT 专用调色板，切换视图模式需重建 style。
+    var viewMode by remember { mutableStateOf(HomeMapViewMode.D25) }
+    LaunchedEffect(dark, campusId, viewMode) {
         val data = withContext(Dispatchers.IO) {
             val source = JsonCampusSource.loadSource(context, campusId) ?: return@withContext null
             val details = CampusMapDetailBuilder.build(campusId, source.rawGeo())
@@ -259,6 +261,7 @@ fun HomeScreen(
                 dark = dark,
                 layers = source.rawLayers(),
                 details = details,
+                gptPalette = CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_KAIYUAN && viewMode == HomeMapViewMode.D3,
             ) to details.roadLabels
         }
         mapLoadFailed = data == null
@@ -345,7 +348,6 @@ fun HomeScreen(
     } else if (sheetOpen) 1f else 0f
 
     // ── 地图交互态 ──────────────────────────────────────────────────────
-    var viewMode by remember { mutableStateOf(HomeMapViewMode.D25) }
     var resetSeq by remember { mutableIntStateOf(0) }
     var searchOpen by remember { mutableStateOf(false) }
     var mapQuery by remember { mutableStateOf("") }

@@ -219,6 +219,8 @@ class Campus : Application() {
             readSchoolHome = campusBrowser::readSchoolHomeInfo,
             verifySchoolSession = campusBrowser::verifySchoolSession,
             renewClassroomToken = { (casTokenAuth.fetchIdToken() as? CasTokenResult.Success)?.token },
+            loadChaoxingPage = { url, timeoutMs -> campusBrowser.loadChaoxingHtml(url, timeoutMs) },
+            silentRelogin = { recoverCampus(CampusAuthTarget.CHAOXING) == CampusRelogin.SUCCESS },
         )
     }
     val notices by lazy {

@@ -239,4 +239,42 @@ class CampusMapStyleTest {
             assertTrue("缺少 elevated kind $it", s.contains("\"$it\""))
         }
     }
+
+    @Test
+    fun `gpt palette only for kaiyuan fine 3d uses upstream colors and hides bridge decks`() {
+        val gpt = CampusMapStyle.build(dark = false, layers = minimalLayers(), gptPalette = true)
+        assertTrue(gpt.contains("\"background-color\":\"#dbe6de\""))
+        assertTrue(gpt.contains("\"fill-color\":\"#cde0cb\""))
+        assertTrue(gpt.contains("\"line-color\":\"#b2c8b4\""))
+        assertTrue(gpt.contains("\"fill-color\":\"#55aacb\""))
+        assertTrue(gpt.contains("\"line-color\":\"#b7d0cb\""))
+        assertTrue(gpt.contains("\"visibility\":\"none\""))
+        assertTrue(gpt.contains("#e7e3da"))
+        assertTrue(gpt.contains("#e2e5de"))
+        assertTrue(gpt.contains("#c6d1c8"))
+        assertTrue(gpt.contains("#dfe2db"))
+        assertTrue(gpt.contains("\"fill-opacity\":0.16"))
+        // 浅色 GPT casing 为 #c6d1c8，宽 = base 1.1 + 0.6 = 1.7（近端 2.8+1.2=4）
+        assertTrue(gpt.contains("\"line-color\":\"#c6d1c8\",\"line-width\":[\"interpolate\",[\"linear\"],[\"zoom\"],14,1.7,18,4]"))
+        val plain = CampusMapStyle.build(dark = false, layers = minimalLayers(), gptPalette = false)
+        assertTrue(plain.contains("\"background-color\":\"#edf2f7\""))
+        // 默认 casing 1.2 与 base 1.0/2.6 相加
+        assertTrue(plain.contains("\"line-width\":[\"interpolate\",[\"linear\"],[\"zoom\"],14,2.2,18,5]"))
+        assertTrue(!plain.contains("\"layout\":{\"visibility\":\"none\"},\"paint\":{\"fill-color\":\"#ece4d5\""))
+    }
+
+    @Test
+    fun `gpt dark kaiyuan palette uses dark palette values`() {
+        val s = CampusMapStyle.build(dark = true, layers = minimalLayers(), gptPalette = true)
+        assertTrue(s.contains("\"background-color\":\"#172a32\""))
+        assertTrue(s.contains("#174969"))
+        assertTrue(s.contains("#34535c"))
+        assertTrue(s.contains("#2c414a"))
+        assertTrue(s.contains("#324852"))
+        assertTrue(s.contains("#3f5662"))
+        assertTrue(s.contains("#254444"))
+        assertTrue(s.contains("#31464f"))
+        assertTrue(s.contains("#3b535e"))
+        assertTrue(s.contains("\"line-color\":\"#23363f\",\"line-width\":[\"interpolate\",[\"linear\"],[\"zoom\"],14,1.7,18,4]"))
+    }
 }

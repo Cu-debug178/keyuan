@@ -194,7 +194,8 @@ private fun WidgetPreview(
         Modifier.fillMaxWidth().background(brush, shape).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        val meta = schedule?.currentWeek?.let { "第 $it 周" }.orEmpty()
+        // 上游 WidgetSettingsView.tsx:201,264：`第 ${snapshot?.currentWeek || 1} 周`，未同步也显示第 1 周。
+        val meta = "第 ${schedule?.currentWeek?.takeIf { it > 0 } ?: 1} 周"
         when (kind) {
             AcademicWidgetKind.TODAY -> {
                 WidgetPreviewLine("今日课表 · ${dayNames[weekday - 1]}", meta, ink, accent)
@@ -212,8 +213,10 @@ private fun WidgetPreview(
                 }
             }
             AcademicWidgetKind.WEEK -> {
-                val days = if (appearance.showWeekend) 7 else 5
-                WidgetPreviewLine(if (meta.isEmpty()) "本周课表" else "${meta}课表",
+                // 上游预览列数只看 showWeekend；有周末课时小组件实际渲染 7 列，这里保持一致。
+                val hasWeekendCourses = schedule?.courses?.any { it.weekday >= 6 } == true
+                val days = if (appearance.showWeekend || hasWeekendCourses) 7 else 5
+                WidgetPreviewLine("${meta}课表",
                     "周一至${if (days == 7) "周日" else "周五"} · ${schedule?.courses?.size ?: 0} 门", ink, accent)
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     dayNames.take(days).forEachIndexed { index, label ->
