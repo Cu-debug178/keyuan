@@ -178,41 +178,43 @@ class NoticeRepository(
 
             val portalRes = portalJob.await()
             if (wantPortal) {
-                if (portalRes.authRequired) {
-                    portalAuth = true
-                    authFailed.add("school")
-                    authFailed.add("news")
-                }
                 if (portalRes.ok) {
                     succeeded++
                     collected.addAll(portalRes.items)
-                } else {
+                }
+                // 按 source id 归因：portal 两个栏目独立，认证/失败只标记真正失败的那一列。
+                val failedPortal = portalRes.failedIds
+                if (failedPortal.isNotEmpty()) {
                     failed.add("全校通知")
-                    failedIds.add("school")
-                    failedIds.add("news")
+                    failedIds.addAll(failedPortal)
+                }
+                val authPortal = portalRes.authIds
+                if (authPortal.isNotEmpty()) {
+                    authFailed.addAll(authPortal)
+                    portalAuth = true
                 }
             }
 
             val jwcRes = jwcJob.await()
             if (wantJwc) {
-                if (jwcRes.authRequired) authFailed.add("jwc")
+                authFailed.addAll(jwcRes.authIds)
                 if (jwcRes.ok) {
                     succeeded++
                     collected.addAll(jwcRes.items)
                 } else {
                     failed.add("教务处")
-                    failedIds.add("jwc")
+                    failedIds.addAll(jwcRes.failedIds.ifEmpty { listOf("jwc") })
                 }
             }
 
             for ((id, res) in collegeJobs.awaitAll()) {
-                if (res.authRequired) authFailed.add(id)
+                authFailed.addAll(res.authIds)
                 if (res.ok) {
                     succeeded++
                     collected.addAll(res.items)
                 } else {
                     failed.add(NoticeRegistry.getById(id)?.shortName ?: id)
-                    failedIds.add(id)
+                    failedIds.addAll(res.failedIds.ifEmpty { listOf(id) })
                 }
             }
         }
@@ -465,43 +467,59 @@ class NoticeRepository(
         val ok: Boolean,
         val items: List<NoticeItem> = emptyList(),
         val authRequired: Boolean = false,
+        /** 失败/认证失败的原仓 source id（school/news/jwc/院校 id），用于 failedSources 重试。 */
+        val failedIds: List<String> = emptyList(),
+        val authIds: List<String> = emptyList(),
     )
 
-    private fun fetchPortal(existingKeys: Set<String>): SourceFetchResult {
+    private suspend fun fetchPortal(existingKeys: Set<String>): SourceFetchResult {
         val hasCache = existingKeys.any { it.startsWith("school:") || it.startsWith("news:") }
         val maxPages = if (hasCache) 1 else 3
-        val allItems = mutableListOf<NoticeItem>()
-        var okAny = false
-        var authRequired = false
-
-        for ((colId, tag, name) in NoticeParser.PORTAL_COLUMNS) {
-            val pages = mutableListOf<List<NoticeItem>>()
-            for (pageNo in 1..maxPages) {
-                val url = "${NoticeParser.PORTAL_API_BASE}?kw=&columnId=$colId&pageNo=$pageNo&pageSize=20&loadContent=false&loadPicContents=true&sf_request_type=ajax"
-                val cookie = http.cookieJar.cookieHeaderFor(NoticeParser.PORTAL_ORIGIN + "/")
-                val headers = buildMap {
-                    if (cookie.isNotBlank()) put("Cookie", cookie)
-                    put("Referer", NoticeParser.PORTAL_URL)
-                    put("Accept", "application/json")
-                }
-                val resp = runCatching { http.get(url, headers = headers, timeoutMs = 8_000L) }.getOrNull() ?: break
-                // N-07：portal 响应需同时检查状态、跳转、JSON code/status/message 与 HTML 登录特征
-                if (isPortalAuthFailure(resp)) {
-                    authRequired = true
-                    break
-                }
-                if (resp.status !in 200..299) break
-                val parsed = NoticeParser.parsePortalJson(resp.body, tag, name)
-                if (parsed.isEmpty()) break
-                okAny = true
-                pages.add(parsed)
-            }
-            if (pages.isNotEmpty()) {
-                val plan = NoticeParser.collectIncrementalPages(pages, existingKeys, maxPages)
-                allItems.addAll(plan.newItems)
-            }
+        // api.ts:1003-1042：两个 portal 栏目共享一次 cookie 读取、各自独立并发拉取；
+        // 单个栏目认证/网络失败只标记该 source id（school / news），不掩盖另一栏目。
+        val cookie = http.cookieJar.cookieHeaderFor(NoticeParser.PORTAL_ORIGIN + "/")
+        val headers = buildMap {
+            if (cookie.isNotBlank()) put("Cookie", cookie)
+            put("Referer", NoticeParser.PORTAL_URL)
+            put("Accept", "application/json")
         }
-        return SourceFetchResult(ok = okAny, items = allItems, authRequired = authRequired && !okAny)
+        data class ColumnOutcome(val tag: String, val ok: Boolean, val auth: Boolean, val items: List<NoticeItem>)
+
+        val outcomes = coroutineScope {
+            NoticeParser.PORTAL_COLUMNS.map { (colId, tag, name) ->
+                async(Dispatchers.IO) {
+                    val pages = mutableListOf<List<NoticeItem>>()
+                    var auth = false
+                    for (pageNo in 1..maxPages) {
+                        val url = "${NoticeParser.PORTAL_API_BASE}?kw=&columnId=$colId&pageNo=$pageNo&pageSize=20&loadContent=false&loadPicContents=true&sf_request_type=ajax"
+                        val resp = runCatching { http.get(url, headers = headers, timeoutMs = 8_000L) }.getOrNull() ?: break
+                        // N-07：portal 响应需同时检查状态、跳转、JSON code/status/message 与 HTML 登录特征
+                        if (isPortalAuthFailure(resp)) {
+                            auth = true
+                            break
+                        }
+                        if (resp.status !in 200..299) break
+                        val parsed = NoticeParser.parsePortalJson(resp.body, tag, name)
+                        if (parsed.isEmpty()) break
+                        pages.add(parsed)
+                    }
+                    val items = if (pages.isNotEmpty()) {
+                        NoticeParser.collectIncrementalPages(pages, existingKeys, maxPages).newItems
+                    } else emptyList()
+                    ColumnOutcome(tag, pages.isNotEmpty(), auth, items)
+                }
+            }.awaitAll()
+        }
+        val allItems = outcomes.flatMap { it.items }
+        val failedIds = outcomes.filter { !it.ok }.map { it.tag }
+        val authIds = outcomes.filter { it.auth }.map { it.tag }
+        return SourceFetchResult(
+            ok = outcomes.any { it.ok },
+            items = allItems,
+            authRequired = authIds.isNotEmpty(),
+            failedIds = failedIds,
+            authIds = authIds,
+        )
     }
 
     /** N-07：portal 认证失效判定，委托 [NoticeParser.isPortalAuthFailure] 以便单测。 */
@@ -547,7 +565,12 @@ class NoticeRepository(
                 return SourceFetchResult(ok = true, items = plan.newItems, authRequired = false)
             }
         }
-        return SourceFetchResult(ok = false, authRequired = authRequired)
+        return SourceFetchResult(
+            ok = false,
+            authRequired = authRequired,
+            failedIds = listOf("jwc"),
+            authIds = if (authRequired) listOf("jwc") else emptyList(),
+        )
     }
 
     private fun fetchCollege(college: CollegeSource, existingKeys: Set<String>): SourceFetchResult {
@@ -574,7 +597,14 @@ class NoticeRepository(
             if (nxt.isBlank() || nxt == nextUrl) break
             nextUrl = nxt
         }
-        if (pages.isEmpty()) return SourceFetchResult(ok = false, authRequired = authRequired)
+        if (pages.isEmpty()) {
+            return SourceFetchResult(
+                ok = false,
+                authRequired = authRequired,
+                failedIds = listOf(college.id),
+                authIds = if (authRequired) listOf(college.id) else emptyList(),
+            )
+        }
         val plan = NoticeParser.collectIncrementalPages(pages, existingKeys, maxPages)
         return SourceFetchResult(ok = true, items = plan.newItems)
     }

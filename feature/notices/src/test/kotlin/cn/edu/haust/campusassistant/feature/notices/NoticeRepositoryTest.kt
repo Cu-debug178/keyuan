@@ -226,6 +226,34 @@ class NoticeRepositoryTest {
     }
 
     @Test
+    fun `portal column failure is attributed to its own source without losing other column`() = runBlocking {
+        val store = MemoryNoticeStore()
+        val client = CampusHttpClient.forTests(
+            builder = OkHttpClient.Builder().addInterceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                when {
+                    url.contains("columnId=remote-1120073") -> jsonResp(req, 200,
+                        """{"data":{"allContents":[{"id":"71001","title":"成功栏目通知","releaseStartTime":"2026-12-16 09:00:00","releaseDeptName":"学校办公室","url":"https://i-haust-edu-cn-s.haust.edu.cn/content/71001"}]}}""")
+                    url.contains("columnId=remote-1120074") -> htmlResp(req, 401, "login")
+                    url.contains("portal-api") -> jsonResp(req, 200, """{"data":{"allContents":[]}}""")
+                    url == NoticeParser.JWC_LIST_DIRECT -> htmlResp(req, 200, """<html><body><ul><li><a href="/info/1024/5678.htm">教务通知</a><span>2026-12-16</span></li></ul></body></html>""")
+                    else -> htmlResp(req, 404, "")
+                }
+            },
+        )
+        val repo = NoticeRepository(client, store)
+        repo.refreshAll(emptyList())
+        val state = repo.state.value
+        assertTrue(state.items.any { it.key == "school:71001" })
+        assertEquals(listOf("news"), state.authFailedSources)
+        assertTrue(state.portalAuthRequired)
+        assertTrue(state.authRequired)
+        assertEquals("全校通知需登录校园网后更新，已保留本地缓存", state.error)
+        assertTrue(state.items.any { it.key == "jwc:1024_5678" })
+    }
+
+    @Test
     fun `successful WebVPN jwc list becomes preferred route for next refresh`() = runBlocking {
         val store = MemoryNoticeStore()
         val requestedUrls = mutableListOf<String>()
