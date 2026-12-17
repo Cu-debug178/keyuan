@@ -219,6 +219,34 @@ object GlassVisuals {
     val capsuleInnerHighlight: Color = Color(0x38FFFFFF)
 
     // ══════════════════════════════════════════════════════════════════════
+    //  engine.ts:1752-1758 / 1808 / 2730：FROST_PASS 预模糊与 BackSkip
+    // ══════════════════════════════════════════════════════════════════════
+
+    /** FROST_PASS 常量：大玻璃磨砂预生成低分辨率纹理的阈值与倍率（engine.ts:1808）。 */
+    object FrostPass {
+        const val AREA = 150_000f
+        const val SIGMA = 5f
+        const val TEXEL = 2.5f
+        const val MOST = 3
+        /** 磨砂预通道纹理倍率（0 = 不启用）：sigma>=5 且面积>=150000 设备px²（engine.ts:2730）。 */
+        fun texelFor(halfWidthPx: Float, halfHeightPx: Float, dpr: Float, frostBlur: Float, frostEdge: Float): Int {
+            val sigma = maxOf(0f, frostBlur) * minOf(1f, maxOf(0.05f, frostEdge)) * dpr
+            val area = 4f * halfWidthPx * halfHeightPx * dpr * dpr
+            if (sigma < SIGMA || area < AREA) return 0
+            return minOf(MOST, kotlin.math.floor(sigma / TEXEL).toInt())
+        }
+    }
+
+    /** BackSkip（engine.ts:1752-1758）：全磨砂且 blurMix==1 时按磨砂软化程度跳过 mip 层（0..2）。 */
+    fun backSkipOf(halfWidthPx: Float, halfHeightPx: Float, blurPx: Float, blurMix: Float, frostEdge: Float, dpr: Float): Int {
+        if (blurMix < 1f) return 0
+        val soft = maxOf(0f, blurPx) * minOf(1f, maxOf(0.05f, frostEdge)) * dpr
+        if (soft <= 0f) return 0
+        val level = kotlin.math.floor(kotlin.math.log2(soft * 0.8f) - 0.5f).toInt()
+        return level.coerceIn(0, 2)
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
     //  DS-06：底栏拖拽几何（与参考端 App.tsx:1696-1748 同一公式）
     // ══════════════════════════════════════════════════════════════════════
 

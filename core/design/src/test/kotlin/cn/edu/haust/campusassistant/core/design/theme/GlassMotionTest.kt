@@ -285,4 +285,21 @@ class GlassMotionTest {
         assertEquals(3.5f, GlassGlow.MORPH_SMALL.stack, 0f)
     }
 
+
+    @Test
+    fun frostPassAndBackSkipMatchEngineThresholds() {
+        // 小玻璃或低 sigma 不启用预模糊通道
+        assertEquals(0, GlassVisuals.FrostPass.texelFor(60f, 30f, 2f, 12f, 1f))
+        assertEquals(0, GlassVisuals.FrostPass.texelFor(500f, 250f, 2f, 2f, 1f))
+        // sigma=12*2=24 -> floor(24/2.5)=9 -> capped 3
+        assertEquals(3, GlassVisuals.FrostPass.texelFor(500f, 250f, 2f, 12f, 1f))
+        // sigma=5*2=10 -> floor(10/2.5)=4 -> capped 3
+        assertEquals(3, GlassVisuals.FrostPass.texelFor(500f, 250f, 2f, 5f, 1f))
+        // BackSkip: smooth 10 -> floor(log2(8)-.5)=2 -> clamp 2
+        assertEquals(2, GlassVisuals.backSkipOf(500f, 250f, 10f, 1f, 1f, 1f))
+        assertEquals(1, GlassVisuals.backSkipOf(500f, 250f, 4f, 1f, 1f, 1f))
+        assertEquals(0, GlassVisuals.backSkipOf(500f, 250f, 10f, 0.89f, 1f, 1f))
+        assertEquals(0, GlassVisuals.backSkipOf(500f, 250f, 0f, 1f, 1f, 1f))
+    }
+
 }
