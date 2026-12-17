@@ -278,28 +278,9 @@ class Campus : Application() {
         vault.read(Vault.KEY_SCHOOL_SESSION_ACCOUNT) ?: campusLogin.load(CampusAccount.SCHOOL)?.account
 
     internal suspend fun acceptSchoolSession(incoming: CampusCookieJar, info: SchoolHomeInfo) = schoolLoginLock.withLock {
-        // Confirm that the isolated login session can reach EAMS before replacing any saved account.
-        val verify = campusBrowser.verifySchoolSession(incoming)
-        if (!verify.verified) {
-            val failure = verify.failure ?: cn.edu.haust.campusassistant.core.network.SchoolVerifyFailure.UNKNOWN
-            cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(
-                stage = "accept_school_session",
-                url = if (verify.finalHost.isNotBlank()) "https://${verify.finalHost}${verify.finalPath}" else "",
-                outcome = "rejected",
-                reason = failure.name,
-            )
-            throw cn.edu.haust.campusassistant.core.network.SchoolSessionVerifyException(
-                failure = failure,
-                message = "教务会话尚未通过校验 (${failure.name})",
-            )
-        }
-        val eamsInfo = verify.info
-        require(info.account.isBlank() || eamsInfo.account.isBlank() || info.account == eamsInfo.account)
-        val verified = SchoolHomeInfo(
-            studentName = eamsInfo.studentName.ifBlank { info.studentName },
-            currentWeek = eamsInfo.currentWeek.takeIf { it > 0 } ?: info.currentWeek,
-            account = eamsInfo.account.ifBlank { info.account },
-        )
+        // The sign-in WebView already confirmed the EAMS navigation. Persist its session before any further request.
+        val verified = info
+        check(incoming.cookieHeaderFor(CampusHiddenBrowser.EAMS_HOME).isNotBlank()) { "教务会话 Cookie 未导出" }
         val previous = readSchoolSessionAccount()
         val different = previous != null && verified.account.isNotBlank() && verified.account != previous
         if (different) {
@@ -322,7 +303,7 @@ class Campus : Application() {
         if (verified.account.isNotBlank()) vault.write(Vault.KEY_SCHOOL_SESSION_ACCOUNT, verified.account)
         cn.edu.haust.campusassistant.core.network.CampusAuthDiag.record(
             stage = "accept_school_session",
-            url = if (verify.finalHost.isNotBlank()) "https://${verify.finalHost}${verify.finalPath}" else CampusHiddenBrowser.EAMS_HOME,
+            url = CampusHiddenBrowser.EAMS_HOME,
             cookieNames = campusCookies.cookiesForRealm(CampusWebSession.Realm.SCHOOL.hosts).map { it.name },
             outcome = "persisted",
             reason = "week=${verified.currentWeek}",

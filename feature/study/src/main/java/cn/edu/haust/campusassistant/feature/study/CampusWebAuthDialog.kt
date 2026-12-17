@@ -234,7 +234,12 @@ fun CampusWebAuthDialog(
                         val decoded = runCatching { Json.parseToJsonElement(raw).jsonPrimitive.contentOrNull }.getOrNull()
                         CampusHiddenBrowser.decodeSchoolHomeInfo(decoded.orEmpty())
                     } ?: SchoolHomeInfo()
-                    val account = reported.account.ifBlank { credentials?.account?.takeIf { submitted }.orEmpty() }
+                    check(web.url == currentUrl && CampusAuthPolicy.schoolHome(currentUrl)) { "教务页面已跳转" }
+                    val submittedAccount = credentials?.account?.takeIf { submitted }.orEmpty()
+                    check(reported.account.isBlank() || submittedAccount.isBlank() || reported.account == submittedAccount) {
+                        "教务账号与本次登录不一致"
+                    }
+                    val account = reported.account.ifBlank { submittedAccount }
                     val freshCookies = CampusCookieJar()
                     CampusWebSession.exportRealm(cookies, freshCookies, realm, currentUrl)
                     CampusAuthDiag.record(
@@ -339,7 +344,7 @@ fun CampusWebAuthDialog(
                 ) {
                     clickedLandingUrls.add(pageUrl)
                 }
-            } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.schoolHome(pageUrl) && flag("school") && !flag("password")) {
+            } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.schoolSignedIn(pageUrl, flag("password"), flag("school"))) {
                 verified(web)
                 return@LaunchedEffect
             }
@@ -398,7 +403,8 @@ fun CampusWebAuthDialog(
                 when (result) {
                     "submitted" -> {
                         submitted = true
-                        message = "正在验证账号…"
+                        message = "正在校验教务会话…"
+                        if (target == CampusAuthTarget.EAMS) delay(1_100L)
                     }
                     "verify", "filled" -> {
                         submitted = true

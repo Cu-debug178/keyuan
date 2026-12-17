@@ -15,6 +15,15 @@ class CampusAuthPolicyTest {
         assertTrue(CampusAuthPolicy.schoolHome(EamsParser.CAS_LOGIN_URL))
     }
 
+    @Test fun schoolSessionRequiresAcademicNavigationOnTheAuthenticatedOrigin() {
+        val home = EamsParser.CAS_LOGIN_URL
+        assertTrue(CampusAuthPolicy.schoolSignedIn(home, false, true))
+        assertFalse(CampusAuthPolicy.schoolSignedIn(home, false, false))
+        assertFalse(CampusAuthPolicy.schoolSignedIn(home, true, true))
+        assertFalse(CampusAuthPolicy.schoolSignedIn("https://cas-haust-edu-cn-s.haust.edu.cn/cas/login", false, true))
+        assertFalse(CampusAuthPolicy.schoolSignedIn("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/loginExt.action", false, true))
+    }
+
     @Test fun providerErrorsStayDistinctAndCanStopSilentRecovery() {
         assertEquals(AuthProblem.LOCKED, CampusAuthPolicy.problem("账号已经被锁定"))
         assertEquals(AuthProblem.PASSWORD, CampusAuthPolicy.problem("账号或密码不正确"))

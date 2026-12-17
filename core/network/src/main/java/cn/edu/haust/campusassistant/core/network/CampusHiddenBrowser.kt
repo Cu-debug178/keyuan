@@ -133,24 +133,18 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
 
             if (isEamsLanding(landed)) {
                 CampusAuthDiag.record("verify_school_landing", landed, outcome = "click_landing")
-                evaluate(LANDING_CLICK_JS)
-                delay(1_500L)
-                landed = try {
-                    load(EAMS_HOME, 15_000L)
-                } catch (err: IOException) {
-                    val failure = if (err.message?.contains("超时") == true) SchoolVerifyFailure.TIMEOUT else SchoolVerifyFailure.NETWORK
-                    val current = web.url.orEmpty().ifBlank { landed }
-                    val (h, p) = CampusAuthDiag.sanitizeUrl(current)
-                    CampusAuthDiag.record("verify_school_reload", current, outcome = "fail", reason = failure.name)
-                    return@browser SchoolVerifyResult(
-                        verified = false,
-                        failure = failure,
-                        stage = "reload_after_landing",
-                        finalHost = h,
-                        finalPath = p,
-                        detail = err.message.orEmpty(),
-                    )
-                }
+                var clicked = false
+                landed = await(15_000L, 550L) {
+                    val current = web.url.orEmpty().takeIf(::allowed) ?: return@await null
+                    if (isEamsLanding(current)) {
+                        if (!clicked && evaluate(LANDING_CLICK_JS) == "clicked") clicked = true
+                        null
+                    } else if (isSchoolLogin(current)) {
+                        current.takeIf { json(LOGGED_IN_JS)?.flag("loginPrompt") == true }
+                    } else {
+                        current.takeIf { json(LOGGED_IN_JS)?.flag("ok") == true }
+                    }
+                } ?: web.url.orEmpty().ifBlank { landed }
             }
 
             val (landedHost, landedPath) = CampusAuthDiag.sanitizeUrl(landed)
@@ -378,7 +372,7 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         }
         val submitted = mutableSetOf<String>()
         val entered = mutableSetOf<String>()
-        val outcome = await(45_000L, 300L) {
+        val outcome = await(if (realm == SCHOOL) 70_000L else 45_000L, 550L) {
             val url = web.url?.takeIf { allowed(it) } ?: return@await null
             val state = json(page.inspect) ?: return@await null
             if (page.signedIn(url, state, cookies.getCookie(url).orEmpty())) {
@@ -405,6 +399,7 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
                 when (res) {
                     "verify", "captcha", "abort-captcha", "abort-risk" -> return@await CampusRelogin.CHALLENGE
                     "missing", "wrong-page", "" -> submitted.remove(host)
+                    "submitted" -> if (realm == SCHOOL) delay(1_100L)
                 }
             }
             null

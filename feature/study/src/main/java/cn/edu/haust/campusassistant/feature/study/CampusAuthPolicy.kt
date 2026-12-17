@@ -55,6 +55,9 @@ internal object CampusAuthPolicy {
             !eamsLandingPath.containsMatchIn(u.encodedPath)
     }
 
+    fun schoolSignedIn(url: String, hasPassword: Boolean, hasAcademicNavigation: Boolean): Boolean =
+        !hasPassword && hasAcademicNavigation && schoolHome(url)
+
     fun isEamsLanding(url: String): Boolean {
         val u = url.toHttpUrlOrNull() ?: return false
         return u.scheme == "https" && u.host in eamsHosts &&
@@ -138,7 +141,7 @@ internal object CampusAuthPolicy {
             title: document.title || '',
             qr: /二维码.{0,10}(失效|过期)|请刷新二维码/.test(body) ? 'expired' :
                 /已扫码|扫描成功|在.{0,9}手机.{0,9}确认/.test(body) ? 'scanned' : '',
-            school: /退出|个人信息|课表查询|考试安排|成绩查询|我的课程|教务|课表|学籍|教学周|当前学期/.test(body) &&
+            school: /退出|个人信息|课表查询|考试安排|成绩查询|我的课程/.test(body) &&
               !/统一身份认证|用户登录|用户名|忘记密码|请先登录/.test(body)
           });
         })()
@@ -292,8 +295,9 @@ fun campusReloginPage(target: CampusAuthTarget): CampusLoginPage {
                 !hasPassword && CampusAuthPolicy.chaoxingHome(url) &&
                     Regex("(?:^|;\\s*)(?:_uid|UID|uf|vc3)=").containsMatchIn(cookie)
             } else {
-                !hasPassword && CampusAuthPolicy.schoolHome(url) &&
-                    (state["school"] as? JsonPrimitive)?.booleanOrNull == true
+                CampusAuthPolicy.schoolSignedIn(
+                    url, hasPassword, (state["school"] as? JsonPrimitive)?.booleanOrNull == true,
+                )
             }
         },
         passwordHost = { CampusAuthPolicy.passwordHost(it, chaoxing) },
