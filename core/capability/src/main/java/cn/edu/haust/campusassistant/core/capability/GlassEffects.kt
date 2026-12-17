@@ -157,7 +157,13 @@ object GlassEffects {
             float rimBand = max(10.0, min(halfSize.x, halfSize.y) * 0.55);
             float t = clamp(1.0 - abs(dist) / rimBand, 0.0, 1.0);
             float rim = pow(t, max(bendCurve, 0.05));
-            float2 dir = length(p) > 0.001 ? normalize(p) : float2(0.0);
+            // engine.ts:1329：dir 是圆角矩形 SDF 的梯度（shape(local+e)-dist），不是中心放射，
+            // 圆角处折射方向才正确。
+            float edgeProbe = 1.0;
+            float2 sdfGrad = float2(
+                sdRoundedBox(p + float2(edgeProbe, 0.0), halfSize, r) - dist,
+                sdRoundedBox(p + float2(0.0, edgeProbe), halfSize, r) - dist);
+            float2 dir = length(sdfGrad) > 0.0001 ? normalize(sdfGrad) : float2(0.0);
             // engine.ts:1410-1411: magnify pulls samples towards the centre; bend follows pow(edge, bendCurve).
             float2 samplePoint = fragCoord + p * magnify;
             float2 bend = -dir * (rim * refractionPx);
