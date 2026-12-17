@@ -172,6 +172,60 @@ class NoticeRepositoryTest {
     }
 
     @Test
+    fun `auth recovery retries every failed source id and merges cached plus retried items`() = runBlocking {
+        val store = MemoryNoticeStore()
+        var recovered = false
+        var portalAttempts = 0
+        var rjAttempts = 0
+        var jwcAttempts = 0
+        val client = CampusHttpClient.forTests(
+            builder = OkHttpClient.Builder().addInterceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                when {
+                    url.contains("columnId=remote-1120073") -> {
+                        portalAttempts++
+                        if (!recovered) htmlResp(req, 401, "login") else jsonResp(req, 200,
+                            """{"data":{"allContents":[{"id":"91001","title":"恢复后全校通知","releaseStartTime":"2026-12-16 09:00:00","releaseDeptName":"学校办公室","url":"https://i-haust-edu-cn-s.haust.edu.cn/content/91001"}]}}""")
+                    }
+                    url.contains("columnId=remote-1120074") -> {
+                        portalAttempts++
+                        if (!recovered) htmlResp(req, 401, "login") else jsonResp(req, 200,
+                            """{"data":{"allContents":[{"id":"91002","title":"恢复后校园新闻","releaseStartTime":"2026-12-16 10:00:00","releaseDeptName":"宣传部","url":"https://i-haust-edu-cn-s.haust.edu.cn/content/91002"}]}}""")
+                    }
+                    url.contains("portal-api") -> jsonResp(req, 200, """{"data":{"allContents":[]}}""")
+                    url == NoticeParser.JWC_LIST_DIRECT -> {
+                        jwcAttempts++
+                        htmlResp(req, 200, """<html><body><ul><li><a href="/info/1024/5678.htm">教务通知</a><span>2026-12-16</span></li></ul></body></html>""")
+                    }
+                    url.contains("rj.haust.edu.cn") -> {
+                        rjAttempts++
+                        if (!recovered) throw IOException("tj network down")
+                        htmlResp(req, 200, """<html><body><main><ul><li><a href="/info/1014/3456.htm">软件学院恢复通知</a><span>2026-12-16</span></li></ul></main></body></html>""")
+                    }
+                    else -> htmlResp(req, 404, "")
+                }
+            },
+        )
+        val repo = NoticeRepository(client, store).apply {
+            sessionRecovery = { recovered = true; rjAttempts = 0; true }
+        }
+        repo.refreshAll(listOf("rj"))
+        val state = repo.state.value
+        assertTrue(recovered)
+        // 每次 portal 抓取对 school/news 两个 column 各发一次请求；两轮共 8 次。
+        assertEquals("portal attempted both columns twice", 8, portalAttempts)
+        assertEquals("jwc not retried after success", 1, jwcAttempts)
+        assertEquals("failed rj retried once after recovery", 1, rjAttempts)
+        assertTrue(state.items.any { it.key == "school:91001" })
+        assertTrue(state.items.any { it.key == "news:91002" })
+        assertTrue(state.items.any { it.key == "rj:1014_3456" })
+        assertTrue(state.items.any { it.key == "jwc:1024_5678" })
+        assertFalse(state.authRequired)
+        assertTrue(state.failedSources.isEmpty())
+    }
+
+    @Test
     fun `loadBodyDetailed falls back to WebVPN detects CAS login and caches validated articles only`() = runBlocking {
         val store = MemoryNoticeStore()
         val seenHosts = mutableListOf<String>()

@@ -139,6 +139,9 @@ class NoticeRepository(
         val existingKeys = store.listKeys()
         val collected = mutableListOf<NoticeItem>()
         val failed = mutableListOf<String>()
+        // 原仓 notices.fetchListFast 的 failedSources：注意是 source id 列表（school/news/portal/jwc/院校 id），
+        // 不是展示用中文栏目名；认证恢复成功后按它只重试失败来源（api.ts:2231-2238）。
+        val failedIds = mutableListOf<String>()
         val authFailed = mutableListOf<String>()
         var portalAuth = false
         var succeeded = 0
@@ -166,6 +169,8 @@ class NoticeRepository(
                     collected.addAll(portalRes.items)
                 } else {
                     failed.add("全校通知")
+                    failedIds.add("school")
+                    failedIds.add("news")
                 }
             }
 
@@ -177,6 +182,7 @@ class NoticeRepository(
                     collected.addAll(jwcRes.items)
                 } else {
                     failed.add("教务处")
+                    failedIds.add("jwc")
                 }
             }
 
@@ -187,6 +193,7 @@ class NoticeRepository(
                     collected.addAll(res.items)
                 } else {
                     failed.add(NoticeRegistry.getById(id)?.shortName ?: id)
+                    failedIds.add(id)
                 }
             }
         }
@@ -223,7 +230,9 @@ class NoticeRepository(
         if (anyAuth && retryAfterRecovery && !recoveredOnce) {
             val recover = sessionRecovery
             if (recover != null && runCatching { recover() }.getOrDefault(false)) {
-                val only = authFailed.toSet()
+                // api.ts:2233 runFast(data.failedSources)：重试本轮全部失败来源（含并发网络失败项），
+                // 不只 authFailed；portal 失败映射 school/news，院校用原始 id。
+                val only = failedIds.toSet().ifEmpty { authFailed.toSet() }
                 fetchAll(collegeIds, onlySources = only, retryAfterRecovery = false, recoveredOnce = true)
             }
         }
