@@ -178,25 +178,22 @@ object GlassEffects {
             // 锐利弯折结果与磨砂按 frostMix 混合（1=纯磨砂，<1 保留锐利色散）。
             if (frostBlur > 0.01 && dist < 0.0) {
                 float edgeAmt = clamp(rim, 0.0, 1.0);
-                float sigma = frostBlur * mix(1.0, frostEdge, pow(edgeAmt, 1.3));
+                float sigma = max(frostBlur * mix(1.0, frostEdge, pow(edgeAmt, 1.3)), 0.001);
                 float2 centerPoint = samplePoint + bend;
-                float2 dx = float2(sigma, 0.0);
-                float2 dy = float2(0.0, sigma);
-                half4 frost = color * 0.16;
-                frost += sampleBackdrop(centerPoint + dx * 0.5) * 0.12;
-                frost += sampleBackdrop(centerPoint - dx * 0.5) * 0.12;
-                frost += sampleBackdrop(centerPoint + dy * 0.5) * 0.12;
-                frost += sampleBackdrop(centerPoint - dy * 0.5) * 0.12;
-                float2 d1 = (dx + dy) * 0.353553;
-                float2 d2 = (dx - dy) * 0.353553;
-                frost += sampleBackdrop(centerPoint + d1) * 0.045;
-                frost += sampleBackdrop(centerPoint - d1) * 0.045;
-                frost += sampleBackdrop(centerPoint + d2) * 0.045;
-                frost += sampleBackdrop(centerPoint - d2) * 0.045;
-                frost += sampleBackdrop(centerPoint + dx) * 0.045;
-                frost += sampleBackdrop(centerPoint - dx) * 0.045;
-                frost += sampleBackdrop(centerPoint + dy) * 0.045;
-                frost += sampleBackdrop(centerPoint - dy) * 0.045;
+                // engine.ts:987-1003 frosted()：32 抽头黄金角螺旋（半径到 2.5σ），
+                // 与上游高斯权重 exp(-0.5*r^2/σ^2) 完全一致。
+                half4 frost = half4(0.0);
+                float total = 0.0;
+                float invSigma2 = 1.0 / (sigma * sigma);
+                for (int i = 0; i < 32; i++) {
+                    float f = float(i) + 0.5;
+                    float radius = sqrt(f / 32.0) * 2.5 * sigma;
+                    float angle = f * 2.39996323;
+                    float weight = exp(-0.5 * radius * radius * invSigma2);
+                    frost += sampleBackdrop(centerPoint + radius * float2(cos(angle), sin(angle))) * weight;
+                    total += weight;
+                }
+                frost = frost / max(total, 0.0001);
                 color = mix(color, frost, clamp(frostMix, 0.0, 1.0));
             }
 
