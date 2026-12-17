@@ -33,6 +33,9 @@ object GlassPull {
     const val STRETCH = 0.5f
     const val STRETCH_PER_SPEED = 7e-5f
     const val STRETCH_PER_DRIFT = 5e-5f
+    /** 页面漂移速度平滑进入/退出速率（per second，engine.ts:555-557）。 */
+    const val DRIFT_IN = 12f
+    const val DRIFT_OUT = 10f
     const val SMALL_STRETCH_MAX = 0.2f
     const val STRETCH_MAX = 0.12f
 
@@ -99,16 +102,19 @@ object GlassPull {
         vy: Float,
         widthPx: Float,
         heightPx: Float,
+        driftX: Float = 0f,
+        driftY: Float = 0f,
     ): Pair<Float, Float> {
         if (widthPx < 1f || heightPx < 1f) return 1f to 1f
         val most = if (isSmall(widthPx, heightPx)) SMALL_STRETCH_MAX else STRETCH_MAX
+        // engine.ts:545-553：沿轴形变 = stretch*pull/size + stretchPerSpeed*|pull速度| + stretchPerDrift*|页面漂移速度|。
         val kx = min(
             most,
-            (STRETCH * abs(pullX) / widthPx + STRETCH_PER_SPEED * abs(vx)).coerceAtLeast(0f),
+            (STRETCH * abs(pullX) / widthPx + STRETCH_PER_SPEED * abs(vx) + STRETCH_PER_DRIFT * abs(driftX)).coerceAtLeast(0f),
         )
         val ky = min(
             most,
-            (STRETCH * abs(pullY) / heightPx + STRETCH_PER_SPEED * abs(vy)).coerceAtLeast(0f),
+            (STRETCH * abs(pullY) / heightPx + STRETCH_PER_SPEED * abs(vy) + STRETCH_PER_DRIFT * abs(driftY)).coerceAtLeast(0f),
         )
         val sx = (1f + kx) / sqrt(1f + ky)
         val sy = (1f + ky) / sqrt(1f + kx)

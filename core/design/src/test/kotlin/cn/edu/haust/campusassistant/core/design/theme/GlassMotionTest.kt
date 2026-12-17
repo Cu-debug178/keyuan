@@ -242,4 +242,18 @@ class GlassMotionTest {
         assertTrue(lights.step(0.05f))
         assertTrue(lights.lit("btn"))
     }
+
+    @Test
+    fun glassPullStretchAddsPageDriftTermLikePullStretchPerDrift() {
+        val base = GlassPull.stretch(0f, 0f, 0f, 0f, 84f, 42f, driftX = 0f, driftY = 0f)
+        assertEquals(1f, base.first, 1e-6f)
+        assertEquals(1f, base.second, 1e-6f)
+        val drifted = GlassPull.stretch(0f, 0f, 0f, 0f, 84f, 42f, driftX = 500f, driftY = 0f)
+        val expectedK = 5e-5f * 500f
+        assertEquals(1f + expectedK, drifted.first, 1e-5f)
+        assertEquals(1f / kotlin.math.sqrt(1f + expectedK), drifted.second, 1e-5f)
+        assertEquals(12f, GlassPull.DRIFT_IN, 0f)
+        assertEquals(10f, GlassPull.DRIFT_OUT, 0f)
+    }
+
 }
