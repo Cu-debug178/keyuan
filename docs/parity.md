@@ -37,3 +37,12 @@
 - 16 行仍标为 `部分对照（已知差异）`（登录 WebView DOM、玻璃 AGSL 近似/GPU 像素、UpdateScreen/首页/仪表盘视觉与 Web CSS 逐像素）；4 行页面 CSS 为 `部分对照（视觉真机待验收）`。这些属于未完全达成的视觉/真机差异，不能当作 1:1 已验证。
 - 其余为已对照原生入口、字节相同的资源/GLB、平台构建配置、独立产品/资料文件或原仓未运行路径。
 - 真机验收仍包括：HyperOS/Android 16 实况与精确闹钟、Keystore、Launcher 小组件排版、更新安装器、WebView 真实页面、MapLibre GLB GPU 像素/深度、AGSL 玻璃折射。
+## 第 51 轮模拟器验收记录（2026-12-17）
+
+- 在 `Medium_Phone_API_37.0` 模拟器（1080x2400, API 37）安装 debug APK（versionCode 43 / versionName 0.3.7）并实测：
+  - 首页离线 2.5D 地图、顶栏/快捷胶囊、底栏玻璃与选中透镜正常渲染；
+  - 学习通 WebView 实际加载 `passport2.chaoxing.com` 登录页（账号/密码/验证码登录/新用户注册）；
+  - 桌面小组件设置修复后预览卡文案与「添加到桌面」胶囊正常并排（fullWidth=false）；
+  - 我的页显示版本 0.3.7、缓存管理/推送/更新/指南/赞赏等分组；
+  - 通知页/空教室/课表预览/学习通看板（含考试安全模式横幅）渲染正常，无 FATAL。
+- 仍待真机：HyperOS/Android 16 灵动岛、精确闹钟/DND、Keystore、Launcher 小组件渲染、更新安装器、真实账号数据与学校页面交互、AGSL/GPU 像素逐项对比。
