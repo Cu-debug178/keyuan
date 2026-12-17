@@ -47,7 +47,7 @@ data class CourseTableData(
 ) {
     /** 是否真的拉到了课表（区分「真没课」与「没登录 / 没拉下来」，`App.tsx:1474-1479`）。 */
     val hasTable: Boolean
-        get() = courses.isNotEmpty() || labs.isNotEmpty() || practice.isNotEmpty()
+        get() = fetchedAt > 0L || courses.isNotEmpty() || labs.isNotEmpty() || practice.isNotEmpty()
 }
 
 data class ExamItem(
@@ -467,6 +467,17 @@ object BellSchedule {
         }.getOrNull() ?: return null
         return ChronoUnit.DAYS.between(today, d).toInt()
     }
+
+    fun examStartMinute(examTime: String): Int? =
+        Regex("""(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)""").find(examTime)?.let {
+            it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt()
+        }
+
+    fun daysUntilExam(examDate: String, examTime: String, today: LocalDate, now: LocalTime): Int? {
+        val days = daysUntilExam(examDate, today)
+        val start = examStartMinute(examTime)
+        return if (days == 0 && start != null && nowMinutes(now) > start) -1 else days
+    }
 }
 
 // ── 空闲教室模型 ──────────────────────────────────────────────────────────────
@@ -564,6 +575,7 @@ data class ChaoxingTodo(
     val minutesLeft: Int?,
     val urgent: Boolean,
     val url: String,
+    val courseId: String = "",
 )
 
 /**
@@ -650,7 +662,7 @@ data class ChaoxingProgressResult(
 
 /** 学习通恢复状态提示（`types.ts:138-142` 的 `ChaoxingRecoveryInfo`）。 */
 data class ChaoxingRecoveryInfo(
-    /** `retryable` | `no_credential` | `risk_required` | `manual_required` */
+    /** `recovering` | `retryable` | `no_credential` | `risk_required` | `manual_required` */
     val state: String,
     val message: String = "",
 )

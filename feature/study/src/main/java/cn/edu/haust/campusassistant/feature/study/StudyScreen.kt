@@ -3,6 +3,8 @@ package cn.edu.haust.campusassistant.feature.study
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
@@ -45,6 +47,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -106,6 +109,7 @@ import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.math.abs
 
@@ -195,6 +199,7 @@ fun StudyScreen(
     demoState: StudyUiState? = null,
     onDemoLogin: ((CampusAuthTarget) -> Unit)? = null,
     onRequestAuth: ((CampusAuthTarget) -> Unit)? = null,
+    canLocateClassroom: (String) -> Boolean = { true },
 ) {
     val liveState by repository.state.collectAsState()
     val state = demoState ?: liveState
@@ -210,12 +215,41 @@ fun StudyScreen(
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var authDialog by remember { mutableStateOf<CampusAuthTarget?>(null) }
     fun login(target: CampusAuthTarget) {
+        val destination = if (demo && target == CampusAuthTarget.CLASSROOM) CampusAuthTarget.EAMS else target
         val callback = onRequestAuth ?: onDemoLogin.takeIf { demo }
-        if (callback != null) callback(target) else authDialog = target
+        if (callback != null) callback(destination) else authDialog = destination
     }
+    var dashSection by remember { mutableStateOf(DashSection.TODO) }
+    var dashFilter by remember { mutableStateOf(DashTodoFilter.ALL) }
+
     fun refresh() {
-        if (demo) android.widget.Toast.makeText(appContext, "当前为演示模式，登录校园账号后可同步实时数据", android.widget.Toast.LENGTH_SHORT).show()
-        else scope.launch { if (activeTab == StudyTab.CHAOXING) repository.refreshChaoxing(bypassCooldown = true) else repository.refreshEams() }
+        val message = when {
+            demo -> "当前为演示模式，登录校园账号后可同步实时数据"
+            activeTab == StudyTab.CHAOXING && userPrefs.chaoxingExamSafeMode ->
+                "考试安全模式已开启，请先关闭或点击右上角打开学习通 App"
+            else -> null
+        }
+        if (message != null) {
+            android.widget.Toast.makeText(appContext, message, android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        scope.launch {
+            if (activeTab != StudyTab.CHAOXING) {
+                repository.refreshEams(bypassCooldown = true)
+            } else if (!state.canLoadChaoxing(userPrefs.chaoxingExamSafeMode)) {
+                repository.refreshChaoxing(bypassCooldown = true)
+            } else {
+                when (dashSection) {
+                    DashSection.MATERIALS -> repository.loadChaoxingCourses()
+                    DashSection.PROGRESS -> repository.refreshChaoxingProgress(force = true)
+                    DashSection.TODO -> if (dashFilter == DashTodoFilter.ACTIVITY) {
+                        repository.refreshChaoxingActivities(force = true)
+                    } else {
+                        repository.refreshChaoxing(bypassCooldown = true)
+                    }
+                }
+            }
+        }
     }
     var classroomSubtitle by remember { mutableStateOf("自习空教室查询") }
     var classroomRefreshTick by remember { mutableIntStateOf(0) }
@@ -241,12 +275,8 @@ fun StudyScreen(
     }
 
     // 从首页「查空教室」带校区进入：若当前字典不是该校区，按目标校区重新加载（`App.tsx:2311-2313`）
-    LaunchedEffect(initialCampus) {
-        if (demo || initialCampus.isBlank()) return@LaunchedEffect
-        val meta = repository.state.value.classroomMeta
-        if (meta == null || !meta.campus.contains(initialCampus)) {
-            repository.loadClassroomMeta(initialCampus)
-        }
+    LaunchedEffect(activeTab, initialCampus) {
+        if (!demo && activeTab == StudyTab.CLASSROOMS) repository.loadClassroomMeta(initialCampus)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -264,7 +294,7 @@ fun StudyScreen(
                 state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } }
             }
             StudyTab.CHAOXING -> chaoxingSubtitle(state, userPrefs)
-            else -> state.courses.term.ifBlank { BellSchedule.forDate().let { "${it.name} · ${it.season}" } }
+            StudyTab.EXAMS -> if (state.exams.exams.isEmpty()) "暂无数据" else "已发布 ${state.exams.exams.size} 场"
         }
         val refreshHeader: () -> Unit = {
             if (demo) refresh()
@@ -274,18 +304,12 @@ fun StudyScreen(
                 if (meta == null) scope.launch { repository.loadClassroomMeta(initialCampus) }
                 else classroomRefreshTick += 1
             } else {
-                scope.launch {
-                    when (activeTab) {
-                        StudyTab.SCHEDULE, StudyTab.EXAMS -> repository.refreshEams()
-                        StudyTab.CHAOXING -> repository.refreshChaoxing(bypassCooldown = true)
-                        StudyTab.CLASSROOMS -> Unit
-                    }
-                }
+                refresh()
             }
         }
         val currentRefreshBusy = when (activeTab) {
             StudyTab.SCHEDULE, StudyTab.EXAMS -> state.eamsBusy
-            StudyTab.CHAOXING -> state.chaoxingBusy
+            StudyTab.CHAOXING -> state.chaoxingRefreshing()
             StudyTab.CLASSROOMS -> state.classroomBusy
         }
         cn.edu.haust.campusassistant.core.design.component.CCPageHeader(
@@ -378,6 +402,7 @@ fun StudyScreen(
                 initialBuilding = initialBuilding,
                 onLogin = { login(CampusAuthTarget.CLASSROOM) },
                 onLocateBuilding = onLocateBuilding,
+                canLocateClassroom = canLocateClassroom,
                 onSubtitleChange = { classroomSubtitle = it },
                 refreshTick = classroomRefreshTick,
             )
@@ -390,6 +415,10 @@ fun StudyScreen(
                 onSettingsOpenChange = { chaoxingSettingsOpen = it },
                 onLogin = { login(CampusAuthTarget.CHAOXING) },
                 onRefresh = ::refresh,
+                onViewChange = { section, filter ->
+                    dashSection = section
+                    dashFilter = filter
+                },
                 repository = repository,
                 demo = demo,
             )
@@ -407,14 +436,14 @@ fun StudyScreen(
                 authDialog = null
                 scope.launch {
                     when (target) {
-                        CampusAuthTarget.EAMS -> repository.refreshEams()
+                        CampusAuthTarget.EAMS -> repository.refreshEams(bypassCooldown = true)
                         CampusAuthTarget.CLASSROOM -> {
                             if (!classroomToken.isNullOrBlank()) {
                                 repository.saveClassroomToken(classroomToken)
                             }
                             repository.loadClassroomMeta()
                         }
-                        CampusAuthTarget.CHAOXING -> repository.refreshChaoxing()
+                        CampusAuthTarget.CHAOXING -> repository.refreshChaoxing(bypassCooldown = true)
                         CampusAuthTarget.DORM_POWER -> Unit
                     }
                 }
@@ -455,9 +484,10 @@ fun ScheduleTabContent(
         if (!weekTouched) selectedWeek = currentWeek
     }
     var selectedDay by remember { mutableIntStateOf(todayWd) }
+    var daySlideDir by remember { mutableIntStateOf(0) }
     var weeksOpen by remember { mutableStateOf(false) }
     var detailSessionId by remember { mutableStateOf<String?>(null) }
-    var showConflicts by remember { mutableStateOf(false) }
+    var conflictScope by remember { mutableStateOf<ConflictScope?>(null) }
     var weekendPref by remember { mutableStateOf(userPrefs.scheduleWeekendPref) }
     var extrasExpanded by remember { mutableStateOf<Boolean?>(null) }
     var showAllExtras by remember { mutableStateOf(false) }
@@ -551,19 +581,22 @@ fun ScheduleTabContent(
 
     // 三态（S11）：未登录教务 / 课表未拉取 / 有表但无课
     val hasTable = state.courses.hasTable
-    val loggedIn = hasTable || state.courses.term.isNotBlank() || state.courses.fetchedAt > 0L
-    val needsTable = !loggedIn || !hasTable
+    val loggedIn = !state.eamsAuthRequired &&
+        (hasTable || state.courses.term.isNotBlank() || state.eamsError != null)
+    val needsTable = !hasTable
 
     fun selectWeek(target: Int) {
         val w = target.coerceIn(1, 20)
         weeksOpen = false
         if (w == selectedWeek) return
         weekTouched = true
+        daySlideDir = 0
         selectedWeek = w
     }
 
     fun selectDay(target: Int) {
         if (target == selectedDay || target !in 1..7) return
+        daySlideDir = if (target > selectedDay) 1 else -1
         selectedDay = target
     }
 
@@ -678,6 +711,7 @@ fun ScheduleTabContent(
                                         weeksOpen = false
                                         weekTouched = false
                                         selectedWeek = currentWeek
+                                        daySlideDir = 0
                                         selectedDay = todayWd
                                     }
                                     .padding(horizontal = 9.dp, vertical = 7.dp),
@@ -964,6 +998,7 @@ fun ScheduleTabContent(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 420.dp)
                             .pointerInput(selectedDay, selectedWeek) {
                                 var totalX = 0f
                                 var totalY = 0f
@@ -978,7 +1013,7 @@ fun ScheduleTabContent(
                                             val next = (selectedDay + delta).coerceIn(1, 7)
                                             if (next != selectedDay) {
                                                 haptics.light()
-                                                selectedDay = next
+                                                selectDay(next)
                                             }
                                         }
                                     },
@@ -992,7 +1027,8 @@ fun ScheduleTabContent(
                         AnimatedContent(
                             targetState = selectedDay,
                             transitionSpec = {
-                                val dir = if (targetState >= initialState) 1 else -1
+                                val dir = daySlideDir
+                                if (dir == 0 || reduced) return@AnimatedContent EnterTransition.None togetherWith ExitTransition.None
                                 val animMs = CCMotion.duration(220, reduced)
                                 (slideInHorizontally(tween(animMs, easing = CCMotion.SpringEasing)) { dir * slidePx } +
                                     fadeIn(tween(animMs))) togetherWith
@@ -1005,14 +1041,17 @@ fun ScheduleTabContent(
                                 weekSessions.filter { it.weekday == targetDay }.sortedBy { it.startPeriod }
                             }
                             if (targetSessions.isEmpty()) {
-                                ScheduleEmptyCard(
-                                    title = "这一天没有课",
-                                    sub = "安排点自己的事吧。",
-                                    actionLabel = null,
-                                    onAction = onRefresh,
-                                    ink = ink,
-                                    grey = grey,
-                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        "${dateFull(targetDay)} ${WEEKDAY_LABELS[targetDay - 1]}",
+                                        color = ink, fontWeight = FontWeight.Bold, fontSize = 20.sp,
+                                        modifier = Modifier.padding(top = 4.dp),
+                                    )
+                                    ScheduleEmptyCard(
+                                        title = "这一天没有课", sub = "安排点自己的事吧。",
+                                        actionLabel = null, onAction = onRefresh, ink = ink, grey = grey,
+                                    )
+                                }
                             } else {
                                 Column(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1284,7 +1323,7 @@ fun ScheduleTabContent(
                         .border(1.dp, CCThemeColor.chargingText.copy(alpha = 0.22f), shape)
                         .clickablePressable(targetScale = CCMotion.SCHEDULE_PRESS_SCALE) {
                             haptics.light()
-                            showConflicts = true
+                            conflictScope = ConflictScope.Week
                         }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
@@ -1340,7 +1379,7 @@ fun ScheduleTabContent(
             onDismiss = { detailSessionId = null },
             onConflict = {
                 detailSessionId = null
-                showConflicts = true
+                conflictScope = ConflictScope.ForSession(sess.id)
             },
             onLocateRoom = onLocateBuilding?.let { locate ->
                 {
@@ -1352,19 +1391,28 @@ fun ScheduleTabContent(
     }
 
     // ── 冲突弹窗（`InfoModals.tsx:123-164` 的 ConflictModal）──────────
-    if (showConflicts) {
+    conflictScope?.let { conflict ->
+        val visibleGroups = when (conflict) {
+            ConflictScope.Week -> conflicts
+            is ConflictScope.ForSession -> conflicts.filter { group -> group.items.any { it.id == conflict.id } }
+        }
         ConflictDialog(
-            groups = conflicts,
+            groups = visibleGroups,
             dark = dark,
             ink = ink,
             grey = grey,
-            onDismiss = { showConflicts = false },
+            onDismiss = { conflictScope = null },
             onPick = { id ->
-                showConflicts = false
+                conflictScope = null
                 detailSessionId = id
             },
         )
     }
+}
+
+private sealed interface ConflictScope {
+    data object Week : ConflictScope
+    data class ForSession(val id: String) : ConflictScope
 }
 
 @Composable
@@ -1654,7 +1702,7 @@ private fun WeekGrid(
     accent: Color,
     onPick: (String) -> Unit,
 ) {
-    val rowCount = 12
+    val rowCount = maxOf(12, sessions.maxOfOrNull { it.endPeriod } ?: 0)
     val rowHeight = 56.dp
     val lineColor = if (dark) Color(0xFF252D3B) else Color(0xFFEDF0F5)
     val surface = if (dark) CCDarkColor.Card else CCColor.Card
@@ -2152,17 +2200,27 @@ fun ExamsTabContent(
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
 
-    val sorted = remember(state.exams) {
-        state.exams.exams.map { it to BellSchedule.daysUntilExam(it.date, today) }
+    var clock by remember { mutableStateOf(LocalTime.now()) }
+    LaunchedEffect(Unit) {
+        while (true) { delay(30_000L); clock = LocalTime.now() }
+    }
+    val sorted = remember(state.exams, clock) {
+        state.exams.exams.mapNotNull { exam ->
+            val days = BellSchedule.daysUntilExam(exam.date, today)
+            if (days == 0 && BellSchedule.daysUntilExam(exam.date, exam.time, today, clock) == -1) null else exam to days
+        }
             .sortedWith(
                 compareBy(
                     { (_, d) -> d == null || d < 0 },
                     { (_, d) -> d ?: Int.MAX_VALUE },
+                    { (exam, _) -> BellSchedule.examStartMinute(exam.time) ?: Int.MAX_VALUE },
                 ),
             )
     }
 
+    CCPullToRefresh(refreshing = state.eamsBusy, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -2183,18 +2241,18 @@ fun ExamsTabContent(
                         Text("教务系统公布考场与时间后，同步即可展示倒计时。", fontSize = 13.sp, color = grey)
                         val haptics = LocalHaptics.current
                         CCSecondaryButton(
-                            text = if (state.courses.courses.isEmpty()) "登录教务系统" else "立即刷新考试表",
+                            text = if (state.eamsAuthRequired) "登录教务系统" else "刷新考试安排",
                             fullWidth = false,
                             onClick = {
                                 haptics.light()
-                                if (state.courses.courses.isEmpty()) onLogin() else onRefresh()
+                                if (state.eamsAuthRequired) onLogin() else onRefresh()
                             },
                         )
                     }
                 }
             }
         } else {
-            items(sorted, key = { (e, _) -> "${e.batch}|${e.code}|${e.name}|${e.date}" }) { (exam, days) ->
+            itemsIndexed(sorted, key = { index, (e, _) -> "$index|${e.batch}|${e.code}|${e.name}|${e.date}" }) { _, (exam, days) ->
                 val urgent = days != null && days in 0..14
                 SolidCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -2259,6 +2317,7 @@ fun ExamsTabContent(
             }
         }
     }
+    }
 }
 
 /**
@@ -2279,6 +2338,7 @@ fun ClassroomsPanel(
     onLocateBuilding: ((String) -> Unit)? = null,
     onSubtitleChange: (String) -> Unit = {},
     refreshTick: Int = 0,
+    canLocateClassroom: (String) -> Boolean = { true },
 ) {
     val today = remember { LocalDate.now() }
     val dateChoices = remember(today) { ClassroomBrowser.buildDateChoices(today) }
@@ -2288,10 +2348,10 @@ fun ClassroomsPanel(
     var selectedSlots by remember { mutableStateOf(listOf(ClassroomParser.getDefaultSlotIndex())) }
     var onlyLongFree by remember { mutableStateOf(false) }
     var pickerOpen by remember { mutableStateOf(false) }
-    var selectedBuilding by remember(state.classroomMeta) {
+    var selectedBuilding by remember(state.classroomMeta?.campus) {
         mutableStateOf(state.classroomMeta?.buildings?.firstOrNull().orEmpty())
     }
-    var buildingApplied by remember { mutableStateOf(false) }
+    var buildingApplied by remember(initialCampus, initialBuilding) { mutableStateOf(false) }
     val dark = LocalIsDark.current
     val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
@@ -2302,7 +2362,7 @@ fun ClassroomsPanel(
     LaunchedEffect(state.classroomMeta, initialCampus, initialBuilding) {
         val meta = state.classroomMeta ?: return@LaunchedEffect
         if (!buildingApplied) {
-            val target = initialBuilding.ifBlank { initialCampus.ifBlank { "" } }
+            val target = initialBuilding
             if (target.isNotBlank()) {
                 val matched = ClassroomBrowser.matchBuildingOption(meta.buildings, target)
                 if (matched != null) {
@@ -2332,10 +2392,13 @@ fun ClassroomsPanel(
     }
 
     // C6：切楼栋/日期先清空，避免闪上一栋列表；请求代次保证旧响应不覆盖
+    var lastHandledTick by remember { mutableIntStateOf(refreshTick) }
     LaunchedEffect(state.classroomMeta?.campus, selectedBuilding, selectedDate, refreshTick) {
         val campus = state.classroomMeta?.campus.orEmpty()
         if (campus.isBlank() || selectedBuilding.isBlank()) return@LaunchedEffect
-        if (refreshTick > 0) {
+        val force = refreshTick != lastHandledTick
+        lastHandledTick = refreshTick
+        if (force) {
             onQuery(campus, selectedBuilding, selectedDate, true)
         } else {
             onClearDay()
@@ -2354,8 +2417,7 @@ fun ClassroomsPanel(
         )
     }
     val hasMeta = state.classroomMeta != null
-    // 三态：没 meta 且未认证 → 登录引导；meta 但查询失败 → 错误；有数据但都无空 → 空态
-    val showLoginGate = !hasMeta || state.classroomAuthRequired
+    val showLoginGate = state.classroomAuthRequired
 
     CCPullToRefresh(
         refreshing = state.classroomBusy,
@@ -2371,7 +2433,7 @@ fun ClassroomsPanel(
             contentPadding = PaddingValues(horizontal = CCSpace.Side, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-        if (state.classroomError != null && !showLoginGate) {
+        if (hasMeta && state.classroomError != null && !showLoginGate) {
             item {
                 AuthBannerCard(
                     message = state.classroomError.orEmpty(),
@@ -2411,7 +2473,33 @@ fun ClassroomsPanel(
             return@LazyColumn
         }
 
+        if (!hasMeta) {
+            item {
+                val error = state.classroomError
+                if (error != null && !state.classroomBusy) {
+                    AuthBannerCard(error, "重新加载") { onLoadMeta(initialCampus) }
+                } else {
+                    SolidCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text("正在加载教室字典…", fontSize = 13.sp, color = grey)
+                            repeat(3) {
+                                Box(Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(CCThemeColor.chip))
+                            }
+                        }
+                    }
+                }
+            }
+            return@LazyColumn
+        }
         val meta = state.classroomMeta ?: return@LazyColumn
+        fun locator(room: ClassroomSlotItem): (() -> Unit)? {
+            val open = onLocateBuilding ?: return null
+            val label = "${meta.campus} ${room.building} ${room.classroom}".trim()
+            return if (canLocateClassroom(label)) ({ open(label) }) else null
+        }
 
         // ── 顶部两行控制条（`Classrooms.tsx:280-322`）────────────────────
         item {
@@ -2682,9 +2770,7 @@ fun ClassroomsPanel(
                                     busyRow = false,
                                     grey = grey,
                                     ink = ink,
-                                    onClick = {
-                                        onLocateBuilding?.invoke("${meta.campus} ${item.room.building} ${item.room.classroom}".trim())
-                                    },
+                                    onClick = locator(item.room),
                                 )
                                 if (idx < group.items.lastIndex) HairlineLine()
                             }
@@ -2726,9 +2812,7 @@ fun ClassroomsPanel(
                                     busyRow = true,
                                     grey = grey,
                                     ink = ink,
-                                    onClick = {
-                                        onLocateBuilding?.invoke("${meta.campus} ${item.room.building} ${item.room.classroom}".trim())
-                                    },
+                                    onClick = locator(item.room),
                                 )
                                 if (idx < browser.busyRooms.lastIndex) HairlineLine()
                             }
@@ -2749,6 +2833,7 @@ fun ClassroomsPanel(
             selectedBuilding = selectedBuilding,
             onDismiss = { pickerOpen = false },
             onPickCampus = { campusName ->
+                onClearDay()
                 onLoadMeta(campusName)
             },
             onPickBuilding = { b ->
@@ -2819,7 +2904,7 @@ private fun ClassroomRow(
     busyRow: Boolean,
     grey: Color,
     ink: Color,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val dark = LocalIsDark.current
     val reduced = LocalReducedMotion.current
@@ -2833,10 +2918,10 @@ private fun ClassroomRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickablePressable(targetScale = CCMotion.SCHEDULE_PRESS_SCALE) {
+            .then(if (onClick != null) Modifier.clickablePressable(targetScale = CCMotion.SCHEDULE_PRESS_SCALE) {
                 haptics.light()
                 onClick()
-            }
+            } else Modifier)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -2911,13 +2996,10 @@ private fun ClassroomRow(
                 }
             }
         }
-        Spacer(Modifier.width(8.dp))
-        Icon(
-            CCIcons.Arrow,
-            contentDescription = null,
-            tint = grey.copy(alpha = 0.55f),
-            modifier = Modifier.size(15.dp),
-        )
+        if (onClick != null) {
+            Spacer(Modifier.width(8.dp))
+            Icon(CCIcons.Arrow, contentDescription = null, tint = grey.copy(alpha = 0.55f), modifier = Modifier.size(15.dp))
+        }
     }
 }
 
@@ -3056,6 +3138,7 @@ private fun ClassroomsTabContent(
     onLocateBuilding: ((String) -> Unit)? = null,
     onSubtitleChange: (String) -> Unit = {},
     refreshTick: Int = 0,
+    canLocateClassroom: (String) -> Boolean = { true },
 ) {
     val scope = rememberCoroutineScope()
     ClassroomsPanel(
@@ -3071,6 +3154,7 @@ private fun ClassroomsTabContent(
         onLocateBuilding = onLocateBuilding,
         onSubtitleChange = onSubtitleChange,
         refreshTick = refreshTick,
+        canLocateClassroom = canLocateClassroom,
     )
 }
 
@@ -3084,21 +3168,28 @@ private fun ChaoxingTabContent(
     onSettingsOpenChange: (Boolean) -> Unit,
     onLogin: () -> Unit,
     onRefresh: () -> Unit,
+    onViewChange: (DashSection, DashTodoFilter) -> Unit,
     repository: StudyRepository,
     demo: Boolean = false,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var webRequest by remember { mutableStateOf<ChaoxingWebPayload?>(null) }
+    var demoDone by remember { mutableStateOf(emptyMap<String, Long>()) }
 
     DashboardPanel(
         state = state,
-        userPrefs = if (demo) userPrefs.copy(chaoxingDownloadHistory = emptyList()) else userPrefs,
+        userPrefs = if (demo) {
+            userPrefs.copy(chaoxingDownloadHistory = emptyList(), manualDoneTodos = demoDone)
+        } else {
+            userPrefs
+        },
         loading = state.chaoxingBusy,
         settingsOpen = settingsOpen,
         onSettingsOpenChange = onSettingsOpenChange,
         onLogin = onLogin,
         onRefresh = onRefresh,
+        onViewChange = onViewChange,
         onOpenItem = { url, title, downloadSubDir ->
             // D3 + 考试安全模式拦截（`App.tsx:1916-1929`）
             when {
@@ -3128,8 +3219,17 @@ private fun ChaoxingTabContent(
                 ).show()
             }
         },
-        onToggleManualDone = { key -> if (!demo) scope.launch { prefs.toggleManualDoneTodo(key) } },
-        onRemoveManualDone = { key -> if (!demo) scope.launch { prefs.removeManualDoneTodo(key) } },
+        onToggleManualDone = { key ->
+            if (demo) {
+                demoDone = if (key in demoDone) demoDone - key else demoDone + (key to System.currentTimeMillis())
+            } else {
+                scope.launch { prefs.toggleManualDoneTodo(key) }
+            }
+        },
+        onRemoveManualDone = { key ->
+            if (demo) demoDone = demoDone - key
+            else scope.launch { prefs.removeManualDoneTodo(key) }
+        },
         onSettingsChanged = settings@{ next ->
             if (demo) return@settings
             scope.launch {
@@ -3137,9 +3237,6 @@ private fun ChaoxingTabContent(
                 prefs.setChaoxingAutoLoadActivities(next.autoLoadActivities)
                 prefs.setChaoxingAutoLoadProgress(next.autoLoadProgress)
                 prefs.setChaoxingHideNonTaskActivities(next.hideNonTaskActivities)
-                // 忽略清单或开关变化后，按需重拉一次活动/进度
-                if (next.autoLoadActivities) repository.refreshChaoxingActivities(force = true)
-                if (next.autoLoadProgress && !next.ignoredCourses.isEmpty()) repository.refreshChaoxingProgress(force = true)
             }
         },
         onRemoveDownload = { id -> scope.launch { repository.removeChaoxingDownloadRecord(id) } },

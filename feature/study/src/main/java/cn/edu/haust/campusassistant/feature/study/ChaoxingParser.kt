@@ -134,6 +134,7 @@ object ChaoxingParser {
                     minutesLeft = mins,
                     urgent = mins != null && mins <= 24 * 60,
                     url = w.url,
+                    courseId = w.courseId,
                 )
             }
         val examTodos = exams
@@ -162,6 +163,7 @@ object ChaoxingParser {
                     minutesLeft = mins,
                     urgent = mins != null && mins <= 24 * 60,
                     url = e.url,
+                    courseId = e.courseId,
                 )
             }
         return (workTodos + examTodos).sortedBy { it.minutesLeft ?: Int.MAX_VALUE }

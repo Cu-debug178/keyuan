@@ -8,6 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import cn.edu.haust.campusassistant.core.datastore.CHAOXING_MANUAL_DONE_TTL_MS
 import cn.edu.haust.campusassistant.core.datastore.ChaoxingDownloadRecord
+import cn.edu.haust.campusassistant.core.datastore.UserPreferences
 import cn.edu.haust.campusassistant.core.datastore.decodeChaoxingDownloadHistory
 import cn.edu.haust.campusassistant.core.datastore.decodeChaoxingManualDone
 import cn.edu.haust.campusassistant.core.datastore.encodeChaoxingDownloadHistory
@@ -28,6 +29,45 @@ class ChaoxingDashboardTest {
         enc = "ENC1",
         pEnc = "PENC1",
     )
+
+
+    @Test
+    fun todoAggregationCompletesTruncatedNamesBeforeFiltering() {
+        val work = ChaoxingWork("作业一", "100", "w1", "300", "", "未提交", true, false, "操作…", "剩余1小时")
+        val activity = ChaoxingActivity(
+            activeId = "a1",
+            activeType = "2",
+            title = "签到",
+            type = "签到",
+            status = "进行中",
+            courseName = "操作系...",
+            courseId = "100",
+            clazzId = "300",
+            ongoing = true,
+            finished = false,
+            url = "",
+        )
+        val state = StudyUiState(
+            chaoxing = ChaoxingDashboardData(loggedIn = true, works = listOf(work)),
+            chaoxingActivities = ChaoxingActivitiesResult(activities = listOf(activity)),
+            chaoxingExtraCourses = listOf(course),
+        )
+        val prefs = UserPreferences(chaoxingHideNonTaskActivities = false)
+        val todos = dashboardAllTodos(state, prefs)
+        assertEquals(listOf("work", "activity"), todos.map { it.kind })
+        assertTrue(todos.all { it.courseId == "100" && it.course == "操作系统A" })
+        assertEquals(listOf("work"), dashboardAllTodos(state, prefs.copy(chaoxingHideNonTaskActivities = true)).map { it.kind })
+        assertTrue(dashboardAllTodos(state, prefs.copy(ignoredChaoxingCourses = setOf("操作系统A"))).isEmpty())
+    }
+
+    @Test
+    fun protectedOrExpiredSessionDoesNotAutoLoadDashboardSections() {
+        val state = StudyUiState(chaoxing = ChaoxingDashboardData(loggedIn = true))
+        assertTrue(state.canLoadChaoxing(examSafeMode = false))
+        assertFalse(state.canLoadChaoxing(examSafeMode = true))
+        assertFalse(state.copy(chaoxingAuthRequired = true).canLoadChaoxing(examSafeMode = false))
+        assertTrue(state.copy(chaoxingCoursesLoading = true).chaoxingRefreshing())
+    }
 
     // ── D2：activelist 解析 ──────────────────────────────────────────────────
 

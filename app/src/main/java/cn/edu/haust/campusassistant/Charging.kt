@@ -19,8 +19,8 @@ import cn.edu.haust.campusassistant.feature.notices.CardInfo
 import cn.edu.haust.campusassistant.feature.notices.NoticesUiState
 import cn.edu.haust.campusassistant.feature.notices.NoticeRegistry
 import cn.edu.haust.campusassistant.feature.study.BellSchedule
-import cn.edu.haust.campusassistant.feature.study.ChaoxingParser
 import cn.edu.haust.campusassistant.feature.study.StudyUiState
+import cn.edu.haust.campusassistant.feature.study.dashboardAllTodos
 import cn.edu.haust.campusassistant.ui.screen.home.HomeClass
 import cn.edu.haust.campusassistant.ui.screen.home.HomeClassPhase
 import cn.edu.haust.campusassistant.ui.screen.home.HomeExam
@@ -173,10 +173,10 @@ data class Feed(
 
         val nearestExam = study.exams.exams
             .mapNotNull { ex ->
-                val days = BellSchedule.daysUntilExam(ex.date, today)
+                val days = BellSchedule.daysUntilExam(ex.date, ex.time, today, now)
                 if (days != null && days >= 0) ex to days else null
             }
-            .minByOrNull { it.second }
+            .minWithOrNull(compareBy({ it.second }, { BellSchedule.examStartMinute(it.first.time) ?: Int.MAX_VALUE }))
             ?.let { (ex, days) ->
                 HomeExam(
                     name = ex.name,
@@ -208,12 +208,9 @@ data class Feed(
             )
         }
 
-        val todoCount = if (study.chaoxing.loggedIn || study.chaoxing.fetchedAt > 0L) {
-            ChaoxingParser.buildTodos(
-                works = study.chaoxing.works,
-                exams = study.chaoxing.exams,
-                ignoredCourses = prefs.ignoredChaoxingCourses,
-            ).count { it.key !in prefs.manualDoneTodos.keys }
+        val todoCount = if (study.chaoxing.loggedIn && !study.chaoxing.authRequired && !study.chaoxingAuthRequired) {
+            dashboardAllTodos(study, prefs)
+                .count { it.key !in prefs.manualDoneTodos }
         } else {
             null
         }

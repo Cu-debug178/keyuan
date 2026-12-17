@@ -255,7 +255,14 @@ object ChaoxingRules {
             minutesLeft = minutes,
             urgent = minutes != null && minutes <= 1440,
             url = activity.url,
+            courseId = activity.courseId,
         )
+    }
+
+    internal fun completeCourseName(name: String, courseId: String, namesById: Map<String, String>): String {
+        val trimmed = name.trim()
+        if (trimmed.isNotEmpty() && !trimmed.endsWith("...") && !trimmed.endsWith("…")) return name
+        return namesById[courseId].orEmpty().ifBlank { name }
     }
 
     private fun parseEndTime(raw: String): Long? {

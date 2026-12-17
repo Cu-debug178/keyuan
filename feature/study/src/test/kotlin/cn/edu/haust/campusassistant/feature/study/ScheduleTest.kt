@@ -5,8 +5,20 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalTime
 
 class ScheduleTest {
+
+    @Test
+    fun todayExamUsesFirstValidStartTime() {
+        val today = LocalDate.of(2026, 12, 17)
+        val timeRange = "09：30—11:30"
+        assertEquals(570, BellSchedule.examStartMinute(timeRange))
+        assertEquals(0, BellSchedule.daysUntilExam("2026-12-17", timeRange, today, LocalTime.of(9, 30)))
+        assertEquals(-1, BellSchedule.daysUntilExam("2026-12-17", timeRange, today, LocalTime.of(9, 31)))
+        assertEquals(0, BellSchedule.daysUntilExam("2026-12-17", "时间另行通知", today, LocalTime.NOON))
+        assertEquals(1, BellSchedule.daysUntilExam("2026-12-18", timeRange, today, LocalTime.NOON))
+    }
 
     private fun course(
         no: String = "1",

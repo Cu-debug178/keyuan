@@ -20,7 +20,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,19 +56,29 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -99,6 +111,7 @@ import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -115,6 +128,13 @@ enum class DashSection { TODO, MATERIALS, PROGRESS }
 
 enum class DashTodoFilter { ALL, WORK, EXAM, ACTIVITY }
 
+internal fun StudyUiState.canLoadChaoxing(examSafeMode: Boolean): Boolean =
+    (chaoxing.loggedIn || chaoxing.fetchedAt > 0L) &&
+        !chaoxing.authRequired && !chaoxingAuthRequired && !examSafeMode
+
+internal fun StudyUiState.chaoxingRefreshing(): Boolean =
+    chaoxingBusy || chaoxingActivitiesBusy || chaoxingProgressBusy || chaoxingCoursesLoading
+
 /** 待办聚合（D8）：作业 + 考试（`buildTodos`）+ 进行中课堂活动，按剩余分钟升序。 */
 fun dashboardAllTodos(
     state: StudyUiState,
@@ -122,24 +142,19 @@ fun dashboardAllTodos(
     now: Long = System.currentTimeMillis(),
 ): List<ChaoxingTodo> {
     val ignored = prefs.ignoredChaoxingCourses
-    val courses = dashboardCourses(state)
-    val namesById = courses.associate { it.courseId to it.courseName }
+    val namesById = dashboardCourseNames(state, dashboardCourses(state))
     val works = ChaoxingParser.filterWorksByIgnoredCourses(
-        state.chaoxing.works.map { w ->
-            val mapped = namesById[w.courseId]
-            if (w.course.isBlank() && mapped != null) w.copy(course = mapped) else w
-        },
+        state.chaoxing.works.map { it.copy(course = ChaoxingRules.completeCourseName(it.course, it.courseId, namesById)) },
         ignored,
     )
     val exams = ChaoxingParser.filterExamsByIgnoredCourses(
-        state.chaoxing.exams.map { e ->
-            val mapped = namesById[e.courseId]
-            if (e.course.isBlank() && mapped != null) e.copy(course = mapped) else e
-        },
+        state.chaoxing.exams.map { it.copy(course = ChaoxingRules.completeCourseName(it.course, it.courseId, namesById)) },
         ignored,
     )
     val activities = ChaoxingParser.filterActivitiesByIgnoredCourses(
-        state.chaoxingActivities?.activities.orEmpty(),
+        state.chaoxingActivities?.activities.orEmpty().map {
+            it.copy(courseName = ChaoxingRules.completeCourseName(it.courseName, it.courseId, namesById))
+        },
         ignored,
     )
     val hideNonTask = prefs.chaoxingHideNonTaskActivities
@@ -166,6 +181,19 @@ fun dashboardCourses(state: StudyUiState): List<ChaoxingCourse> {
     }
     return map.values.toList()
 }
+
+private fun dashboardCourseNames(state: StudyUiState, courses: List<ChaoxingCourse>): Map<String, String> =
+    buildMap {
+        fun addName(id: String, name: String) {
+            val trimmed = name.trim()
+            if (id.isNotBlank() && trimmed.isNotBlank() && !trimmed.endsWith("...") && !trimmed.endsWith("…")) {
+                put(id, trimmed)
+            }
+        }
+        state.chaoxing.works.forEach { addName(it.courseId, it.course) }
+        state.chaoxing.exams.forEach { addName(it.courseId, it.course) }
+        courses.forEach { addName(it.courseId, it.fullCourseName.ifBlank { it.courseName }) }
+    }
 
 /** 页头副标题（D10，`Dashboard.tsx:671-679`）。 */
 fun chaoxingSubtitle(state: StudyUiState, prefs: UserPreferences, now: Long = System.currentTimeMillis()): String {
@@ -215,6 +243,7 @@ fun DashboardPanel(
     onOpenDownload: (ChaoxingDownloadRecord) -> Unit,
     onLogout: () -> Unit,
     onLoadCourses: () -> Unit = {},
+    onViewChange: (DashSection, DashTodoFilter) -> Unit = { _, _ -> },
     onLoadActivities: (Boolean) -> Unit = {},
     onLoadProgress: (Boolean) -> Unit = {},
     /** 仅调试预览用：直接落到指定视图（正式路径不传）。 */
@@ -234,6 +263,8 @@ fun DashboardPanel(
     val autoLoadProgress = userPrefs.chaoxingAutoLoadProgress
     val hideNonTask = userPrefs.chaoxingHideNonTaskActivities
     val examSafeMode = userPrefs.chaoxingExamSafeMode
+    val canLoad = state.canLoadChaoxing(examSafeMode)
+    val refreshing = loading || state.chaoxingRefreshing()
 
     var section by remember { mutableStateOf(initialSection) }
     var todoFilter by remember { mutableStateOf(initialTodoFilter) }
@@ -243,16 +274,40 @@ fun DashboardPanel(
     var noticeToast by remember { mutableStateOf<String?>(null) }
     var swipedKey by remember { mutableStateOf<String?>(null) }
     var confirmIgnoreKey by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    val progressBounds = remember { mutableMapOf<String, Rect>() }
+    var listCoordinates: LayoutCoordinates? by remember { mutableStateOf(null) }
+
+    fun closeProgressCard() {
+        swipedKey = null
+        confirmIgnoreKey = null
+    }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) closeProgressCard()
+    }
 
     val now = System.currentTimeMillis()
     val minuteBucket = now / 60_000
-    val allTodos = remember(state.chaoxing, state.chaoxingActivities, userPrefs.ignoredChaoxingCourses, minuteBucket) {
+    val allTodos = remember(
+        state.chaoxing, state.chaoxingActivities, state.chaoxingProgress, state.chaoxingExtraCourses,
+        ignored, hideNonTask, minuteBucket,
+    ) {
         dashboardAllTodos(state, userPrefs, now)
     }
     val todos = allTodos.filter { it.key !in userPrefs.manualDoneTodos }
     val manualDoneTodos = allTodos.filter { it.key in userPrefs.manualDoneTodos }
+    val courses = remember(state.chaoxing, state.chaoxingActivities, state.chaoxingProgress, state.chaoxingExtraCourses) {
+        dashboardCourses(state)
+    }
+    val namesById = remember(state.chaoxing, courses) { dashboardCourseNames(state, courses) }
+    fun courseNameOf(course: String, courseId: String): String =
+        ChaoxingRules.completeCourseName(course, courseId, namesById)
+
     val filteredActivities = ChaoxingParser.filterActivitiesByIgnoredCourses(
-        state.chaoxingActivities?.activities.orEmpty(),
+        state.chaoxingActivities?.activities.orEmpty().map {
+            it.copy(courseName = courseNameOf(it.courseName, it.courseId))
+        },
         ignored,
     )
     val ongoingActivities = filteredActivities.filter {
@@ -269,21 +324,6 @@ fun DashboardPanel(
         ongoingActivities.count { ChaoxingParser.isNonTaskActivity(it) }
     } else {
         0
-    }
-
-    val courses = remember(state.chaoxing, state.chaoxingActivities, state.chaoxingProgress, state.chaoxingExtraCourses) {
-        dashboardCourses(state)
-    }
-    val namesById = remember(state.chaoxing, courses) {
-        val map = HashMap<String, String>()
-        for (w in state.chaoxing.works) if (w.courseId.isNotBlank() && w.course.isNotBlank()) map[w.courseId] = w.course
-        for (e in state.chaoxing.exams) if (e.courseId.isNotBlank() && e.course.isNotBlank()) map[e.courseId] = e.course
-        for (c in courses) if (c.courseId.isNotBlank() && c.courseName.isNotBlank()) map[c.courseId] = c.courseName
-        map
-    }
-    fun courseNameOf(course: String, courseId: String): String {
-        if (course.isNotBlank() && !course.endsWith("...") && !course.endsWith("…")) return course
-        return namesById[courseId] ?: course
     }
 
     val works = ChaoxingParser.filterWorksByIgnoredCourses(
@@ -352,7 +392,7 @@ fun DashboardPanel(
     val normalTodos = visibleTodos.filter { !it.urgent }
     val hero = todos.firstOrNull()
     val heroCountdown = hero?.let { ChaoxingRules.formatCountdown(it.minutesLeft, it.timeText, now) }
-    val updating = loading
+    val updating = refreshing
     val incomplete = dash.error != null || dash.authRequired ||
         (autoLoadActivities && state.chaoxingActivities?.error != null)
 
@@ -379,27 +419,21 @@ fun DashboardPanel(
         foldOpen = if (key in foldOpen) foldOpen - key else foldOpen + key
     }
 
-    // 进入仪表盘自动加载（`Dashboard.tsx:539-549`）
-    LaunchedEffect(loggedIn, examSafeMode, autoLoadActivities, autoLoadProgress) {
-        if (!loggedIn || examSafeMode) return@LaunchedEffect
-        if (autoLoadActivities) onLoadActivities(false)
-        if (autoLoadProgress) onLoadProgress(false)
+    val wantActivities = autoLoadActivities || (section == DashSection.TODO && todoFilter == DashTodoFilter.ACTIVITY)
+    val wantProgress = autoLoadProgress || section == DashSection.PROGRESS
+    LaunchedEffect(canLoad, wantActivities) {
+        if (canLoad && wantActivities) onLoadActivities(false)
     }
-    LaunchedEffect(section) {
+    LaunchedEffect(canLoad, wantProgress) {
+        if (canLoad && wantProgress) onLoadProgress(false)
+    }
+    LaunchedEffect(canLoad, section, courses.isEmpty()) {
+        if (canLoad && section == DashSection.MATERIALS && courses.isEmpty()) onLoadCourses()
+    }
+    LaunchedEffect(section, todoFilter) {
         swipedKey = null
         confirmIgnoreKey = null
-        if (!loggedIn || examSafeMode) return@LaunchedEffect
-        when (section) {
-            DashSection.PROGRESS -> onLoadProgress(false)
-            DashSection.TODO -> if (todoFilter == DashTodoFilter.ACTIVITY) onLoadActivities(false)
-            else -> Unit
-        }
-    }
-    LaunchedEffect(todoFilter) {
-        if (loggedIn && !examSafeMode && todoFilter == DashTodoFilter.ACTIVITY) onLoadActivities(false)
-    }
-    LaunchedEffect(state.chaoxingActivities?.fetchedAt) {
-        // 刷新一次后活动数据里的课程列表可能补全（供资料/进度视图使用）
+        onViewChange(section, todoFilter)
     }
     LaunchedEffect(undoToast) {
         if (undoToast != null) {
@@ -420,11 +454,18 @@ fun DashboardPanel(
         }
     }
 
-    // 忽略课程变化时重拉活动/进度（`Dashboard.tsx:154/166-170`）
-    LaunchedEffect(ignored, loggedIn) {
-        if (!loggedIn || examSafeMode) return@LaunchedEffect
-        if (autoLoadActivities) onLoadActivities(true)
-        if (autoLoadProgress && section == DashSection.PROGRESS) onLoadProgress(true)
+    var previousIgnored by remember { mutableStateOf(ignored) }
+    LaunchedEffect(ignored) {
+        if (previousIgnored == ignored) return@LaunchedEffect
+        previousIgnored = ignored
+        if (!canLoad) return@LaunchedEffect
+        if (wantActivities) onLoadActivities(true)
+        if (wantProgress) onLoadProgress(true)
+    }
+
+    fun removeManualDone(key: String) {
+        if (undoToast?.first == key) undoToast = null
+        onRemoveManualDone(key)
     }
 
     val banner = dashboardBanner(
@@ -439,12 +480,27 @@ fun DashboardPanel(
 
     Box(Modifier.fillMaxSize()) {
         CCPullToRefresh(
-            refreshing = loading,
+            refreshing = refreshing,
             onRefresh = onRefresh,
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onGloballyPositioned { listCoordinates = it }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                            val bounds = swipedKey?.let(progressBounds::get)
+                            val coordinates = listCoordinates
+                            if (bounds != null && coordinates?.isAttached == true &&
+                                !bounds.contains(coordinates.localToRoot(down.position))
+                            ) {
+                                closeProgressCard()
+                            }
+                        }
+                    },
                 contentPadding = PaddingValues(start = CCSpace.Side, end = CCSpace.Side, top = 14.dp, bottom = 30.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -461,7 +517,7 @@ fun DashboardPanel(
                             BannerAction.TOGGLE_SAFE_OFF -> { { onToggleExamSafeMode(false) } }
                             BannerAction.TOGGLE_SAFE_ON -> { { onToggleExamSafeMode(true) } }
                             BannerAction.LOGIN -> onLogin
-                            BannerAction.REFRESH -> if (loading) null else onRefresh
+                            BannerAction.REFRESH -> if (refreshing) null else onRefresh
                             BannerAction.NONE -> null
                         },
                     )
@@ -551,31 +607,22 @@ fun DashboardPanel(
                                             item = item,
                                             isOpen = swipedKey == key,
                                             confirming = confirmIgnoreKey == key,
+                                            onPositioned = { progressBounds[key] = it },
+                                            onDragStart = { if (swipedKey != key) closeProgressCard() },
                                             onOpen = {
                                                 swipedKey = key
                                                 confirmIgnoreKey = null
                                             },
-                                            onClose = {
-                                                swipedKey = null
-                                                confirmIgnoreKey = null
-                                            },
+                                            onClose = ::closeProgressCard,
                                             onIgnore = {
                                                 if (confirmIgnoreKey != key) {
                                                     confirmIgnoreKey = key
                                                 } else {
                                                     onSettingsChanged(csOf(userPrefs, ignored + item.courseName))
-                                                    swipedKey = null
-                                                    confirmIgnoreKey = null
+                                                    closeProgressCard()
                                                 }
                                             },
-                                            onVisit = {
-                                                if (swipedKey != null) {
-                                                    swipedKey = null
-                                                    confirmIgnoreKey = null
-                                                } else {
-                                                    onOpenItem(item.url, item.courseName, null)
-                                                }
-                                            },
+                                            onVisit = { onOpenItem(item.url, item.courseName, null) },
                                         )
                                     }
                                 }
@@ -595,31 +642,22 @@ fun DashboardPanel(
                                                 item = item,
                                                 isOpen = swipedKey == key,
                                                 confirming = confirmIgnoreKey == key,
+                                                onPositioned = { progressBounds[key] = it },
+                                                onDragStart = { if (swipedKey != key) closeProgressCard() },
                                                 onOpen = {
-                                                    swipedKey = key
-                                                    confirmIgnoreKey = null
-                                                },
-                                                onClose = {
-                                                    swipedKey = null
-                                                    confirmIgnoreKey = null
-                                                },
+                                                swipedKey = key
+                                                confirmIgnoreKey = null
+                                            },
+                                                onClose = ::closeProgressCard,
                                                 onIgnore = {
                                                     if (confirmIgnoreKey != key) {
                                                         confirmIgnoreKey = key
                                                     } else {
                                                         onSettingsChanged(csOf(userPrefs, ignored + item.courseName))
-                                                        swipedKey = null
-                                                        confirmIgnoreKey = null
+                                                        closeProgressCard()
                                                     }
                                                 },
-                                                onVisit = {
-                                                if (swipedKey != null) {
-                                                    swipedKey = null
-                                                    confirmIgnoreKey = null
-                                                } else {
-                                                    onOpenItem(item.url, item.courseName, null)
-                                                }
-                                            },
+                                                onVisit = { onOpenItem(item.url, item.courseName, null) },
                                             )
                                         }
                                     }
@@ -670,7 +708,7 @@ fun DashboardPanel(
                                     muted = false,
                                     onOpen = {
                                         onOpenItem(
-                                            ChaoxingParser.courseMaterialsUrl(it),
+                                            ChaoxingParser.courseMaterialsUrl(it, folderEnc = it.enc),
                                             "${it.courseName} · 资料",
                                             it.courseName,
                                         )
@@ -691,7 +729,7 @@ fun DashboardPanel(
                                             muted = true,
                                             onOpen = {
                                                 onOpenItem(
-                                                    ChaoxingParser.courseMaterialsUrl(it),
+                                                    ChaoxingParser.courseMaterialsUrl(it, folderEnc = it.enc),
                                                     "${it.courseName} · 资料",
                                                     it.courseName,
                                                 )
@@ -708,7 +746,7 @@ fun DashboardPanel(
                                         muted = false,
                                         onOpen = {
                                             onOpenItem(
-                                                ChaoxingParser.courseMaterialsUrl(it),
+                                                ChaoxingParser.courseMaterialsUrl(it, folderEnc = it.enc),
                                                 "${it.courseName} · 资料",
                                                 it.courseName,
                                             )
@@ -838,7 +876,7 @@ fun DashboardPanel(
                                                     badgeLevel = "done",
                                                     checked = true,
                                                     done = true,
-                                                    onChecked = { onRemoveManualDone(key) },
+                                                    onChecked = { removeManualDone(key) },
                                                     onClick = {
                                                         onOpenItem(
                                                             ChaoxingParser.sanitizeActivityUrl(item.url, activityCourse(item)),
@@ -963,7 +1001,7 @@ fun DashboardPanel(
                                                     badgeLevel = "done",
                                                     checked = true,
                                                     done = true,
-                                                    onChecked = { onRemoveManualDone(key) },
+                                                    onChecked = { removeManualDone(key) },
                                                     onClick = { onOpenItem(item.url, item.title, null) },
                                                 )
                                             }
@@ -1037,7 +1075,7 @@ fun DashboardPanel(
                                                     badgeLevel = "done",
                                                     checked = true,
                                                     done = true,
-                                                    onChecked = { onRemoveManualDone(key) },
+                                                    onChecked = { removeManualDone(key) },
                                                     onClick = { onOpenItem(w.url, w.title, null) },
                                                 )
                                             }
@@ -1075,7 +1113,7 @@ fun DashboardPanel(
                                                     badgeLevel = "done",
                                                     checked = true,
                                                     done = true,
-                                                    onChecked = { onRemoveManualDone(key) },
+                                                    onChecked = { removeManualDone(key) },
                                                     onClick = { onOpenItem(ex.url, ex.title, null) },
                                                 )
                                             }
@@ -1178,7 +1216,7 @@ fun DashboardPanel(
                                 .background(undoBtnBg)
                                 .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
                                     haptics.light()
-                                    onRemoveManualDone(key)
+                                    removeManualDone(key)
                                     undoToast = null
                                 }
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
@@ -1268,7 +1306,9 @@ private fun dashboardBanner(
             action = BannerAction.TOGGLE_SAFE_ON,
         )
     }
-    if (loading && hasCachedData && dash.authRequired) {
+    val recovery = dash.recovery
+    val authRequired = dash.authRequired || state.chaoxingAuthRequired
+    if (loading && hasCachedData && (authRequired || recovery?.state == "recovering")) {
         return BannerSpec(
             text = "正在无感续登学习通…",
             bg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint,
@@ -1277,16 +1317,30 @@ private fun dashboardBanner(
             showDot = true,
         )
     }
-    if (dash.authRequired && hasCachedData) {
-        return BannerSpec(
-            text = "学习通登录已过期，当前显示上次缓存",
-            bg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint,
-            border = (if (dark) CCDarkColor.Iris else CCColor.Iris).copy(alpha = 0.26f),
-            actionLabel = "重新登录",
-            action = BannerAction.LOGIN,
-        )
+    if (hasCachedData) {
+        val (fallback, action) = when (recovery?.state) {
+            "retryable" -> "学习通网络波动或续登冷却中，当前显示上次缓存" to BannerAction.REFRESH
+            "no_credential" -> "当前为免密登录，会话已过期（勾选保存密码可开启自动续登）" to BannerAction.LOGIN
+            "risk_required" -> "学习通触发安全验证，请手动完成校验" to BannerAction.LOGIN
+            "manual_required" -> "学习通登录已过期，当前显示上次缓存" to BannerAction.LOGIN
+            else -> if (authRequired) "学习通登录已过期，当前显示上次缓存" to BannerAction.LOGIN
+                else "" to null
+        }
+        if (action != null) {
+            return BannerSpec(
+                text = recovery?.message.orEmpty().ifBlank { fallback },
+                bg = if (dark) CCDarkColor.IrisTint else CCColor.IrisTint,
+                border = (if (dark) CCDarkColor.Iris else CCColor.Iris).copy(alpha = 0.26f),
+                actionLabel = when {
+                    action == BannerAction.REFRESH -> if (loading) "刷新中" else "立即重试"
+                    recovery?.state == "risk_required" -> "去验证"
+                    else -> "重新登录"
+                },
+                action = action,
+            )
+        }
     }
-    if (dash.error != null && !dash.authRequired) {
+    if (dash.error != null && !authRequired) {
         val label = when (dash.failedSection) {
             "works" -> "作业"
             "exams" -> "考试"
@@ -2136,6 +2190,8 @@ private fun SwipeProgressCard(
     item: ChaoxingCourseProgress,
     isOpen: Boolean,
     confirming: Boolean,
+    onPositioned: (Rect) -> Unit,
+    onDragStart: () -> Unit,
     onOpen: () -> Unit,
     onClose: () -> Unit,
     onIgnore: () -> Unit,
@@ -2150,6 +2206,9 @@ private fun SwipeProgressCard(
     val minOffsetPx = with(density) { (-112).dp.toPx() }
     val openThresholdPx = with(density) { (-44).dp.toPx() }
     var dragOffsetPx by remember { mutableFloatStateOf(Float.NaN) }
+    val startDrag by rememberUpdatedState(onDragStart)
+    val open by rememberUpdatedState(onOpen)
+    val close by rememberUpdatedState(onClose)
     val targetPx = if (isOpen) -revealPx else 0f
     val animatedPx by animateFloatAsState(
         targetValue = if (dragOffsetPx.isNaN()) targetPx else dragOffsetPx,
@@ -2182,6 +2241,7 @@ private fun SwipeProgressCard(
                 spotColor = Color(0x141F2A3A),
             )
             .clip(RoundedCornerShape(CCRadius.Card))
+            .onGloballyPositioned { onPositioned(it.boundsInRoot()) }
             .background(if (offsetPx < -0.5f) actionBg else cCard(dark)),
     ) {
         // 右侧忽略按钮：`matchParentSize` 保证揭示底色与卡片等高（避免露出橙边）
@@ -2199,7 +2259,7 @@ private fun SwipeProgressCard(
                         enabled = isOpen,
                         targetScale = CCMotion.BUTTON_PRESS_SCALE,
                     ) {
-                        haptics.light()
+                        if (confirming) haptics.medium() else haptics.light()
                         onIgnore()
                     },
                 contentAlignment = Alignment.Center,
@@ -2217,34 +2277,44 @@ private fun SwipeProgressCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset { IntOffset(offsetPx.roundToInt(), 0) }
-                .pointerInput(isOpen, revealPx, minOffsetPx) {
-                    var startPx = 0f
-                    var totalDrag = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            startPx = if (isOpen) -revealPx else 0f
-                            totalDrag = 0f
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            totalDrag += dragAmount
-                            val raw = startPx + totalDrag
-                            val resisted = if (raw < -revealPx) -revealPx + (raw + revealPx) * 0.25f else raw
-                            dragOffsetPx = resisted.coerceIn(minOffsetPx, 0f)
-                        },
-                        onDragEnd = {
-                            val settled = if (dragOffsetPx.isNaN()) startPx else dragOffsetPx
-                            dragOffsetPx = Float.NaN
-                            if (settled < openThresholdPx) {
-                                if (!isOpen) haptics.light()
-                                onOpen()
-                            } else {
-                                if (isOpen) haptics.light()
-                                onClose()
+                .pointerInput(isOpen, revealPx, minOffsetPx, openThresholdPx) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val startPx = if (isOpen) -revealPx else 0f
+                        var drag = Offset.Zero
+                        var dragging = false
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (change.isConsumed || event.changes.count { it.pressed } > 1) break
+                                if (!change.pressed) {
+                                    if (dragging) {
+                                        change.consume()
+                                        val shouldOpen = dragOffsetPx < openThresholdPx
+                                        if (shouldOpen != isOpen) {
+                                            haptics.light()
+                                            if (shouldOpen) open() else close()
+                                        }
+                                    }
+                                    break
+                                }
+                                drag += change.positionChange()
+                                if (!dragging) {
+                                    if (max(abs(drag.x), abs(drag.y)) < viewConfiguration.touchSlop) continue
+                                    if (abs(drag.x) <= abs(drag.y) || (!isOpen && drag.x > 0f)) break
+                                    dragging = true
+                                    startDrag()
+                                }
+                                change.consume()
+                                val raw = startPx + drag.x
+                                val resisted = if (raw < -revealPx) -revealPx + (raw + revealPx) * 0.25f else raw
+                                dragOffsetPx = resisted.coerceIn(minOffsetPx, 0f)
                             }
-                        },
-                        onDragCancel = { dragOffsetPx = Float.NaN },
-                    )
+                        } finally {
+                            dragOffsetPx = Float.NaN
+                        }
+                    }
                 }
                 .background(cCard(dark))
                 .clickable {
@@ -2293,6 +2363,21 @@ private fun SwipeProgressCard(
                     fontWeight = FontWeight.Black,
                     color = if (full) cMech(dark) else cBrand(dark),
                     style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                Text(
+                    "···",
+                    modifier = Modifier
+                        .padding(start = 6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .semantics { contentDescription = "课程操作" }
+                        .clickablePressable {
+                            haptics.light()
+                            if (isOpen) onClose() else onOpen()
+                        }
+                        .padding(horizontal = 9.dp, vertical = 2.dp),
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = cGrey(dark),
                 )
             }
             val pct = (item.percent ?: 0).coerceIn(0, 100)

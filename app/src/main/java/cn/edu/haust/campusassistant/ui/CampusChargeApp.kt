@@ -31,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -49,7 +50,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import cn.edu.haust.campusassistant.PushCenter
 import cn.edu.haust.campusassistant.core.capability.GlassEffects
@@ -94,7 +97,11 @@ import cn.edu.haust.campusassistant.feature.notices.CardUiState
 import cn.edu.haust.campusassistant.ui.screen.UpdateAvailableModal
 import cn.edu.haust.campusassistant.ui.screen.UpdateScreen
 import cn.edu.haust.campusassistant.ui.screen.campus
+import cn.edu.haust.campusassistant.ui.screen.home.CampusLayers
+import cn.edu.haust.campusassistant.ui.screen.home.CampusMapData
+import cn.edu.haust.campusassistant.ui.screen.home.CampusMapPois
 import cn.edu.haust.campusassistant.ui.screen.home.HomeScreen
+import cn.edu.haust.campusassistant.ui.screen.home.JsonCampusSource
 import cn.edu.haust.campusassistant.widget.CampusGlanceWidget
 
 object Routes {
@@ -421,7 +428,7 @@ fun CampusChargeApp() {
                         launch { dormPower.refresh() }
                         launch { aircon.refresh() }
                     }
-                    CampusAuthTarget.CHAOXING -> studyRepo.refreshChaoxing()
+                    CampusAuthTarget.CHAOXING -> studyRepo.refreshChaoxing(bypassCooldown = true)
                     else -> Unit
                 }
             }
@@ -970,12 +977,31 @@ fun CampusChargeApp() {
                 }
             }
             composable(Routes.CLASSROOM) {
+                val buildings by produceState(emptyMap<String, List<CampusMapData.Building>>(), application) {
+                    value = withContext(Dispatchers.IO) {
+                        listOf(CampusLayers.CAMPUS_KAIYUAN, CampusLayers.CAMPUS_XIYUAN).associateWith { campus ->
+                            JsonCampusSource.load(application, campus)?.buildings.orEmpty()
+                        }
+                    }
+                }
                 Box(subContentPadding) {
-                    StudyScreen(studyRepo, application.campusCookies, prefs,
-                        initialTab = StudyTab.CLASSROOMS, initialCampus = classroomInitCampus,
-                        initialBuilding = classroomInitBuilding, onBack = { nav.popBackStack() },
-                        demoState = demo?.study, onRequestAuth = { globalAuthTarget = it },
-                        onLocateBuilding = ::navigateToHomeAndFocus)
+                    StudyScreen(
+                        studyRepo, application.campusCookies, prefs,
+                        initialTab = StudyTab.CLASSROOMS,
+                        initialCampus = classroomInitCampus,
+                        initialBuilding = classroomInitBuilding,
+                        onBack = { nav.popBackStack() },
+                        demoState = demo?.study,
+                        onRequestAuth = { globalAuthTarget = it },
+                        onLocateBuilding = ::navigateToHomeAndFocus,
+                        canLocateClassroom = { label ->
+                            CampusMapPois.matchRoomToCampusBuilding(
+                                label,
+                                kaiyuanBuildings = buildings[CampusLayers.CAMPUS_KAIYUAN].orEmpty(),
+                                xiyuanBuildings = buildings[CampusLayers.CAMPUS_XIYUAN].orEmpty(),
+                            ) != null
+                        },
+                    )
                 }
             }
             composable(Routes.NOTICES) {

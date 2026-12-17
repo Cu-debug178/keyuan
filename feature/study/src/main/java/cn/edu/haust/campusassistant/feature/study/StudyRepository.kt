@@ -472,11 +472,9 @@ class StudyRepository(
             } else {
                 runCatching { fetchChaoxingCoursesInternal() }.getOrNull()?.takeIf { it.isNotEmpty() } ?: cached.courses
             }
-            val courseNameById = courses.associate { it.courseId to it.courseName }
-            fun enrichCourse(name: String, courseId: String): String {
-                if (name.isNotBlank() && !name.endsWith("...") && !name.endsWith("…")) return name
-                return courseNameById[courseId].orEmpty().ifBlank { name }
-            }
+            val courseNameById = courses.associate { it.courseId to it.fullCourseName.ifBlank { it.courseName } }
+            fun enrichCourse(name: String, courseId: String) =
+                ChaoxingRules.completeCourseName(name, courseId, courseNameById)
 
             val works = workPage?.items.orEmpty().map { w -> w.copy(course = enrichCourse(w.course, w.courseId)) }
             val exams = ChaoxingParser.mergeExams(
@@ -761,9 +759,20 @@ class StudyRepository(
     }
 
     private suspend fun loadCourseList() = withContext(Dispatchers.IO) {
+        if (isExamSafeMode()) return@withContext
         _state.update { it.copy(chaoxingCoursesLoading = true) }
-        val courses = runCatching { fetchChaoxingCoursesInternal(force = true) }.getOrDefault(emptyList())
-        _state.update { it.copy(chaoxingExtraCourses = courses, chaoxingCoursesLoading = false) }
+        try {
+            val courses = fetchChaoxingCoursesInternal(force = true)
+            _state.update { it.copy(chaoxingExtraCourses = courses) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: ChaoxingAuthException) {
+            _state.update { it.copy(chaoxingAuthRequired = true, chaoxing = it.chaoxing.copy(authRequired = true)) }
+        } catch (_: Exception) {
+            // Keep the merged course list available when the refresh fails.
+        } finally {
+            _state.update { it.copy(chaoxingCoursesLoading = false) }
+        }
     }
 
     private suspend fun fetchChaoxingCoursesInternal(force: Boolean = false): List<ChaoxingCourse> {
