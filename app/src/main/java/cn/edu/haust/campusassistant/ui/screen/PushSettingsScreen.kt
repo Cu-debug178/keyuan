@@ -246,7 +246,8 @@ fun PushSettingsScreen(
             }
             val count = withContext(Dispatchers.IO) { PushCenter.testNoticeDigest(context) }
             if (count > 0) onToast("已拉取并推送 $count 条通知汇总")
-            else onToast("本地暂无校园通知缓存，未发送午报（请先在通知页刷新）")
+            else if (count == 0) onToast("午报测试通知已发送，请查看通知栏")
+            else onToast("午报测试发送失败，请检查网络与通知权限")
         }
     }
 

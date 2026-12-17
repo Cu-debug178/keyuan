@@ -51,17 +51,19 @@ internal object CampusDailyPush {
         val fresh = candidates(all, day, known)
         val items = if (fresh.isNotEmpty() || !manual) fresh else candidates(all, day, emptySet()).ifEmpty { all.take(5) }
         if (items.isEmpty()) {
-            if (manual) PushRuntime.showNotification(context, PushSchedule.stablePushId("notice-digest"),
+            if (!manual) return@withLock 0
+            val shown = PushRuntime.showNotification(context, PushSchedule.stablePushId("notice-digest"),
                 PushSchedule.CHANNEL_DIGEST, "校园通知午报测试", "过去 24 小时暂无新发布通知。",
                 PushSchedule.ROUTE_NOTICES)
-            return@withLock 0
+            // 手动测试即使 0 条也会发测试通知：0=已发送，-1=通知展示失败。
+            return@withLock if (shown) 0 else -1
         }
         val text = items.take(5).joinToString("\n") { "· [" + it.sourceName + "] " + it.title } +
             (if (items.size > 5) "\n… 等共 " + items.size + " 条，点击查看全部" else "")
         val title = if (manual && fresh.isEmpty()) "校园通知午报（预览）" else "校园通知午报 · 过去24h新增 " + items.size + " 条"
         val shown = PushRuntime.showNotification(context, PushSchedule.stablePushId("notice-digest"),
             PushSchedule.CHANNEL_DIGEST, title, text, PushSchedule.ROUTE_NOTICES)
-        if (!shown) return@withLock 0
+        if (!shown) return@withLock if (manual) -1 else 0
         if (!manual) storage.edit().putStringSet("seen-notices", (fresh.map { it.key } + known).distinct().take(500).toSet()).apply()
         items.size
     }
