@@ -24,8 +24,8 @@ android {
         require(updateUrl.isEmpty() || (updateUrl.startsWith("https://") && updateUrl.none { it.isWhitespace() || it == '\\' || it == '"' }))
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateUrl\"")
         buildConfigField("String", "CHARGE_BASE", "\"https://charge.qianze.top/api/v1/\"")
-        versionCode = 42
-        versionName = "0.3.6"
+        versionCode = 43
+        versionName = "0.3.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 分发包保留 ARM64 和 ARMv7 的 MapLibre 原生库。
         ndk {

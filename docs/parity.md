@@ -1,6 +1,6 @@
 # 科小喵原生版与参考仓对照
 
-参考端固定为 `asweopqvcbmbko-cmyk/kexiaomiao` 的 `f07e73dbb99e52d14b1b09e1e8d5570c70b5d191`（v0.3.7）。原生端本轮起点为 `e3fa891`。应用身份延续 `cn.edu.haust.campusassistant`、科小喵及原图标。原生版本号沿用 `0.3.6 (42)`。
+参考端固定为 `asweopqvcbmbko-cmyk/kexiaomiao` 的 `f07e73dbb99e52d14b1b09e1e8d5570c70b5d191`（v0.3.7）。原生端本轮起点为 `e3fa891`。应用身份延续 `cn.edu.haust.campusassistant`、科小喵及原图标。原生版本号从 `0.3.6 (42)` 已对齐参考端 `0.3.7 (43)`。
 
 [参考仓逐文件清单](parity-upstream.csv)覆盖固定提交的 463 个文件。[原生逐文件清单](parity-native.csv)反向列出对应文件和 Git blob，两个索引文件自身从校验中排除。Git blob 相同可证明文件内容相同。对应入口和分支证据分别记在两列。已逐项对照并记录各模块仍未对齐/需真机验收的分支，详见下表与 CSV 证据列。
 
@@ -28,7 +28,7 @@
 - 参考仓直接运行 Node 测试。离线逻辑、充电后端、第二阶段与充电埋点通过；地图样式 6 项通过（本轮未改动上游）。
 - 原生执行 `gradlew.bat assembleDebug testDebugUnitTest --console=plain --max-workers=2`（JDK 21，中文路径）：BUILD SUCCESSFUL；全量单测 671 项通过，0 失败 0 错误 0 跳过（69 个测试类）。
 - `python scripts/check_no_version_check.py` 与 `git diff --check` 通过。
-- APK：`app/build/outputs/apk/debug/app-debug.apk`，aapt2 核对 `cn.edu.haust.campusassistant` versionCode 42 / versionName 0.3.6，包含 arm64-v8a 与 armeabi-v7a 的 `libkaiyuan_models.so` 及 13 个 GLB 资源。
+- APK：`app/build/outputs/apk/debug/app-debug.apk`，aapt2 核对 `cn.edu.haust.campusassistant` versionCode 43 / versionName 0.3.7，包含 arm64-v8a 与 armeabi-v7a 的 `libkaiyuan_models.so` 及 13 个 GLB 资源。
 - Windows 中文路径 NDK：AGP 8.13 的 `NdkBuildExternalNativeJsonGenerator` 固定按 UTF-8 解析 GBK 的 ndk-build dry-run 输出，把项目根转成 U+FFFD；`app/build.gradle.kts` 在 `configureNdkBuild*` 后还原 JSON 路径，已验证正常 `gradlew.bat assembleDebug` 入口构建通过。
 - 需真机/图形环境验收：GPU GLB 深度/遮挡/像素、AGSL 各向异性光照与色泽、MapLibre 首页底栏折射、真实账号教务/学习通/通知/寝室电费、小组件 Launcher 排版、更新安装流程。
 ## 全仓对照进度（round 36）
