@@ -27,4 +27,37 @@ class RefreshQueueTest {
         distinct.await()
         assertEquals(listOf("start", "end", "chaoxing"), trace)
     }
+
+    @Test
+    fun retirementMigrationPersistsCompletedStepsAndRetriesOnlyUnfinished() = runBlocking {
+        val store = mutableMapOf<String, String>()
+        val storage = object : RetirementMigration.RetirementStorage {
+            override fun get(key: String): String? = store[key]
+            override fun set(key: String, value: String) { store[key] = value }
+        }
+        val migration = RetirementMigration(storage)
+        var credentialsRuns = 0
+        var cookiesRuns = 0
+        val steps = listOf<Pair<RetirementStep, suspend () -> Unit>>(
+            RetirementStep.REMINDERS to { /* already done marker below */ },
+            RetirementStep.CREDENTIALS to { credentialsRuns++; throw IllegalStateException("temporary") },
+            RetirementStep.COOKIES to { cookiesRuns++ },
+        )
+        // reminders marker pre-existing: must be skipped, credentials fails, cookies still runs.
+        store[RetirementMigration.RETIREMENT_STEPS_KEY] = """{"reminders":true}"""
+        assertEquals(false, migration.runRetirementSteps(steps))
+        assertEquals(1, credentialsRuns)
+        assertEquals(1, cookiesRuns)
+        assertEquals(null, store[RetirementMigration.RETIREMENT_COMPLETE_KEY])
+
+        val retry = listOf<Pair<RetirementStep, suspend () -> Unit>>(
+            RetirementStep.REMINDERS to { throw AssertionError("completed step rerun") },
+            RetirementStep.CREDENTIALS to { credentialsRuns++ },
+            RetirementStep.COOKIES to { cookiesRuns++ },
+        )
+        assertEquals(true, migration.runRetirementSteps(retry))
+        assertEquals("complete", store[RetirementMigration.RETIREMENT_COMPLETE_KEY])
+        // Completed migration returns true without re-running any step.
+        assertEquals(true, migration.runRetirementSteps(listOf(RetirementStep.COOKIES to { throw AssertionError("done rerun") })))
+    }
 }
