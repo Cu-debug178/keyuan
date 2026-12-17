@@ -1,6 +1,7 @@
 package cn.edu.haust.campusassistant.feature.study
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -60,16 +62,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import cn.edu.haust.campusassistant.core.capability.CampusMedia
 import cn.edu.haust.campusassistant.core.datastore.CampusAccount
 import cn.edu.haust.campusassistant.core.datastore.CampusLoginMemory
 import cn.edu.haust.campusassistant.core.design.component.CCCard
@@ -137,6 +144,7 @@ fun CampusWebAuthDialog(
     val haptics = LocalHaptics.current
     val ground = if (dark) CCDarkColor.Ground else CCColor.Ground
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
+    val context = LocalContext.current
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val hairline = if (dark) CCDarkColor.Hairline else CCColor.Hairline
 
@@ -157,6 +165,8 @@ fun CampusWebAuthDialog(
     var captchaDismissedToOfficial by remember(target, attempt) { mutableStateOf(false) }
     var qrImageBytes by remember(target, attempt) { mutableStateOf<ByteArray?>(null) }
     var qrStatus by remember(target, attempt) { mutableStateOf("waiting") }
+    var qrSaving by remember(target, attempt) { mutableStateOf(false) }
+    var qrNotice by remember(target, attempt) { mutableStateOf("") }
     var credentials by remember(target) { mutableStateOf<CampusLoginMemory.Credentials?>(null) }
     var mode by remember(target) { mutableStateOf(if (target == CampusAuthTarget.CLASSROOM) AuthMode.OFFICIAL else AuthMode.PASSWORD) }
     var opened by remember(target) { mutableStateOf(target == CampusAuthTarget.CLASSROOM) }
@@ -192,6 +202,53 @@ fun CampusWebAuthDialog(
         }
     }
 
+    var qrPendingLaunch by remember { mutableStateOf<Boolean?>(null) }
+    // NativeLogin.tsx:157-179：保存二维码并可选打开学习通（缺 App 时提示从相册扫码）。
+    fun qrDoSave(launch: Boolean) {
+        val bytes = qrImageBytes ?: return
+        if (qrSaving || qrStatus == "expired" || qrStatus == "confirmed") return
+        qrSaving = true
+        qrNotice = ""
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    CampusMedia.savePicture(
+                        context,
+                        "学习通登录二维码-${System.currentTimeMillis()}.png",
+                        "image/png",
+                        java.io.ByteArrayInputStream(bytes),
+                    )
+                }.isSuccess
+            }
+            qrSaving = false
+            if (!saved) {
+                qrNotice = "无法保存二维码，请检查相册写入权限"
+                return@launch
+            }
+            if (!launch) {
+                qrNotice = "二维码已保存到相册"
+            } else {
+                val launched = context.packageManager.getLaunchIntentForPackage("com.chaoxing.mobile")?.let { intent ->
+                    runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)
+                } ?: false
+                if (!launched) qrNotice = "二维码已保存，请在学习通相册中扫码"
+            }
+        }
+    }
+    val qrPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val launch = qrPendingLaunch
+        qrPendingLaunch = null
+        if (!granted) qrNotice = "无法保存二维码，请授予相册写入权限"
+        else if (launch != null) qrDoSave(launch)
+    }
+    fun qrSave(launch: Boolean) {
+        if (qrSaving || qrImageBytes == null || qrStatus == "expired" || qrStatus == "confirmed") return
+        if (CampusMedia.needsWritePermission(context)) {
+            qrPendingLaunch = launch
+            qrPermission.launch(CampusMedia.LEGACY_STORAGE_PERMISSION)
+        } else qrDoSave(launch)
+    }
+
     fun next(selected: AuthMode) {
         credentials = if (selected == AuthMode.PASSWORD && username.isNotBlank() && password.isNotEmpty()) {
             CampusLoginMemory.Credentials(username.trim(), password)
@@ -217,6 +274,8 @@ fun CampusWebAuthDialog(
         captchaDismissedToOfficial = false
         qrImageBytes = null
         qrStatus = "waiting"
+        qrSaving = false
+        qrNotice = ""
         attempt += 1
         opened = true
         if (selected == AuthMode.PASSWORD && credentials != null || selected == AuthMode.SMS || selected == AuthMode.QR) {
@@ -898,6 +957,26 @@ fun CampusWebAuthDialog(
                                                     )
                                                 }
                                                 Text(qrLabel, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = CCThemeColor.iris)
+                                                val qrHasImage = qrImageBytes != null && qrStatus != "expired" && qrStatus != "confirmed"
+                                                CCGlassButton(
+                                                    onClick = { qrSave(launch = true) },
+                                                    variant = CCGlassVariant.Primary,
+                                                    size = CCGlassSize.Md,
+                                                    block = true,
+                                                    enabled = qrHasImage && !qrSaving,
+                                                    text = "保存二维码并打开学习通",
+                                                )
+                                                CCGlassButton(
+                                                    onClick = { qrSave(launch = false) },
+                                                    variant = CCGlassVariant.Secondary,
+                                                    size = CCGlassSize.Md,
+                                                    block = true,
+                                                    enabled = qrHasImage && !qrSaving,
+                                                    text = "仅保存图片到相册",
+                                                )
+                                                if (qrNotice.isNotBlank()) {
+                                                    Text(qrNotice, fontSize = 12.5.sp, color = CCThemeColor.iris)
+                                                }
                                                 if (qrStatus == "expired") {
                                                     CCGlassButton(
                                                         onClick = { next(AuthMode.QR) },
