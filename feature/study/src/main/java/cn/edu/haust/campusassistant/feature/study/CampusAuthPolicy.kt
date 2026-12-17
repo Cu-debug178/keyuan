@@ -169,9 +169,11 @@ internal object CampusAuthPolicy {
           const visible = el => !!el && el.getClientRects().length > 0 && !el.disabled && !el.readOnly;
           const norm = s => (s || '').replace(/\s+/g, '');
           const inputs = [...document.querySelectorAll('input')].filter(visible);
-          const user = inputs.find(i => /^(username|phone|uname|account|mobile)$/i.test(i.name) ||
-                                       /^(username|phone|uname|account|mobile)$/i.test(i.id) ||
-                                       ((!i.type || i.type === 'text') && /学工号|学号|工号|账号|手机号/.test(i.placeholder || '')));
+          // 原仓 auth-flow.ts:118-123,187-188：账号框按 id/name/placeholder/alt/title/className/src
+          // 宽匹配，首个可见文本输入兜底（不只看 username/phone）。
+          const hints = (el) => [el.id,el.name,el.placeholder,el.alt,el.title,el.className,el.getAttribute('src')].join(' ');
+          const accounts = inputs.filter(i => /^(text|tel|email|number|search)$/.test(i.type || 'text'));
+          const user = accounts.find(i => /user|account|phone|mobile|student|学号|手机号|工号/i.test(hints(i))) || accounts[0];
           const secret = inputs.find(i => i.type === 'password');
           if (!user || !secret) return 'missing';
           const form = secret.form || user.form;
@@ -208,8 +210,9 @@ internal object CampusAuthPolicy {
           if (location.origin !== 'https://passport2.chaoxing.com' || location.pathname !== '/login') return 'missing';
           const visible = el => !!el && el.getClientRects().length > 0 && !el.disabled && !el.readOnly;
           const inputs = [...document.querySelectorAll('input')].filter(visible);
-          const phoneEl = inputs.find(i => /phone|mobile|tel|username|uname|account/i.test([i.name,i.id,i.placeholder].join(' ')) ||
-            (i.type === 'tel' || i.type === 'text') && /手机|账号/.test(i.placeholder || ''));
+          const hints = (el) => [el.id,el.name,el.placeholder,el.alt,el.title,el.className,el.getAttribute('src')].join(' ');
+          const phoneEl = inputs.find(i => /phone|mobile|tel|user|account/i.test(hints(i))) ||
+            inputs.find(i => /手机|账号/.test(hints(i)));
           if (!phoneEl) return 'missing';
           Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(phoneEl, phone);
           phoneEl.dispatchEvent(new Event('input',{bubbles:true}));
@@ -219,7 +222,13 @@ internal object CampusAuthPolicy {
           );
           if (!btn || btn.disabled) return 'missing';
           btn.click();
-          return 'sent';
+          const sent = document.querySelector('#showcountdown, .showcountdown') ||
+            /短信(?:验证码)?(?:已发送|发送成功)|验证码已发送/.test(document.body?.innerText || '') ||
+            [...document.querySelectorAll('button,a,input[type=button],span')].some(el => {
+              const t = (el.innerText || el.value || '').replace(/\s+/g, '');
+              return (el.getClientRects().length > 0) && /^(?:重新获取|重新发送|获取验证码)?[（(]?\d{1,2}[s秒][）)]?(?:后重发|后重新获取)?$/i.test(t);
+            });
+          return sent ? 'sent' : 'clicked';
         })(
     """.trimIndent() + JsonPrimitive(phone) + ")"
 

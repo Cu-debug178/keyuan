@@ -149,6 +149,8 @@ fun CampusWebAuthDialog(
     var smsSent by remember(target, attempt) { mutableStateOf(false) }
     var smsCooldownSec by remember(target, attempt) { mutableIntStateOf(0) }
     var smsSendRequested by remember(target, attempt) { mutableStateOf(false) }
+    var smsSendAttempts by remember(target, attempt) { mutableIntStateOf(0) }
+    var lastSmsSendAt by remember(target, attempt) { mutableLongStateOf(0L) }
     var smsSubmitting by remember(target, attempt) { mutableStateOf(false) }
     var captchaImageBytes by remember(target, attempt) { mutableStateOf<ByteArray?>(null) }
     var captchaInput by remember(target, attempt) { mutableStateOf("") }
@@ -207,6 +209,8 @@ fun CampusWebAuthDialog(
         smsSent = false
         smsCooldownSec = 0
         smsSendRequested = false
+        smsSendAttempts = 0
+        lastSmsSendAt = 0L
         smsSubmitting = false
         captchaImageBytes = null
         captchaInput = ""
@@ -391,14 +395,22 @@ fun CampusWebAuthDialog(
                     "scanned" -> message = "已扫码，请在学习通确认"
                     else -> if (!loading) message = if (qrImageBytes != null) "等待扫码" else "请用学习通扫描官方二维码。"
                 }
-            } else if (cx && mode == AuthMode.SMS && !revealed && !smsSent && !smsSendRequested && !loading && smsPhone.trim().isNotEmpty()) {
-                val smsRes = web.runScript(CampusAuthPolicy.requestSmsCodeScript(smsPhone.trim())).trim('"')
-                if (smsRes == "sent") {
-                    smsSendRequested = true
-                    smsSent = true
-                    smsCooldownSec = 60
-                    message = "短信验证码已发送，请查收并输入。"
-                } else if (android.os.SystemClock.elapsedRealtime() - started > 8_000L) {
+            } else if (cx && mode == AuthMode.SMS && !revealed && !smsSent && !loading && smsPhone.trim().isNotEmpty()) {
+                val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                // 原仓 chaoxing-auth.ts:157-174：未收到页面「已发送」确认时最多补发 3 次，
+                // 间隔 >=2600ms；确认后进入 60 秒验证码输入态。
+                val canAttempt = smsSendAttempts < 3 && (lastSmsSendAt == 0L || nowElapsed - lastSmsSendAt >= 2_600L)
+                if (canAttempt) {
+                    val smsRes = web.runScript(CampusAuthPolicy.requestSmsCodeScript(smsPhone.trim())).trim('"')
+                    smsSendAttempts += 1
+                    lastSmsSendAt = nowElapsed
+                    if (smsRes == "sent") {
+                        smsSent = true
+                        smsCooldownSec = 60
+                        message = "短信验证码已发送，请查收并输入。"
+                    }
+                }
+                if (!smsSent && android.os.SystemClock.elapsedRealtime() - started > 8_000L) {
                     revealed = true
                     message = "请在官方页面获取并输入短信验证码。"
                 }
