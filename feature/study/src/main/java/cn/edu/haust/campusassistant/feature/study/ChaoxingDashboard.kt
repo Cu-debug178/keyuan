@@ -457,10 +457,12 @@ fun DashboardPanel(
     var previousIgnored by remember { mutableStateOf(ignored) }
     LaunchedEffect(ignored) {
         if (previousIgnored == ignored) return@LaunchedEffect
+        val normalized = ignored.map(ChaoxingParser::normalizeCourseName).toSet()
+        val unignored = previousIgnored.any { ChaoxingParser.normalizeCourseName(it) !in normalized }
         previousIgnored = ignored
-        if (!canLoad) return@LaunchedEffect
-        if (wantActivities) onLoadActivities(true)
-        if (wantProgress) onLoadProgress(true)
+        if (!canLoad || !unignored) return@LaunchedEffect
+        if (wantActivities) onLoadActivities(false)
+        if (wantProgress) onLoadProgress(false)
     }
 
     fun removeManualDone(key: String) {

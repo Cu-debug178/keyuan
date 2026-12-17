@@ -441,7 +441,7 @@ fun StudyScreen(
                             }
                             repository.loadClassroomMeta()
                         }
-                        CampusAuthTarget.CHAOXING -> repository.refreshChaoxing(bypassCooldown = true)
+                        CampusAuthTarget.CHAOXING -> repository.refreshAfterChaoxingLogin()
                         CampusAuthTarget.DORM_POWER -> Unit
                     }
                 }

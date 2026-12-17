@@ -81,6 +81,8 @@ sealed class NoticeBodyResult {
 class NoticeRepository(
     private val http: CampusHttpClient,
     private val store: NoticeStore,
+    /** 认证失败时由 app 层尝试恢复校园会话；返回 true 后仅重试失败来源并合并。 */
+    var sessionRecovery: (suspend () -> Boolean)? = null,
 ) {
     private val refreshes = RefreshQueue()
     private val _state = MutableStateFlow(NoticesUiState())
@@ -119,7 +121,12 @@ class NoticeRepository(
         }
     }
 
-    private suspend fun fetchAll(collegeIds: Collection<String>) = withContext(Dispatchers.IO) {
+    private suspend fun fetchAll(
+        collegeIds: Collection<String>,
+        onlySources: Set<String>? = null,
+        retryAfterRecovery: Boolean = true,
+        recoveredOnce: Boolean = false,
+    ): Unit = withContext(Dispatchers.IO) {
         _state.update {
             it.copy(
                 busy = true,
@@ -137,32 +144,40 @@ class NoticeRepository(
         var succeeded = 0
 
         coroutineScope {
-            val portalJob = async { fetchPortal(existingKeys) }
-            val jwcJob = async { fetchJwc(existingKeys) }
-            val collegeJobs = NoticeRegistry.subscribedSources(collegeIds).map { col ->
-                async { col.id to fetchCollege(col, existingKeys) }
-            }
+            val wantPortal = onlySources == null || onlySources.any { it == "school" || it == "news" || it == "portal" }
+            val wantJwc = onlySources == null || "jwc" in onlySources
+            val portalJob = async { if (wantPortal) fetchPortal(existingKeys) else SourceFetchResult(ok = false) }
+            val jwcJob = async { if (wantJwc) fetchJwc(existingKeys) else SourceFetchResult(ok = false) }
+            val collegeJobs = NoticeRegistry.subscribedSources(collegeIds)
+                .filter { onlySources == null || it.id in onlySources }
+                .map { col ->
+                    async { col.id to fetchCollege(col, existingKeys) }
+                }
 
             val portalRes = portalJob.await()
-            if (portalRes.authRequired) {
-                portalAuth = true
-                authFailed.add("school")
-                authFailed.add("news")
-            }
-            if (portalRes.ok) {
-                succeeded++
-                collected.addAll(portalRes.items)
-            } else {
-                failed.add("全校通知")
+            if (wantPortal) {
+                if (portalRes.authRequired) {
+                    portalAuth = true
+                    authFailed.add("school")
+                    authFailed.add("news")
+                }
+                if (portalRes.ok) {
+                    succeeded++
+                    collected.addAll(portalRes.items)
+                } else {
+                    failed.add("全校通知")
+                }
             }
 
             val jwcRes = jwcJob.await()
-            if (jwcRes.authRequired) authFailed.add("jwc")
-            if (jwcRes.ok) {
-                succeeded++
-                collected.addAll(jwcRes.items)
-            } else {
-                failed.add("教务处")
+            if (wantJwc) {
+                if (jwcRes.authRequired) authFailed.add("jwc")
+                if (jwcRes.ok) {
+                    succeeded++
+                    collected.addAll(jwcRes.items)
+                } else {
+                    failed.add("教务处")
+                }
             }
 
             for ((id, res) in collegeJobs.awaitAll()) {
@@ -203,6 +218,14 @@ class NoticeRepository(
                 stale = latest.isNotEmpty() && (succeeded == 0 || failed.isNotEmpty() || anyAuth),
                 lastSyncedAt = if (succeeded > 0) System.currentTimeMillis() else it.lastSyncedAt,
             )
+        }
+        // 原仓 api.ts:2231-2238：认证失败时尝试无感恢复，成功后仅重试失败来源并合并去重。
+        if (anyAuth && retryAfterRecovery && !recoveredOnce) {
+            val recover = sessionRecovery
+            if (recover != null && runCatching { recover() }.getOrDefault(false)) {
+                val only = authFailed.toSet()
+                fetchAll(collegeIds, onlySources = only, retryAfterRecovery = false, recoveredOnce = true)
+            }
         }
     }
 

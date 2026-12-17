@@ -93,6 +93,7 @@ import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import cn.edu.haust.campusassistant.core.network.CampusAuthDiag
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import cn.edu.haust.campusassistant.core.network.CampusHiddenBrowser
+import cn.edu.haust.campusassistant.core.network.CampusHttpClient
 import cn.edu.haust.campusassistant.core.network.SchoolHomeInfo
 import cn.edu.haust.campusassistant.core.network.SchoolSessionVerifyException
 import cn.edu.haust.campusassistant.core.network.SchoolVerifyFailure
@@ -194,6 +195,10 @@ fun CampusWebAuthDialog(
             CampusLoginMemory.Credentials(username.trim(), password)
         } else null
         mode = selected
+        if (cx && selected in setOf(AuthMode.PASSWORD, AuthMode.SMS)) {
+            val account = if (selected == AuthMode.SMS) smsPhone.trim() else username.trim()
+            if (account.isNotEmpty()) onRememberChaoxingAccount(account)
+        }
         finished = false
         loading = true
         message = ""
@@ -249,14 +254,21 @@ fun CampusWebAuthDialog(
                         outcome = "handover",
                     )
                     onSchoolSessionReady(freshCookies, reported.copy(account = account))
+                } else if (cx) {
+                    val candidate = CampusCookieJar()
+                    CampusWebSession.exportRealm(cookies, candidate, realm, currentUrl)
+                    check(verifyChaoxingSignIn(CampusHttpClient(candidate))) { "学习通会话校验失败" }
+                    check(web.url == currentUrl) { "学习通页面已跳转" }
+                    for (host in realm.hosts) cookieJar.clearHostSuffix(host)
+                    cookieJar.mergeRealmFrom(candidate, realm.hosts)
                 } else {
                     CampusWebSession.exportRealm(cookies, cookieJar, realm, currentUrl)
                 }
-                if (cx) {
-                    val acct = username.trim().ifBlank { smsPhone.trim() }
-                    if (acct.isNotEmpty()) onRememberChaoxingAccount(acct)
-                }
-                if (target != CampusAuthTarget.CLASSROOM) {
+                if (cx && (mode != AuthMode.PASSWORD || !submitted)) {
+                    val keep = mode == AuthMode.SMS && memory?.load(accountRealm)?.account == smsPhone.trim()
+                    if (!keep) memory?.erase(accountRealm)
+                    memory?.confirmed(accountRealm, null, false)
+                } else if (target != CampusAuthTarget.CLASSROOM) {
                     memory?.confirmed(accountRealm, credentials.takeIf { submitted }, savePassword)
                 }
                 if (!revealed || submitted) {
@@ -269,6 +281,7 @@ fun CampusWebAuthDialog(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (err: Exception) {
+                if (cx) CampusWebSession.clearCookies(cookies, realm)
                 finished = false
                 val failure = (err as? SchoolSessionVerifyException)?.failure
                 CampusAuthDiag.record(
@@ -277,7 +290,7 @@ fun CampusWebAuthDialog(
                     outcome = "fail",
                     reason = failure?.name ?: err.javaClass.simpleName,
                 )
-                message = when (failure) {
+                message = if (cx) "学习通会话校验失败，请重试。" else when (failure) {
                     SchoolVerifyFailure.EXPIRED -> "尚未完成教务系统认证，请在下方官方页面继续完成认证。"
                     SchoolVerifyFailure.LANDING_STUCK -> "停留在教务登录引导页，请点击页面上的「登录」继续。"
                     SchoolVerifyFailure.TIMEOUT -> "教务系统响应较慢（校验超时），请稍候重试。"
@@ -698,8 +711,8 @@ fun CampusWebAuthDialog(
                                         scope.launch {
                                             val candidate = credentials?.account
                                             val old = if (target == CampusAuthTarget.EAMS) readSchoolAccount?.invoke() else null
-                                            val startFresh = target == CampusAuthTarget.EAMS &&
-                                                candidate != null && old != null && candidate != old
+                                            val startFresh = cx || (target == CampusAuthTarget.EAMS &&
+                                                candidate != null && old != null && candidate != old)
                                             CampusAuthDiag.record(
                                                 stage = "dialog_open",
                                                 url = url,

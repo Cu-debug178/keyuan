@@ -2,7 +2,10 @@ package cn.edu.haust.campusassistant.feature.study
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -10,7 +13,9 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.jsoup.Jsoup
 import java.net.URLEncoder
+import java.text.Collator
 import java.text.Normalizer
+import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -26,10 +31,15 @@ class ChaoxingParseException(message: String) : Exception(message)
 /** 学习通登录态失效（对应 `ChaoxingAuthError`）。 */
 class ChaoxingAuthException(message: String = "学习通登录已过期") : Exception(message)
 
+internal class ChaoxingRiskException(status: Int) : Exception("学习通请求受限 (HTTP $status)")
+
 /**
  * 超星学习通纯 Kotlin + Jsoup 解析器（作业、考试、课程列表、课堂活动、任务点进度、课程资料、待办优先级、剩余时间）。
  * 与 `harmony/ref-kexiaomiao/apps/web/src/android/lib/chaoxing.ts` 保持一致。
  */
+/** 原仓 `localeCompare(..., 'zh-CN')`：材料/文件夹同名排序用中文 Collator，而不是按 Unicode 码位。 */
+private val materialNameCollator: Collator = Collator.getInstance(Locale.SIMPLIFIED_CHINESE)
+
 object ChaoxingParser {
     const val ORIGIN = "https://mooc1-api.chaoxing.com"
     const val MOOC1_ORIGIN = "https://mooc1.chaoxing.com"
@@ -361,11 +371,44 @@ object ChaoxingParser {
 
     fun parseCourseListJson(rawJson: String): List<ChaoxingCourse> {
         val root = runCatching { Json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return emptyList()
+        return parseCourseList(root)
+    }
+
+    internal fun readCourseList(rawJson: String): List<ChaoxingCourse> {
+        val root = readJsonObject(rawJson) ?: throw ChaoxingParseException("无法识别学习通课程列表")
+        val channels = root["channelList"] as? JsonArray ?: throw ChaoxingParseException("缺少学习通课程列表")
+        val courses = parseCourseList(root)
+        if (root["success"] == JsonPrimitive(false) || (courses.isEmpty() && channels.any(::isCourseChannel))) {
+            throw ChaoxingParseException("无法识别学习通课程列表")
+        }
+        return courses
+    }
+
+    internal fun readJsonObject(rawJson: String): JsonObject? {
+        return (readJson(rawJson) as? JsonObject)
+    }
+
+    private fun readJson(rawJson: String): JsonElement {
+        val raw = runCatching { Json.parseToJsonElement(rawJson) }.getOrElse {
+            if (LOGIN_PAGE_RE.containsMatchIn(rawJson)) throw ChaoxingAuthException()
+            throw ChaoxingParseException("无法识别学习通 JSON 响应")
+        }
+        val root = raw as? JsonObject
+        if (root != null && isLoginMessage(root.str("msg") ?: root.str("message").orEmpty())) {
+            throw ChaoxingAuthException()
+        }
+        return raw
+    }
+
+    private fun isCourseChannel(channel: JsonElement): Boolean =
+        (channel as? JsonObject)?.get("cataid") == JsonPrimitive("100000002")
+
+    private fun parseCourseList(root: JsonObject): List<ChaoxingCourse> {
         val channels = root["channelList"] as? JsonArray ?: return emptyList()
         val out = LinkedHashMap<String, ChaoxingCourse>()
         for (ch in channels) {
             val chObj = ch as? JsonObject ?: continue
-            if (chObj["cataid"]?.jsonPrimitive?.contentOrNull != "100000002") continue
+            if (!isCourseChannel(chObj)) continue
             val content = chObj["content"] as? JsonObject ?: continue
             val courseData = (content["course"] as? JsonObject)?.get("data") as? JsonArray ?: continue
             val clazz = ((content["clazz"] as? JsonObject)?.get("data") as? JsonArray)?.firstOrNull() as? JsonObject
@@ -650,21 +693,19 @@ object ChaoxingParser {
      * `result=false` / `success=false` / 无数组 / 条目缺 id 或 title → 抛 [ChaoxingParseException]。
      */
     fun parseActivityListJson(rawJson: String, course: ChaoxingCourse): List<ChaoxingActivity> {
-        val root = runCatching { Json.parseToJsonElement(rawJson).jsonObject }.getOrNull()
-            ?: throw ChaoxingParseException("课堂活动返回不是 JSON")
-        runCatching {
-            root["msg"]?.jsonPrimitive?.contentOrNull
-        }.getOrNull()?.let { msg -> if (isLoginMessage(msg)) throw ChaoxingAuthException() }
-        if (root["result"]?.jsonPrimitive?.contentOrNull == "false" || root["success"]?.jsonPrimitive?.contentOrNull == "false") {
+        val raw = readJson(rawJson)
+        val root = raw as? JsonObject
+        if (root?.get("result") == JsonPrimitive(false) || root?.get("success") == JsonPrimitive(false)) {
             throw ChaoxingParseException("课堂活动拒绝返回")
         }
-        val data = root["data"] as? JsonObject
+        val data = root?.get("data") as? JsonObject
         val activeList: JsonArray = listOfNotNull(
             data?.get("activeList") as? JsonArray,
             data?.get("list") as? JsonArray,
             data?.get("data") as? JsonArray,
-            root["activeList"] as? JsonArray,
-            root["data"] as? JsonArray,
+            root?.get("activeList") as? JsonArray,
+            root?.get("data") as? JsonArray,
+            raw as? JsonArray,
         ).firstOrNull() ?: throw ChaoxingParseException("课堂活动缺少列表")
         val out = mutableListOf<ChaoxingActivity>()
         for (el in activeList) {
@@ -714,9 +755,9 @@ object ChaoxingParser {
         val pEnc: String = "",
     )
 
-    fun progressIndexUrl(course: ChaoxingCourse): String {
+    fun progressIndexUrl(course: ChaoxingCourse, includeStuenc: Boolean = true): String {
         val base = "$STATS_ORIGIN$STAT_INDEX_PATH?courseid=${enc(course.courseId)}&clazzid=${enc(course.clazzId)}&cpi=${enc(course.cpi)}&ut=s"
-        return if (course.enc.isNotBlank()) "$base&stuenc=${enc(course.enc)}" else base
+        return if (includeStuenc && course.enc.isNotBlank()) "$base&stuenc=${enc(course.enc)}" else base
     }
 
     fun progressJobUrl(course: ChaoxingCourse, pEnc: String): String =
@@ -750,9 +791,10 @@ object ChaoxingParser {
 
     /** 解析 `stat2/study-data/job` JSON，仅当 `status` 真且 `data` 存在时返回 `[job, publishJobNum]`。 */
     fun parseJobCounts(rawJson: String): Pair<Int, Int>? {
-        val root = runCatching { Json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
-        val status = root["status"]?.jsonPrimitive?.contentOrNull
-        if (status.isNullOrBlank() || status == "0" || status == "false") return null
+        val root = readJsonObject(rawJson) ?: return null
+        val status = root["status"]
+        if (status == null || status == JsonNull ||
+            status == JsonPrimitive(false) || status == JsonPrimitive(0) || status == JsonPrimitive("")) return null
         val data = root["data"] as? JsonObject ?: return null
         val job = data["job"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: return null
         val publish = data["publishJobNum"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: return null
@@ -1011,10 +1053,8 @@ object ChaoxingParser {
             }
         }
 
-        val sorted = items.sortedWith(
-            compareBy<ChaoxingCourseMaterialItem> { if (it.kind == "folder") 0 else 1 }
-                .thenBy { it.name.lowercase() },
-        )
+        val sorted = items.sortedWith(compareBy<ChaoxingCourseMaterialItem> { if (it.kind == "folder") 0 else 1 }
+            .then { a, b -> materialNameCollator.compare(a.name, b.name) })
         val recognized = sorted.isNotEmpty() ||
             Regex("dataBody|stu-datalist|emptyData|暂无资料|暂无数据|课程资料|downloadData|toOpen", RegexOption.IGNORE_CASE).containsMatchIn(html)
         return MaterialsPage(sorted, recognized)
@@ -1053,9 +1093,7 @@ object ChaoxingParser {
                 ),
             )
         }
-        return items.sortedWith(
-            compareBy<ChaoxingCourseMaterialItem> { if (it.kind == "folder") 0 else 1 }
-                .thenBy { it.name.lowercase() },
-        )
+        return items.sortedWith(compareBy<ChaoxingCourseMaterialItem> { if (it.kind == "folder") 0 else 1 }
+            .then { a, b -> materialNameCollator.compare(a.name, b.name) })
     }
 }
