@@ -96,8 +96,10 @@ class StudyRepository(
     private val refreshes = RefreshQueue()
 
     /** 写入最近一次无感续登失败/等待原因（原仓 lastChaoxingRecovery）。 */
-    private fun setChaoxingRecovery(state: String, message: String) {
-        _state.update { it.copy(chaoxing = it.chaoxing.copy(recovery = ChaoxingRecoveryInfo(state, message))) }
+    private fun setChaoxingRecovery(state: String, message: String, retryAt: Long? = null) {
+        _state.update {
+            it.copy(chaoxing = it.chaoxing.copy(recovery = ChaoxingRecoveryInfo(state, message, retryAt)))
+        }
     }
 
     /** 旧入口 refreshChaoxing 等直接调用；返回一次恢复是否成功，并把原因映射到 recovery 文案。 */
@@ -115,7 +117,8 @@ class StudyRepository(
             return false
         }
         if (!bypassCooldown && !loginMemory.canRecover(CampusAccount.CHAOXING)) {
-            setChaoxingRecovery("retryable", "学习通续登冷却中，当前显示上次缓存")
+            val retryAt = loginMemory.recoveryRetryAt(CampusAccount.CHAOXING)
+            setChaoxingRecovery("retryable", "学习通续登冷却中，当前显示上次缓存", retryAt)
             return false
         }
         val action = silentRelogin ?: return false
@@ -140,7 +143,9 @@ class StudyRepository(
                 false
             }
             cn.edu.haust.campusassistant.core.network.CampusRelogin.UNAVAILABLE -> {
-                setChaoxingRecovery("retryable", "学习通网络波动，当前显示上次缓存")
+                val retryAt = loginMemory.recoveryRetryAt(CampusAccount.CHAOXING)
+                    ?: (System.currentTimeMillis() + cn.edu.haust.campusassistant.core.datastore.CampusLoginMemory.AUTO_LOGIN_COOLDOWN_MS)
+                setChaoxingRecovery("retryable", "学习通网络波动，当前显示上次缓存", retryAt)
                 false
             }
         }

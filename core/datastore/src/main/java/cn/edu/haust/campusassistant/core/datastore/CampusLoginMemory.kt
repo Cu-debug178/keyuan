@@ -36,6 +36,10 @@ class CampusLoginMemory(private val vault: Vault) {
     suspend fun canRecover(realm: CampusAccount, now: Long = System.currentTimeMillis()): Boolean =
         !schoolRecoveryBlocked(realm, now) && mayRecover(vault.read(realm.retryKey), now) && load(realm) != null
 
+    /** 无感续登冷却结束的绝对时间（原仓 retryAt = lastAt + AUTO_LOGIN_COOLDOWN_MS）；无记录返回 null。 */
+    suspend fun recoveryRetryAt(realm: CampusAccount): Long? =
+        vault.read(realm.retryKey)?.toLongOrNull()?.let { it + AUTO_LOGIN_COOLDOWN_MS }
+
     suspend fun reserveRecovery(realm: CampusAccount, now: Long = System.currentTimeMillis()): Credentials? = mutex.withLock {
         val marker = vault.read(realm.retryKey)
         if (schoolRecoveryBlocked(realm, now) || !mayRecover(marker, now)) return@withLock null

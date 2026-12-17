@@ -666,6 +666,8 @@ data class ChaoxingRecoveryInfo(
     /** `recovering` | `retryable` | `no_credential` | `risk_required` | `manual_required` */
     val state: String,
     val message: String = "",
+    /** 原仓 retryable 状态的 `retryAt` 时间戳（毫秒，可选，用于诊断/展示）。 */
+    val retryAt: Long? = null,
 )
 
 /**

@@ -130,4 +130,12 @@ class ChaoxingSessionParityTest {
         }
         assertTrue(rereadIndex)
     }
+
+    @Test
+    fun recoveryInfoCarriesOptionalRetryAtForCooldownBanner() {
+        val r = ChaoxingRecoveryInfo(state = "retryable", message = "冷却", retryAt = 123456789L)
+        assertEquals("retryable", r.state)
+        assertEquals(123456789L, r.retryAt)
+        assertEquals(null, ChaoxingRecoveryInfo(state = "manual_required").retryAt)
+    }
 }
