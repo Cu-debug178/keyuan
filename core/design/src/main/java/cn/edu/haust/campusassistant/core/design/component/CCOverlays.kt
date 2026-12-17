@@ -54,7 +54,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
+import cn.edu.haust.campusassistant.core.design.theme.GlassMode
+import cn.edu.haust.campusassistant.core.design.theme.GlassOptics
 import cn.edu.haust.campusassistant.core.design.theme.GlassVisuals
+import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropOrigin
 import cn.edu.haust.campusassistant.core.design.theme.LocalGlassMode
 import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
@@ -62,6 +65,7 @@ import cn.edu.haust.campusassistant.core.design.theme.LocalModalBlur
 import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
+import cn.edu.haust.campusassistant.core.design.token.CCGlass
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import kotlinx.coroutines.launch
 
@@ -85,6 +89,7 @@ fun CCModal(
 ) {
     val dark = LocalIsDark.current
     val glassMode = LocalGlassMode.current
+    val refraction = glassMode == GlassMode.REFRACTION
     val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
     val modalBlur = LocalModalBlur.current
@@ -182,7 +187,22 @@ fun CCModal(
                         spotColor = shadowColor,
                     )
                     .clip(shape)
-                    .background(cardBg)
+                    // 原仓 GlassDialog/GlassCard：折射档使用玻璃 pane（tint=.6~.85），lite 档保留纯色卡。
+                    .then(
+                        if (refraction) Modifier.ccLiquidBackdrop(
+                            shape = shape,
+                            tint = cardBg,
+                            blurRadius = CCGlass.BlurRadiusDp,
+                            cornerRadius = 26.dp,
+                            dark = dark,
+                            refraction = true,
+                            saturate = CCGlass.Saturate,
+                            sourceWindowOrigin = LocalBackdropOrigin.current,
+                            dispersion = GlassOptics.Dialog.dispersion,
+                            bendCurve = GlassOptics.Dialog.bendCurve,
+                        ) else Modifier.background(cardBg),
+                    )
+                    .ccGlassLighting(shape = shape, dark = dark, strength = 1f)
                     .border(1.dp, borderColor, shape)
                     // 消费内部点击，避免点在卡片空白处误触发外部遮罩关闭
                     .clickable(
@@ -252,6 +272,8 @@ fun CCDialog(
     content: @Composable ColumnScope.(requestDismiss: () -> Unit) -> Unit,
 ) {
     val dark = LocalIsDark.current
+    val glassMode = LocalGlassMode.current
+    val refraction = glassMode == GlassMode.REFRACTION
     val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
     val modalBlur = LocalModalBlur.current
@@ -341,7 +363,22 @@ fun CCDialog(
                         spotColor = shadowColor,
                     )
                     .clip(shape)
-                    .background(cardBg)
+                    // 原仓 glass-dialog.tsx:87-107：折射档 GlassCard 光学（tint .6, blur 10.25, frostMix .89）。
+                    .then(
+                        if (refraction) Modifier.ccLiquidBackdrop(
+                            shape = shape,
+                            tint = cardBg,
+                            blurRadius = CCGlass.BlurRadiusDp,
+                            cornerRadius = 24.dp,
+                            dark = dark,
+                            refraction = true,
+                            saturate = CCGlass.Saturate,
+                            sourceWindowOrigin = LocalBackdropOrigin.current,
+                            dispersion = GlassOptics.Dialog.dispersion,
+                            bendCurve = GlassOptics.Dialog.bendCurve,
+                        ) else Modifier.background(cardBg),
+                    )
+                    .ccGlassLighting(shape = shape, dark = dark, strength = 1f)
                     .border(1.dp, divider, shape)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
