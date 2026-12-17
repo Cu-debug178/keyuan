@@ -194,4 +194,19 @@ class CampusHttpClientTest {
         assertFalse(ev.formatLine().contains("ST-secret999"))
         assertFalse(ev.formatLine().contains("20240001234"))
     }
+    @Test
+    fun authReportRedactsSessionPathAndEmbeddedSensitiveText() {
+        val ev = CampusAuthDiag.record(
+            stage = "verify_school",
+            url = "https://user:password@jwgl.haust.edu.cn/eams/entry;jsessionid=SESSION-EXAMPLE?ticket=QUERY-EXAMPLE",
+            reason = "Authorization: Bearer header-value student@example.test 移动号码 13801234567 " +
+                "重定向 https://jwgl.haust.edu.cn/eams/redirect%3Bjsessionid%3DSECOND-SESSION?token=SECOND-TOKEN",
+        )
+        assertEquals("/eams/entry;jsessionid=[REDACTED]", ev.pathNoQuery)
+        listOf("SESSION-EXAMPLE", "QUERY-EXAMPLE", "header-value", "student@example.test",
+            "13801234567", "SECOND-SESSION", "SECOND-TOKEN", "user:password").forEach {
+            assertFalse(ev.formatLine().contains(it))
+        }
+    }
+
 }

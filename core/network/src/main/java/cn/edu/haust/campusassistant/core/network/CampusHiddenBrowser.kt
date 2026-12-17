@@ -275,8 +275,9 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         recognizes: (String) -> Boolean,
     ): CampusPageHtml? = browser(SCHOOL) {
         require(infoUrl.toHttpUrlOrNull()?.host == EAMS_HOST && tableUrl.toHttpUrlOrNull()?.host == EAMS_HOST)
-        val entry = load(infoUrl, 12_000L)
+        val entry = load(infoUrl, 15_000L)
         if (isSchoolLogin(entry)) return@browser CampusPageHtml(entry, "")
+        if (!isEamsTablePage(entry)) return@browser null
         val info = json(EAMS_PAGE_INFO)
         val ids = info?.text("ids").orEmpty().takeIf { it.all(Char::isDigit) }.orEmpty()
         val semester = info?.text("semester").orEmpty().ifBlank {
@@ -292,11 +293,14 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         }.build().toString()
 
         delay(700L)
-        var landed = load(destination, 12_000L)
+        var landed = load(destination, 15_000L)
         if (isSchoolLogin(landed)) return@browser CampusPageHtml(landed, "")
+        if (!isEamsTablePage(landed)) return@browser null
         if (evaluate("document.body?.innerText || ''").contains("请不要过快点击")) {
             delay(2_500L)
-            landed = load(destination, 12_000L)
+            landed = load(destination, 15_000L)
+            if (isSchoolLogin(landed)) return@browser CampusPageHtml(landed, "")
+            if (!isEamsTablePage(landed)) return@browser null
         }
         val html = await(8_000L, 300L) {
             val body = evaluate(OUTER_HTML)
@@ -663,6 +667,11 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
             val p = url.encodedPath
             return (p.contains("/eams/login", ignoreCase = true) || p.contains("loginExt", ignoreCase = true)) &&
                 !p.contains("/sso/", ignoreCase = true)
+        }
+
+        private fun isEamsTablePage(raw: String): Boolean {
+            val url = raw.toHttpUrlOrNull() ?: return false
+            return url.host == EAMS_HOST && url.encodedPath.startsWith("/eams/")
         }
 
         internal fun isSchoolLogin(raw: String): Boolean {
