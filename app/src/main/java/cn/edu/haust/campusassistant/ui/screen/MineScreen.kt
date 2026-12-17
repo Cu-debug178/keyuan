@@ -67,6 +67,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -2566,6 +2568,7 @@ private fun PfSearchField(query: String, onQuery: (String) -> Unit, pal: PfPalet
     val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
     var focused by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
     val borderColor by animateColorAsState(
         targetValue = if (focused) pal.accent else Color.Transparent,
         animationSpec = tween(CCMotion.duration(220, reduced), easing = CCMotion.SpringEasing),
@@ -2596,6 +2599,7 @@ private fun PfSearchField(query: String, onQuery: (String) -> Unit, pal: PfPalet
             cursorBrush = SolidColor(pal.accent),
             modifier = Modifier
                 .weight(1f)
+                .focusRequester(focusRequester)
                 .onFocusChanged { focused = it.isFocused },
             decorationBox = { inner ->
                 if (query.isEmpty()) {
@@ -2622,6 +2626,7 @@ private fun PfSearchField(query: String, onQuery: (String) -> Unit, pal: PfPalet
                     .clickableNoRipple(interactionSource = clearInteraction) {
                         haptics.light()
                         onQuery("")
+                        runCatching { focusRequester.requestFocus() }
                     },
                 contentAlignment = Alignment.Center,
             ) {
