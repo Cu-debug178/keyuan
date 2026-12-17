@@ -89,6 +89,11 @@ fun ChaoxingWebViewDialog(
     var browser by remember(url) { mutableStateOf<WebView?>(null) }
     var hasHistory by remember(url) { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
+    // 对应原仓 SchoolBrowserPlugin.updateOverlayDownloadUi：下载进度条与完成后「打开」按钮。
+    var downloadPercent by remember { mutableStateOf<Float?>(null) }
+    var downloadDoneName by remember { mutableStateOf<String?>(null) }
+    var downloadDoneUri by remember { mutableStateOf<String?>(null) }
+    var downloadDoneMime by remember { mutableStateOf<String?>(null) }
 
     fun back() {
         val web = browser
@@ -188,6 +193,37 @@ fun ChaoxingWebViewDialog(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                     )
                 }
+                val progress = downloadPercent
+                if (progress != null) {
+                    LinearProgressIndicator(
+                        progress = { progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    )
+                }
+                downloadDoneUri?.let { uri ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "已下载：${downloadDoneName.orEmpty()}",
+                            modifier = Modifier.weight(1f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        TextButton(onClick = {
+                            val opened = runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(Uri.parse(uri), downloadDoneMime.orEmpty().ifBlank { "*/*" })
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(Intent.createChooser(intent, "选择应用打开资料"))
+                            }.isSuccess
+                            if (!opened) notice = "未找到可打开此类型文件的应用"
+                        }) { Text("打开") }
+                    }
+                }
                 if (!allowed) Text("该网页来源不受信任", modifier = Modifier.padding(14.dp))
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -223,6 +259,9 @@ fun ChaoxingWebViewDialog(
                                 val userAgent = ua.orEmpty().ifBlank { settings.userAgentString.orEmpty() }
                                 val referer = currentUrl
                                 loading = false
+                                downloadDoneUri = null
+                                downloadDoneName = null
+                                downloadDoneMime = null
                                 if (CampusWebSession.allowsResource(downloadUrl, true, realm)) {
                                     // 系统下载器无法在每次重定向前重新选择凭据。登录文件沿白名单逐跳读取。
                                     CampusWebSession.exportRealm(webCookies, cookieJar, realm, referer)
@@ -230,7 +269,10 @@ fun ChaoxingWebViewDialog(
                                         notice = "开始下载：$filename"
                                         try {
                                             val saved = withContext(Dispatchers.IO) {
-                                                downloadChaoxingFile(ctx.applicationContext, downloadUrl, filename, folder, mime, userAgent, referer, cookieJar)
+                                                downloadChaoxingFile(ctx.applicationContext, downloadUrl, filename, folder, mime, userAgent, referer, cookieJar) { done, total ->
+                                                    downloadPercent = if (total > 0) done.toFloat() / total else null
+                                                    notice = if (total > 0) "正在下载 $filename · ${done * 100 / total}%" else "正在下载 $filename"
+                                                }
                                             }
                                             latestOnDownloadSaved(
                                                 ChaoxingDownloadRecord(
@@ -240,10 +282,15 @@ fun ChaoxingWebViewDialog(
                                                     savedAt = System.currentTimeMillis(),
                                                 ),
                                             )
+                                            downloadPercent = null
+                                            downloadDoneName = saved.name
+                                            downloadDoneUri = saved.uri.toString()
+                                            downloadDoneMime = saved.mime
                                             notice = "已保存到 Download/$destination/"
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
                                         } catch (_: Exception) {
+                                            downloadPercent = null
                                             notice = "资料下载失败，请重试或检查存储权限"
                                         }
                                     }
@@ -363,6 +410,7 @@ private fun downloadChaoxingFile(
     userAgent: String,
     referer: String,
     cookies: CampusCookieJar,
+    onProgress: (Long, Long) -> Unit = { _, _ -> },
 ): CampusMedia.Saved {
     var nextUrl = rawUrl.toHttpUrlOrNull() ?: throw IOException("资料地址无效")
     val source = referer.toHttpUrlOrNull()
@@ -387,7 +435,31 @@ private fun downloadChaoxingFile(
                 val type = body.contentType()?.let { it.type + "/" + it.subtype }
                     ?: mime.orEmpty().ifBlank { "application/octet-stream" }
                 if (type == "text/html") throw IOException("资料页面需要重新登录")
-                return CampusMedia.saveDownload(context, name, folder, type, body.byteStream())
+                val total = body.contentLength()
+                var downloaded = 0L
+                var lastEmit = 0L
+                val counting = object : java.io.InputStream() {
+                    private val innerSource = body.byteStream()
+                    override fun read(): Int {
+                        val b = innerSource.read()
+                        if (b >= 0) { downloaded++; emit() }
+                        return b
+                    }
+                    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                        val n = innerSource.read(buffer, offset, length)
+                        if (n > 0) { downloaded += n; emit() }
+                        return n
+                    }
+                    override fun close() = innerSource.close()
+                    private fun emit() {
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmit >= 150L) {
+                            lastEmit = now
+                            runCatching { onProgress(downloaded, if (total > 0) total else -1L) }
+                        }
+                    }
+                }
+                return CampusMedia.saveDownload(context, name, folder, type, counting)
             }
         }
     }

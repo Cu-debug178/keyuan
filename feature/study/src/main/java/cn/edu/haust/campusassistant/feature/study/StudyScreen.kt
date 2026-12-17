@@ -3260,9 +3260,10 @@ private fun ChaoxingTabContent(
             val opened = runCatching {
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(Uri.parse(record.uri), record.mimeType.ifBlank { "*/*" })
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                context.startActivity(intent)
+                // SchoolBrowserPlugin.openDownloadedFile：系统中转选择器打开已下载资料。
+                context.startActivity(Intent.createChooser(intent, "选择应用打开资料"))
             }.isSuccess
             if (!opened) {
                 android.widget.Toast.makeText(context, "未找到可打开该文件的应用", android.widget.Toast.LENGTH_SHORT).show()
