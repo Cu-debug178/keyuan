@@ -1273,6 +1273,12 @@ fun MineScreen(
                     false -> "自动续登 · 未保存密码（过期需手动登录）"
                     null -> "自动续登 · 检测中…"
                 }, color = pal.secondary)
+                Text(
+                    "当前教务会话有效，无需重复登录（短时间频繁登录可能触发学校统一认证风控）。",
+                    color = pal.secondary,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
                 CCGlassButton(
                     onClick = { dismiss(); syncCampusData() },
                     variant = CCGlassVariant.Primary, block = true, text = "立即同步教务数据",
