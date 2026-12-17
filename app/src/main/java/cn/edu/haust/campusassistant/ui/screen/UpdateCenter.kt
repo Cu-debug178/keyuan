@@ -99,6 +99,9 @@ internal class UpdateCenter(private val context: Context, private val prefs: App
                             val buffer = ByteArray(64 * 1024)
                             var received = 0L
                             var lastReport = 0L
+                            val startedAt = System.currentTimeMillis()
+                            // AppUpdaterPlugin.java:223-239：仍有备用源时，3 秒后仍低于 150KB/s 且不足 80% 则主动熔断换源。
+                            val hasFallback = url != candidates.last()
                             while (true) {
                                 currentCoroutineContext().ensureActive()
                                 val block = input.read(buffer)
@@ -106,6 +109,14 @@ internal class UpdateCenter(private val context: Context, private val prefs: App
                                 received += block
                                 if (received > APK_LIMIT) throw IOException("APK 超过下载限制")
                                 output.write(buffer, 0, block)
+                                val now = System.currentTimeMillis()
+                                val elapsed = (now - startedAt).coerceAtLeast(1L)
+                                if (hasFallback && elapsed >= 3_000L &&
+                                    received * 1000L / elapsed < 150L * 1024L &&
+                                    expectedSize > 0L && received * 10L < expectedSize * 8L
+                                ) {
+                                    throw IOException("节点过慢，正在切换高速源")
+                                }
                                 if (received - lastReport >= 262_144L) {
                                     progress(received, expectedSize)
                                     lastReport = received
