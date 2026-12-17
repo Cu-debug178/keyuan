@@ -181,6 +181,13 @@ fun GlassTabBar(
     val dropPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val contactPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val activeIndex = dragPos?.let { Math.round(it) } ?: selectedIndex
+    // glass-lens.tsx:494-505：按住另项张开 apart 玻璃时，原选中高亮 140ms ease-out 淡出，
+    // 松手无 click 的 leave 反向恢复。
+    val apartHlAlpha by animateFloatAsState(
+        targetValue = if (holdLensPos != null) 0f else 1f,
+        animationSpec = if (animateLens) tween(durationMillis = 140) else snap(),
+        label = "nav-apart-highlight-alpha",
+    )
     val topBarHighlight = if (dark) Color(0x33FFFFFF) else CCGlass.InnerHighlight
 
     Box(
@@ -314,6 +321,26 @@ fun GlassTabBar(
             )
         }
         val pillShadowColor = if (dark) Color(0x5C000000) else Color(0x1F4F46E5)
+
+        // apart 张开期间保留原选中高亮并淡出；独立图层使透镜本体离开时不带走它（glass-lens.tsx:494-505）。
+        if (holdLensPos != null && !reduced) {
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        translationX = slotWidthPx * selectedIndex
+                        alpha = apartHlAlpha
+                    }
+                    .width(slotWidth)
+                    .height(CCGlass.ButtonHeight)
+                    .clip(shape)
+                    .background(indicatorBrush)
+                    .border(
+                        width = 1.dp,
+                        color = if (dark) CCDarkColor.TabPillBorder else CCColor.TabPillBorder,
+                        shape = shape,
+                    ),
+            )
+        }
 
         Box(
             modifier = Modifier
