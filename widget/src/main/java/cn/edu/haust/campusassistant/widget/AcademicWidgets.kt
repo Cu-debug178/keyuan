@@ -243,10 +243,11 @@ private fun TodaySchedule(snapshot: CampusWidgetSnapshot, weekday: Int) {
     val header = snapshot.currentWeek?.let { "第 ${it} 周 · ${rows.size} 节" } ?: "科小喵"
     WidgetHeader("今日课表 · 周${weekdays[weekday - 1]}", header)
     if (rows.isEmpty()) {
-        val (title, text) = when {
-            snapshot.currentWeek == null -> snapshot.classTitle to snapshot.classMeta
-            snapshot.courses.isEmpty() -> "打开科小喵同步课表" to "登录后桌面小组件会自动刷新本周课程"
-            else -> "今日无课 · 好好休息" to "点击卡片查看整周课表与待办"
+        // CampusWidgetStore.java:275-278：无课且全表为空时引导同步，否则提示今日无课。
+        val (title, text) = if (snapshot.courses.isEmpty()) {
+            "打开科小喵同步课表" to "登录后桌面小组件会自动刷新本周课程"
+        } else {
+            "今日无课 · 好好休息" to "点击卡片查看整周课表与待办"
         }
         WidgetLine(title)
         WidgetLine(text, 10, grey)
@@ -287,7 +288,7 @@ private fun WeekSchedule(snapshot: CampusWidgetSnapshot, weekday: Int, appearanc
         val to = if (block == 4) Int.MAX_VALUE else from + 1
         Row(GlanceModifier.fillMaxWidth()) {
             Column(GlanceModifier.width(24.dp).padding(vertical = 4.dp)) {
-                WidgetLine("${from}–${from + 1}", 9, grey)
+                WidgetLine(if (block == 4) "9\n10" else "$from\n${from + 1}", 9, grey)
             }
             days.forEach { day ->
                 val session = snapshot.courses.firstOrNull {
@@ -316,10 +317,11 @@ private fun CampusStatus(snapshot: CampusWidgetStatus) {
         exam.second == 0 -> "今天"
         else -> "${exam.second}天"
     }
-    WidgetHeader("考试", examBadge)
+    // 对齐上游 widget_campus_status.xml 静态标签「最近考试 / 学习通待办」。
+    WidgetHeader("最近考试", examBadge)
     WidgetLine(exam?.first ?: "近期暂无考试", 10, grey)
     Spacer(GlanceModifier.height(3.dp))
-    WidgetHeader("待办", snapshot.todoCount?.let { "${it} 项" } ?: "未同步")
+    WidgetHeader("学习通待办", snapshot.todoCount?.let { "${it} 项" } ?: "未同步")
     WidgetLine(when (snapshot.todoCount) {
         null -> "打开同步学习通"
         0 -> "全部已完成"
