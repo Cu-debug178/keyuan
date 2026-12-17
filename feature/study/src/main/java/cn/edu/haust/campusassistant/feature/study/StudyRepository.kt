@@ -90,20 +90,59 @@ class StudyRepository(
     /** 学习通 HTTP 未识别/为空时，由隐藏官方 WebView 加载渲染后页面的回退（原仓 fetchPage）。 */
     private val loadChaoxingPage: (suspend (String, Long) -> CampusPageHtml?)? = null,
     /** 分区鉴权失败时执行一次无感续登（原仓 silentReloginChaoxing）。 */
-    private val silentRelogin: (suspend () -> Boolean)? = null,
+    private val silentRelogin: (suspend () -> cn.edu.haust.campusassistant.core.network.CampusRelogin)? = null,
 ) {
     val loginMemory by lazy { cn.edu.haust.campusassistant.core.datastore.CampusLoginMemory(vault) }
     private val refreshes = RefreshQueue()
 
-    /** 旧入口 refreshChaoxing 等直接调用；仅返回一次恢复是否成功。 */
-    private suspend fun trySilentRelogin(): Boolean {
+    /** 写入最近一次无感续登失败/等待原因（原仓 lastChaoxingRecovery）。 */
+    private fun setChaoxingRecovery(state: String, message: String) {
+        _state.update { it.copy(chaoxing = it.chaoxing.copy(recovery = ChaoxingRecoveryInfo(state, message))) }
+    }
+
+    /** 旧入口 refreshChaoxing 等直接调用；返回一次恢复是否成功，并把原因映射到 recovery 文案。 */
+    private suspend fun trySilentRelogin(bypassCooldown: Boolean = false): Boolean {
+        if (isExamSafeMode()) {
+            setChaoxingRecovery("manual_required", "考试安全模式已开启，已暂停学习通无感续登")
+            return false
+        }
+        silentReloginBlock()?.let { block ->
+            recordSilentReloginBlocked(block)
+            return false
+        }
+        if (loginMemory.load(CampusAccount.CHAOXING) == null) {
+            setChaoxingRecovery("no_credential", "当前为免密登录，会话已过期（勾选保存密码可开启自动续登）")
+            return false
+        }
+        if (!bypassCooldown && !loginMemory.canRecover(CampusAccount.CHAOXING)) {
+            setChaoxingRecovery("retryable", "学习通续登冷却中，当前显示上次缓存")
+            return false
+        }
         val action = silentRelogin ?: return false
-        return try {
+        val result = try {
             action()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            false
+            cn.edu.haust.campusassistant.core.network.CampusRelogin.UNAVAILABLE
+        }
+        return when (result) {
+            cn.edu.haust.campusassistant.core.network.CampusRelogin.SUCCESS -> {
+                _state.update { it.copy(chaoxing = it.chaoxing.copy(recovery = null)) }
+                true
+            }
+            cn.edu.haust.campusassistant.core.network.CampusRelogin.CHALLENGE -> {
+                setChaoxingRecovery("risk_required", "学习通触发安全验证，请手动完成校验")
+                false
+            }
+            cn.edu.haust.campusassistant.core.network.CampusRelogin.CREDENTIALS_REJECTED -> {
+                setChaoxingRecovery("manual_required", "学习通账号凭据失效或被锁定，请重新登录")
+                false
+            }
+            cn.edu.haust.campusassistant.core.network.CampusRelogin.UNAVAILABLE -> {
+                setChaoxingRecovery("retryable", "学习通网络波动，当前显示上次缓存")
+                false
+            }
         }
     }
 

@@ -220,7 +220,7 @@ class Campus : Application() {
             verifySchoolSession = campusBrowser::verifySchoolSession,
             renewClassroomToken = { (casTokenAuth.fetchIdToken() as? CasTokenResult.Success)?.token },
             loadChaoxingPage = { url, timeoutMs -> campusBrowser.loadChaoxingHtml(url, timeoutMs) },
-            silentRelogin = { recoverCampus(CampusAuthTarget.CHAOXING) == CampusRelogin.SUCCESS },
+            silentRelogin = { recoverCampus(CampusAuthTarget.CHAOXING) },
         )
     }
     val notices by lazy {

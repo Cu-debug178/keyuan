@@ -390,6 +390,7 @@ fun GlassTabBar(
                 TabBarItem(
                     item = item,
                     selected = index == activeIndex,
+                    traveling = traveling && index == activeIndex,
                     dark = dark,
                     animateIcon = dragPos == null && !reduced,
                     onClick = {
@@ -416,10 +417,15 @@ private fun TabBarItem(
     animateIcon: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    traveling: Boolean = false,
 ) {
     val reduced = LocalReducedMotion.current
     val density = LocalDensity.current
+    // glass-tabs.tsx:73-77：selected 的 active 文字在 data-glass-traveling 时改 neutral-500 /
+    // dark:neutral-400，透镜停稳后恢复白/深色；未选中项颜色保持 neutral-500/400。
     val targetTint = when {
+        selected && traveling && dark -> Color(0xFF9CA3AF)
+        selected && traveling -> Color(0xFF6B7280)
         selected && dark -> Color(0xFFF5F6FB)
         selected -> CCColor.TabActive
         dark -> Color(0xFF8C92A4)
