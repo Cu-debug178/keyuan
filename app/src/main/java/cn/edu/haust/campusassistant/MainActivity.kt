@@ -60,7 +60,13 @@ class MainActivity : ComponentActivity() {
             // 原仓 MainActivity.java:186-207：亮屏/解锁按 3 秒去抖即时补刷实况/课程边界。
             if (nowUp - lastScreenHealAt < 3_000L) return
             lastScreenHealAt = nowUp
-            runCatching { CoursePushRuntime.refresh(ctx.applicationContext) }
+            val appContext = ctx.applicationContext
+            runCatching {
+                val now = System.currentTimeMillis()
+                if (CoursePushRuntime.shouldHealOnScreen(CoursePushRuntime.config(appContext), CoursePushRuntime.sessions(appContext), now)) {
+                    CoursePushRuntime.refresh(appContext)
+                }
+            }
         }
     }
 

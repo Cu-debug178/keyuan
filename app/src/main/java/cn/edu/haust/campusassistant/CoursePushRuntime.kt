@@ -88,6 +88,17 @@ internal object CoursePushRuntime {
 
     fun restore(context: Context) { refresh(context); scheduleDaily(context) }
 
+    /**
+     * 原仓 MainActivity.java:199 的亮屏自愈门禁：仅当课程实况或上课自动勿扰处于活动时才补刷。
+     * 无活动实况/静音时不应产生无意义刷新。
+     */
+    fun shouldHealOnScreen(config: PushPrefs, sessions: List<LiveCourseSessionItem>, now: Long): Boolean {
+        if (!config.enabled || !config.course) return false
+        if (sessions.any { CourseTimeline.phase(it, now) != null }) return true
+        if (!config.autoDnd) return false
+        return sessions.any { CourseTimeline.quiet(it, config, now) }
+    }
+
     fun countLive(context: Context, now: Long = System.currentTimeMillis()): Int {
         val settings = config(context)
         if (!settings.enabled || !settings.course || !settings.liveCourse) return 0
