@@ -39,7 +39,7 @@ object EamsParser {
     private val LOGIN_TEXT_RE = Regex("请(?:先|重新)登录|登录已(?:失效|过期)|统一身份认证")
     private val TERM_RE = Regex("20\\d\\d-20\\d\\d学年\\s*\\d\\s*学期")
     private val IDS_RE = Regex("""addInput\(\s*form\s*,\s*["']ids["']\s*,\s*["'](\d+)["']""")
-    private val SEMESTER_COOKIE_RE = Regex("""(?:^|;\s*)semester\.id=(\d+)""")
+    private val SEMESTER_COOKIE_RE = Regex("""(?:^|[;,\n]\s*)semester\.id=(\d+)""", RegexOption.IGNORE_CASE)
     private val EMPTY_COURSE_RE = Regex("暂无(?:课表|课程|数据)|无课程安排")
     private val EMPTY_EXAM_RE = Regex("(?:暂无|没有)(?:相关|任何)?考试(?:安排|数据)?|无考试安排")
 
@@ -54,14 +54,42 @@ object EamsParser {
             Regex("/[^/]*login[^/]*/?(\\?.*)?$").containsMatchIn(lower)
     }
 
-    fun extractPageInfo(html: String, cookieHeader: String = ""): EamsPageInfo {
-        val ids = IDS_RE.find(html)?.groupValues?.get(1).orEmpty()
-        val cookieSemester = SEMESTER_COOKIE_RE.find(cookieHeader)?.groupValues?.get(1).orEmpty()
+    fun extractPageInfo(html: String, cookieHeader: String = "", setCookie: String = ""): EamsPageInfo {
         val doc = Jsoup.parse(html)
-        val hiddenSemester = doc.selectFirst("#semesterCalendar_target")?.attr("value").orEmpty().trim()
-        val selectSemester = doc.selectFirst("select[name=project.id] option[selected]")?.attr("value").orEmpty().trim()
-        val semester = cookieSemester.ifBlank { hiddenSemester }.ifBlank { selectSemester }
+        val ids = IDS_RE.find(html)?.groupValues?.get(1)
+            ?: doc.selectFirst("input[name=ids]")?.attr("value").orEmpty().filter(Char::isDigit)
+        val cookieSemester = SEMESTER_COOKIE_RE.find(setCookie)?.groupValues?.get(1)
+            ?: SEMESTER_COOKIE_RE.find(cookieHeader)?.groupValues?.get(1).orEmpty()
+        val semester = cookieSemester.ifBlank {
+            doc.selectFirst("input[name=semester.id], select[name=semester.id] option[selected], #semesterCalendar_target")
+                ?.attr("value").orEmpty().trim().takeIf { it.all(Char::isDigit) }.orEmpty()
+        }.ifBlank {
+            doc.selectFirst("select[name=project.id] option[selected]")?.attr("value").orEmpty().trim()
+                .takeIf { it.all(Char::isDigit) }.orEmpty()
+        }
         return EamsPageInfo(ids = ids, semesterId = semester)
+    }
+
+    private fun expandedRows(table: Element): List<List<String>> {
+        data class SpanningCell(val text: String, val until: Int)
+        val carried = mutableMapOf<Int, SpanningCell>()
+        return directRows(table).mapIndexed { rowIndex, row ->
+            carried.entries.removeAll { it.value.until <= rowIndex }
+            val columns = carried.mapValues { it.value.text }.toMutableMap()
+            var column = 0
+            for (cell in row.children().filter { it.normalName() in setOf("td", "th") }) {
+                val colspan = cell.attr("colspan").toIntOrNull()?.coerceIn(1, 64) ?: 1
+                val rowspan = cell.attr("rowspan").toIntOrNull()?.coerceIn(1, 256) ?: 1
+                while ((column until column + colspan).any(columns::containsKey)) column++
+                val value = norm(cell.text())
+                repeat(colspan) {
+                    columns[column] = value
+                    if (rowspan > 1) carried[column] = SpanningCell(value, rowIndex + rowspan)
+                    column++
+                }
+            }
+            List((columns.keys.maxOrNull() ?: -1) + 1) { columns[it].orEmpty() }
+        }
     }
 
     internal fun parsePeriods(raw: String): List<Int> {
@@ -217,13 +245,11 @@ object EamsParser {
         }
 
         // 实验 / 实践表格（参考端 eams.ts:251-270 的 findTableByHeaders + rowsToObjects）
-        fun rowsToObjects(table: Element?): List<Map<String, String>> {
-            if (table == null) return emptyList()
-            val rows = directRows(table)
-            val head = rows.firstOrNull()?.select("th, td")?.map { norm(it.text()) }.orEmpty()
+        fun rowsToObjects(table: Pair<List<List<String>>, Int>?): List<Map<String, String>> {
+            val (rows, headerRow) = table ?: return emptyList()
+            val head = rows[headerRow]
             val out = mutableListOf<Map<String, String>>()
-            for (row in rows.drop(1)) {
-                val cells = row.select("th, td").map { norm(it.text()) }
+            for (cells in rows.drop(headerRow + 1)) {
                 if (cells.none { it.isNotBlank() }) continue
                 val sameAsHead = head.indices.count { i -> head.getOrNull(i).orEmpty().isNotBlank() && cells.getOrNull(i) == head[i] }
                 if (sameAsHead >= 2) continue
@@ -241,10 +267,13 @@ object EamsParser {
             return out
         }
 
-        fun findTable(groups: List<List<String>>): Element? = tables.firstOrNull { tb ->
-            if (tb == theoryTb) return@firstOrNull false
-            val head = directRows(tb).firstOrNull()?.select("th, td")?.map { norm(it.text()) }.orEmpty()
-            groups.any { needs -> needs.all { n -> head.any { it.contains(n) } } }
+        fun findTable(groups: List<List<String>>): Pair<List<List<String>>, Int>? = tables.firstNotNullOfOrNull { tb ->
+            if (tb == theoryTb) return@firstNotNullOfOrNull null
+            val rows = expandedRows(tb)
+            val row = rows.take(3).indexOfFirst { cells ->
+                groups.any { needs -> needs.all { n -> cells.any { it.contains(n) } } }
+            }
+            if (row >= 0) rows to row else null
         }
 
         val labs = rowsToObjects(

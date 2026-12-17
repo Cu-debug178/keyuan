@@ -63,9 +63,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import cn.edu.haust.campusassistant.core.datastore.CampusAccount
@@ -89,7 +91,8 @@ import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
-import cn.edu.haust.campusassistant.core.network.CampusDomainGuard
+import cn.edu.haust.campusassistant.core.network.CampusHiddenBrowser
+import cn.edu.haust.campusassistant.core.network.SchoolHomeInfo
 import cn.edu.haust.campusassistant.core.network.CampusWebSession
 import kotlin.coroutines.resume
 import kotlin.math.hypot
@@ -117,8 +120,8 @@ fun CampusWebAuthDialog(
     onDismiss: () -> Unit,
     onAuthenticated: (classroomToken: String?) -> Unit,
     memory: CampusLoginMemory? = null,
-    silentRecovery: Boolean = false,
-    silentRecoveryBlocked: Boolean = false,
+    readSchoolAccount: (suspend () -> String?)? = null,
+    onSchoolSessionReady: (suspend (CampusCookieJar, SchoolHomeInfo) -> Unit)? = null,
     initialChaoxingAccount: String = "",
     onRememberChaoxingAccount: (String) -> Unit = {},
 ) {
@@ -154,7 +157,7 @@ fun CampusWebAuthDialog(
     var view by remember(target) { mutableStateOf<WebView?>(null) }
     var address by remember(target) { mutableStateOf("") }
     var loading by remember(target) { mutableStateOf(false) }
-    var revealed by remember(target) { mutableStateOf(!silentRecovery) }
+    var revealed by remember(target) { mutableStateOf(true) }
     var finished by remember(target) { mutableStateOf(false) }
     var message by remember(target) { mutableStateOf("") }
     val filledHosts = remember(target, attempt) { mutableSetOf<String>() }
@@ -169,31 +172,17 @@ fun CampusWebAuthDialog(
         smsCooldownSec = (smsCooldownSec - 1).coerceAtLeast(0)
     }
 
-    LaunchedEffect(target, silentRecovery, silentRecoveryBlocked) {
+    LaunchedEffect(target) {
         if (target == CampusAuthTarget.CLASSROOM) return@LaunchedEffect
-        if (silentRecovery) {
-            if (silentRecoveryBlocked) {
-                onDismiss()
-                return@LaunchedEffect
-            }
-            credentials = memory?.reserveRecovery(accountRealm)
-            if (credentials == null) {
-                onDismiss()
-                return@LaunchedEffect
-            }
+        val saved = memory?.load(accountRealm)
+        if (saved != null) {
+            username = saved.account
+            if (cx) smsPhone = saved.account
+            password = saved.password
             savePassword = true
-            opened = true
-        } else {
-            val saved = memory?.load(accountRealm)
-            if (saved != null) {
-                username = saved.account
-                if (cx) smsPhone = saved.account
-                password = saved.password
-                savePassword = true
-            } else if (cx && initialChaoxingAccount.isNotBlank()) {
-                if (username.isBlank()) username = initialChaoxingAccount
-                if (smsPhone.isBlank()) smsPhone = initialChaoxingAccount
-            }
+        } else if (cx && initialChaoxingAccount.isNotBlank()) {
+            if (username.isBlank()) username = initialChaoxingAccount
+            if (smsPhone.isBlank()) smsPhone = initialChaoxingAccount
         }
     }
 
@@ -217,7 +206,7 @@ fun CampusWebAuthDialog(
         qrStatus = "waiting"
         attempt += 1
         opened = true
-        if ((selected == AuthMode.PASSWORD && credentials != null || selected == AuthMode.SMS || selected == AuthMode.QR) && !silentRecovery) {
+        if (selected == AuthMode.PASSWORD && credentials != null || selected == AuthMode.SMS || selected == AuthMode.QR) {
             revealed = false
         } else if (selected == AuthMode.OFFICIAL) {
             revealed = true
@@ -227,29 +216,23 @@ fun CampusWebAuthDialog(
     fun verified(web: WebView, classroomToken: String? = null) {
         if (finished) return
         finished = true
+        val currentUrl = web.url.orEmpty()
         val cookies = CampusWebSession.cookiesFor(web)
-        cookies.flush()
-        val urls = buildSet {
-            add(web.url.orEmpty())
-            realm.hosts.forEach { add("https://$it/") }
-            if (!cx) {
-                add("https://haust.edu.cn/")
-                add("https://vpn.haust.edu.cn/")
-                add("https://webvpn.haust.edu.cn/")
-                add("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/")
-                add("https://cas-haust-edu-cn-s.haust.edu.cn/cas/")
-                add("https://cas.haust.edu.cn/cas/")
-                add("https://i-haust-edu-cn-s.haust.edu.cn/")
-                add("https://jwc-haust-edu-cn-s.haust.edu.cn/")
-                add("https://portal-haust-edu-cn-s.haust.edu.cn/")
-                add("https://cwpay.haust.edu.cn/xysf/")
-            } else {
-                add("https://chaoxing.com/")
-            }
-        }
-        urls.filter(String::isNotBlank).forEach { url -> cookieJar.importHeader(url, cookies.getCookie(url)) }
         scope.launch {
             try {
+                if (target == CampusAuthTarget.EAMS && onSchoolSessionReady != null) {
+                    val reported = withTimeoutOrNull(1_500L) {
+                        val raw = web.runScript(CampusAuthPolicy.INFO_JS)
+                        val decoded = runCatching { Json.parseToJsonElement(raw).jsonPrimitive.contentOrNull }.getOrNull()
+                        CampusHiddenBrowser.decodeSchoolHomeInfo(decoded.orEmpty())
+                    } ?: SchoolHomeInfo()
+                    val account = reported.account.ifBlank { credentials?.account?.takeIf { submitted }.orEmpty() }
+                    val freshCookies = CampusCookieJar()
+                    CampusWebSession.exportRealm(cookies, freshCookies, realm, currentUrl)
+                    onSchoolSessionReady(freshCookies, reported.copy(account = account))
+                } else {
+                    CampusWebSession.exportRealm(cookies, cookieJar, realm, currentUrl)
+                }
                 if (cx) {
                     val acct = username.trim().ifBlank { smsPhone.trim() }
                     if (acct.isNotEmpty()) onRememberChaoxingAccount(acct)
@@ -257,26 +240,40 @@ fun CampusWebAuthDialog(
                 if (target != CampusAuthTarget.CLASSROOM) {
                     memory?.confirmed(accountRealm, credentials.takeIf { submitted }, savePassword)
                 }
-                if (!revealed || silentRecovery || submitted) {
+                if (!revealed || submitted) {
                     morphState = AuthMorphState.Success("登录成功")
                     delay(460L)
                     morphState = AuthMorphState.Success("登录成功", leaving = true)
                     delay(220L)
                 }
+                onAuthenticated(classroomToken)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                finished = false
+                message = "校园会话保存失败，请重试"
+                revealed = true
             } finally {
                 password = ""
                 credentials = null
-                onAuthenticated(classroomToken)
             }
         }
     }
 
-    LaunchedEffect(view, address, revealed, attempt) {
+    LaunchedEffect(view, attempt) {
         val web = view ?: return@LaunchedEffect
-        if (address.isBlank()) return@LaunchedEffect
         val started = android.os.SystemClock.elapsedRealtime()
-        while (isActive && !finished && web.url == address) {
-            val source = web.runScript(CampusAuthPolicy.inspectPage)
+        while (isActive && !finished) {
+            val pageUrl = web.url.orEmpty()
+            if (!CampusWebSession.allowsResource(pageUrl, true, realm)) {
+                delay(250L)
+                continue
+            }
+            val source = withTimeoutOrNull(2_000L) { web.runScript(CampusAuthPolicy.inspectPage) }.orEmpty()
+            if (web.url != pageUrl) {
+                delay(250L)
+                continue
+            }
             val payload = runCatching {
                 val decoded = Json.parseToJsonElement(source).jsonPrimitive.content
                 Json.parseToJsonElement(decoded).jsonObject
@@ -285,7 +282,7 @@ fun CampusWebAuthDialog(
             fun str(key: String) = payload?.get(key)?.jsonPrimitive?.contentOrNull.orEmpty()
 
             if (target == CampusAuthTarget.CLASSROOM) {
-                val url = address.toHttpUrlOrNull()
+                val url = pageUrl.toHttpUrlOrNull()
                 if (url?.host == "idle-classroom.haust.edu.cn") {
                     val fromPage = web.runScript("(function(){return localStorage.getItem('X-Id-Token')||localStorage.getItem('userToken')||'';})()")
                     val stored = runCatching { Json.parseToJsonElement(fromPage).jsonPrimitive.contentOrNull }.getOrNull()
@@ -295,24 +292,24 @@ fun CampusWebAuthDialog(
                         return@LaunchedEffect
                     }
                 }
-            } else if (target == CampusAuthTarget.DORM_POWER && address.toHttpUrlOrNull()?.let {
+            } else if (target == CampusAuthTarget.DORM_POWER && pageUrl.toHttpUrlOrNull()?.let {
                     it.host == "cwpay.haust.edu.cn" && it.encodedPath.startsWith("/xysf/") &&
                         !it.encodedPath.contains("login", ignoreCase = true)
                 } == true && !flag("password")
             ) {
                 verified(web)
                 return@LaunchedEffect
-            } else if (cx && CampusAuthPolicy.chaoxingHome(address) && !flag("password")) {
-                val cookies = CampusWebSession.cookiesFor(web).getCookie(address).orEmpty()
+            } else if (cx && CampusAuthPolicy.chaoxingHome(pageUrl) && !flag("password")) {
+                val cookies = CampusWebSession.cookiesFor(web).getCookie(pageUrl).orEmpty()
                 if (Regex("(?:^|;\\s*)(?:_uid|UID|uf|vc3)=").containsMatchIn(cookies)) {
                     verified(web)
                     return@LaunchedEffect
                 }
-            } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.isEamsLanding(address) && !flag("password")) {
-                if (clickedLandingUrls.add(address)) {
+            } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.isEamsLanding(pageUrl) && !flag("password")) {
+                if (clickedLandingUrls.add(pageUrl)) {
                     web.runScript(CampusAuthPolicy.landingClickScript)
                 }
-            } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.schoolHome(address) && flag("school") && !flag("password")) {
+            } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.schoolHome(pageUrl) && flag("school") && !flag("password")) {
                 verified(web)
                 return@LaunchedEffect
             }
@@ -322,19 +319,17 @@ fun CampusWebAuthDialog(
             val capBytes = str("captchaImage").takeIf { it.isNotBlank() }?.let(CampusAuthPolicy::decodeDataUrlBytes)
             val qrBytes = str("qrImage").takeIf { it.isNotBlank() }?.let(CampusAuthPolicy::decodeDataUrlBytes)
             if (qrBytes != null) qrImageBytes = qrBytes
-            if (problem != null && CampusAuthPolicy.isChallengeHost(address)) {
+            if (problem != null && CampusAuthPolicy.isChallengeHost(pageUrl)) {
                 message = problem.userMessage
                 smsSubmitting = false
-                if (problem.stopRecovery && silentRecovery) memory?.blockRecovery(accountRealm)
                 revealed = true
-            } else if (flag("challenge") && !slideChallenge && capBytes != null && !captchaDismissedToOfficial && !silentRecovery) {
+            } else if (flag("challenge") && !slideChallenge && capBytes != null && !captchaDismissedToOfficial) {
                 captchaImageBytes = capBytes
                 smsSubmitting = false
                 message = "请输入图形验证码"
             } else if (flag("challenge")) {
                 message = if (mode == AuthMode.SMS) "请在官方页面完成安全验证。" else "请在官方页面完成安全验证。"
                 smsSubmitting = false
-                if (silentRecovery) memory?.blockRecovery(accountRealm)
                 revealed = true
             } else if (mode == AuthMode.QR) {
                 val qrState = str("qr").ifBlank { "waiting" }
@@ -357,7 +352,7 @@ fun CampusWebAuthDialog(
                 }
             }
 
-            val officialHost = CampusAuthPolicy.passwordHost(address, cx)
+            val officialHost = CampusAuthPolicy.passwordHost(pageUrl, cx)
             val typed = credentials
             if (officialHost != null && mode == AuthMode.PASSWORD && typed != null && flag("password") &&
                 (problem == null || problem == AuthProblem.CAPTCHA) && filledHosts.add(officialHost)
@@ -369,7 +364,7 @@ fun CampusWebAuthDialog(
                     }
                     "verify", "filled" -> {
                         submitted = true
-                        if (capBytes != null && !slideChallenge && !silentRecovery) {
+                        if (capBytes != null && !slideChallenge) {
                             captchaImageBytes = capBytes
                             message = "请输入图形验证码"
                         } else {
@@ -412,7 +407,6 @@ fun CampusWebAuthDialog(
                 else -> "正在恢复校园登录…"
             },
         )
-        silentRecovery && !opened -> AuthMorphState.Loading("正在准备校园认证…")
         else -> null
     }
 
@@ -454,7 +448,7 @@ fun CampusWebAuthDialog(
                 Box(Modifier.fillMaxWidth().height(1.dp).background(hairline))
 
                 if (!opened) {
-                    if (!silentRecovery) {
+                    run {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -607,7 +601,10 @@ fun CampusWebAuthDialog(
                                 onRelease = { CampusWebSession.release(it, realm) },
                                 factory = { context ->
                                     WebView(context).apply {
-                                        val cookies = CampusWebSession.prepare(this, realm, allowLoginCompatibility = true)
+                                        val browser = this
+                                        val cookies = CampusWebSession.prepare(
+                                            browser, realm, allowLoginCompatibility = true, isolatedProfile = realm.profile + "-signin",
+                                        )
                                         settings.javaScriptEnabled = true
                                         settings.domStorageEnabled = true
                                         settings.useWideViewPort = true
@@ -615,17 +612,16 @@ fun CampusWebAuthDialog(
                                         settings.userAgentString = null
                                         webViewClient = object : WebViewClient() {
                                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                                                CampusWebSession.blockedResource(request)
+                                                CampusWebSession.blockedResource(request, realm)
 
                                             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                                 val url = request.url.toString()
-                                                val upgraded = upgradeChaoxingHttp(url)
-                                                if (upgraded != null) {
+                                                val upgraded = if (request.isForMainFrame) CampusAuthPolicy.upgradeCampusHttp(url) else null
+                                                if (upgraded != null && CampusWebSession.allowsResource(upgraded, true, realm)) {
                                                     view.loadUrl(upgraded)
                                                     return true
                                                 }
-                                                return url.toHttpUrlOrNull()?.let(CampusDomainGuard::isAllowedUrl) != true ||
-                                                    CampusWebSession.realm(url) != realm
+                                                return !CampusWebSession.allowsResource(url, request.isForMainFrame, realm)
                                             }
 
                                             override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
@@ -639,9 +635,9 @@ fun CampusWebAuthDialog(
                                             }
 
                                             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                                if (request.isForMainFrame) {
-                                                    val upgraded = upgradeChaoxingHttp(request.url.toString())
-                                                    if (upgraded != null) {
+                                                if (request.isForMainFrame && error.errorCode != ERROR_UNKNOWN) {
+                                                    val upgraded = CampusAuthPolicy.upgradeCampusHttp(request.url.toString())
+                                                    if (upgraded != null && CampusWebSession.allowsResource(upgraded, true, realm)) {
                                                         view.loadUrl(upgraded)
                                                         return
                                                     }
@@ -654,7 +650,20 @@ fun CampusWebAuthDialog(
                                         }
                                         view = this
                                         val url = if (cx && mode == AuthMode.SMS) CX_SMS_URL else target.startUrl
-                                        CampusWebSession.seed(cookies, cookieJar, url) { loadUrl(url) }
+                                        scope.launch {
+                                            val candidate = credentials?.account
+                                            val old = if (target == CampusAuthTarget.EAMS) readSchoolAccount?.invoke() else null
+                                            val startFresh = target == CampusAuthTarget.EAMS &&
+                                                (mode == AuthMode.OFFICIAL || (candidate != null && old != null && candidate != old))
+                                            if (startFresh) {
+                                                CampusWebSession.clearCookies(cookies, realm)
+                                                if (view === browser) browser.loadUrl(url)
+                                            } else {
+                                                CampusWebSession.seedRealm(cookies, cookieJar, realm, url) {
+                                                    if (view === browser) browser.loadUrl(url)
+                                                }
+                                            }
+                                        }
                                     }
                                 },
                             )
@@ -845,7 +854,7 @@ fun CampusWebAuthDialog(
                                 CCGlassButton(
                                     onClick = {
                                         opened = false
-                                        revealed = !silentRecovery
+                                        revealed = true
                                         view = null
                                         password = ""
                                         credentials = null

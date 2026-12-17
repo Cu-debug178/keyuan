@@ -5,6 +5,7 @@ import cn.edu.haust.campusassistant.core.network.CampusWebSession
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,10 +33,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import cn.edu.haust.campusassistant.core.network.CampusDomainGuard
-import cn.edu.haust.campusassistant.core.network.CampusHttpClient
 
 /**
  * 通用应用内浏览器（N-06：通知原文 / 附件、校园卡页等校内页面）。
@@ -53,13 +52,23 @@ fun CampusInAppWebDialog(
     cookieJar: CampusCookieJar,
     onDismiss: () -> Unit,
 ) {
-    var loading by remember { mutableStateOf(true) }
-    var currentUrl by remember { mutableStateOf(url) }
+    val realm = CampusWebSession.realm(url)
+    val initialUrl = CampusDomainGuard.upgradeOfficialHttp(url) ?: url
+    val allowed = CampusWebSession.allowsResource(initialUrl, true, realm)
+    var loading by remember(url) { mutableStateOf(allowed) }
+    var currentUrl by remember(url) { mutableStateOf(initialUrl) }
+    var browser by remember(url) { mutableStateOf<WebView?>(null) }
+    var hasHistory by remember(url) { mutableStateOf(false) }
+    fun back() {
+        val web = browser
+        if (web?.canGoBack() == true) web.goBack() else onDismiss()
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::back,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        BackHandler(enabled = hasHistory, onBack = ::back)
         Surface(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
@@ -74,6 +83,7 @@ fun CampusInAppWebDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (hasHistory) TextButton(onClick = ::back) { Text("‹ 返回") }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             title.ifBlank { "原文" },
@@ -85,48 +95,64 @@ fun CampusInAppWebDialog(
                     TextButton(onClick = onDismiss) { Text("关闭") }
                 }
                 if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                val realm = CampusWebSession.realm(url)
+                if (!allowed) Text("该网页来源不受信任", modifier = Modifier.padding(16.dp))
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     onRelease = {
                         runCatching {
                             val cookies = CampusWebSession.cookiesFor(it)
-                            cookieJar.importHeader(currentUrl, cookies.getCookie(currentUrl))
+                            CampusWebSession.exportRealm(cookies, cookieJar, realm, currentUrl)
                         }
+                        browser = null
                         CampusWebSession.release(it, realm)
                     },
                     factory = { ctx ->
                         WebView(ctx).apply {
-                            val webCookies = CampusWebSession.prepare(this, realm)
+                            val web = this
+                            browser = web
+                            val webCookies = CampusWebSession.prepare(this, realm, allowLoginCompatibility = true)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
-                            settings.userAgentString = CampusHttpClient.DESKTOP_UA
+                            settings.userAgentString = null
                             webViewClient = object : WebViewClient() {
                                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                                    CampusWebSession.blockedResource(request)
+                                    CampusWebSession.blockedResource(request, realm)
 
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,
                                     request: WebResourceRequest,
                                 ): Boolean {
                                     val target = request.url.toString()
-                                    val parsed = target.toHttpUrlOrNull() ?: return true
-                                    if (!CampusDomainGuard.isAllowedUrl(parsed)) return true
-                                    currentUrl = target
-                                    return false
+                                    if (request.isForMainFrame) {
+                                        val upgraded = CampusDomainGuard.upgradeOfficialHttp(target)
+                                        if (upgraded != null && CampusWebSession.allowsResource(upgraded, true, realm)) {
+                                            view.loadUrl(upgraded)
+                                            return true
+                                        }
+                                    }
+                                    return !CampusWebSession.allowsResource(target, request.isForMainFrame, realm)
+                                }
+
+                                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                    if (CampusWebSession.allowsResource(url, true, realm)) currentUrl = url
+                                    hasHistory = view.canGoBack()
+                                }
+
+                                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                    loading = true
                                 }
 
                                 override fun onPageFinished(view: WebView, url: String) {
                                     loading = false
-                                    currentUrl = url
+                                    hasHistory = view.canGoBack()
                                 }
                             }
-                            CampusWebSession.seed(webCookies, cookieJar, url) {
-                                if (parent != null) loadUrl(url) else post { if (parent != null) loadUrl(url) }
+                            if (allowed) CampusWebSession.seedRealm(webCookies, cookieJar, realm, initialUrl) {
+                                if (browser === web) loadUrl(initialUrl)
                             }
                         }
                     },

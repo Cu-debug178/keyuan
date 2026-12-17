@@ -525,6 +525,13 @@ class AirconElectricityRepository(
         unlink()
     }
 
+    suspend fun clearReadingCache() = refreshes.run("clear-reading") {
+        withContext(Dispatchers.IO) {
+            snapshots.remove(AIRCON_READING_CACHE)
+            _state.value = AirconState(room = _state.value.room)
+        }
+    }
+
     suspend fun refresh() = withContext(Dispatchers.IO) {
         val room = _state.value.room ?: return@withContext
         refreshes.run(room.roomVerify) {

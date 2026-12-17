@@ -10,6 +10,51 @@ import java.io.IOException
 import okhttp3.ResponseBody.Companion.toResponseBody
 
 class CampusHttpClientTest {
+    @Test
+    fun browserAndDownloadUseSeparateDomainRules() {
+        val school = CampusWebSession.Realm.SCHOOL
+        val chaoxing = CampusWebSession.Realm.CHAOXING
+        val cdn = "https://files.cldisk.com/video.pdf"
+        assertTrue(CampusWebSession.allowsResource("https://i-haust-edu-cn-s.haust.edu.cn/main.html#/Index", true, school))
+        assertFalse(CampusWebSession.allowsResource("https://passport2.chaoxing.com/login", true, school))
+        assertFalse(CampusWebSession.allowsResource("https://cas.haust.edu.cn/cas/login", false, chaoxing))
+        assertFalse(CampusWebSession.allowsResource("https://charge.qianze.top/api/v1/events", false, school))
+        assertFalse(CampusWebSession.allowsResource("http://fonts.example.org/font.woff2", false, school))
+        assertTrue(CampusWebSession.allowsResource("https://fonts.example.org/font.woff2", false, school))
+        assertFalse(CampusWebSession.allowsResource(cdn, true, chaoxing))
+        assertTrue(CampusDomainGuard.isAllowedChaoxingDownloadUrl(cdn.toHttpUrl()))
+        assertFalse(CampusDomainGuard.isAllowedChaoxingDownloadUrl("https://cldisk.com.bad.example/file".toHttpUrl()))
+        assertEquals("https://cas.haust.edu.cn/cas/login", CampusDomainGuard.upgradeOfficialHttp("http://cas.haust.edu.cn/cas/login"))
+        assertEquals(null, CampusDomainGuard.upgradeOfficialHttp("http://charge.qianze.top/x"))
+    }
+
+    @Test
+    fun redirectDoesNotReuseAnOldCallerCookieOnTheSameOrigin() {
+        val requests = mutableListOf<okhttp3.Request>()
+        val jar = CampusCookieJar()
+        val campus = CampusHttpClient(jar, okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request
+            if (requests.size == 1) jar.importHeader("https://cas.haust.edu.cn/cas/login", "sid=new")
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if (requests.size == 1) 302 else 200).message("OK")
+                .header("Location", "/cas/home").body("ok".toResponseBody()).build()
+        }, {})
+        campus.get("https://cas.haust.edu.cn/cas/login", mapOf("Cookie" to "sid=old"))
+        assertEquals("sid=old", requests.first().header("Cookie"))
+        assertEquals(null, requests.last().header("Cookie"))
+        assertEquals("sid=new", jar.cookieHeaderFor("https://cas.haust.edu.cn/cas/home"))
+    }
+
+    @Test
+    fun eamsIdentityAndDormFallbackRejectUnrelatedOperations() {
+        val identity = CampusHiddenBrowser.decodeSchoolHomeInfo("""{"name":"王同学","week":16,"account":"2026000011"}""")
+        assertEquals(SchoolHomeInfo("王同学", 16, "2026000011"), identity)
+        assertEquals(SchoolHomeInfo(), CampusHiddenBrowser.decodeSchoolHomeInfo("""{"week":999,"account":"x"}"""))
+        assertTrue(CampusHiddenBrowser.isCwpayRead("https://cwpay.haust.edu.cn/xysf/api/Token/Csrf"))
+        assertFalse(CampusHiddenBrowser.isCwpayRead("https://cwpay.haust.edu.cn/xysf/api/pay"))
+        assertFalse(CampusHiddenBrowser.isCwpayRead("https://cwpay.haust.edu.cn.evil.example/xysf/api/Token/Csrf"))
+    }
 
     @Test
     fun domainGuardAllowsOfficialSchoolAndChaoxingOnly() {

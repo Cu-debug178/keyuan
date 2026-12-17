@@ -376,7 +376,7 @@ fun MineScreen(
 
     val userPrefs = prefs
     val loggedIn = studyState.courses.courses.isNotEmpty()
-    val studentName = ""
+    val studentName = studyState.courses.studentName
     val accountValue = if (loggedIn) listOf("已登录", studentName).filter { it.isNotBlank() }.joinToString(" · ") else "未登录"
     val currentWeek = remember(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday) {
         BellSchedule.computeCurrentWeek(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday, LocalDate.now())

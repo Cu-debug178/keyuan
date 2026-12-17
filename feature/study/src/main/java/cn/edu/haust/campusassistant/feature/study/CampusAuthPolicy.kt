@@ -1,5 +1,9 @@
 package cn.edu.haust.campusassistant.feature.study
 
+import cn.edu.haust.campusassistant.core.network.CampusDomainGuard
+import cn.edu.haust.campusassistant.core.network.CampusHiddenBrowser
+import cn.edu.haust.campusassistant.core.network.CampusLoginPage
+import cn.edu.haust.campusassistant.core.network.CampusRelogin
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -18,6 +22,9 @@ internal enum class AuthProblem(val userMessage: String, val stopRecovery: Boole
 }
 
 internal object CampusAuthPolicy {
+    const val INFO_JS = CampusHiddenBrowser.INFO_JS
+    fun upgradeCampusHttp(url: String): String? = CampusDomainGuard.upgradeOfficialHttp(url)
+
     private val casHosts = setOf("cas.haust.edu.cn", "cas-haust-edu-cn-s.haust.edu.cn")
     private val schoolTransit = casHosts + setOf("vpn.haust.edu.cn", "webvpn.haust.edu.cn")
     private val authPath = Regex("/(?:login|verify|captcha|auth)(?:[/._]|$)", RegexOption.IGNORE_CASE)
@@ -186,6 +193,7 @@ internal object CampusAuthPolicy {
 
     fun requestSmsCodeScript(phone: String) = """
         ((phone) => {
+          if (location.origin !== 'https://passport2.chaoxing.com' || location.pathname !== '/login') return 'missing';
           const visible = el => !!el && el.getClientRects().length > 0 && !el.disabled && !el.readOnly;
           const inputs = [...document.querySelectorAll('input')].filter(visible);
           const phoneEl = inputs.find(i => /phone|mobile|tel|username|uname|account/i.test([i.name,i.id,i.placeholder].join(' ')) ||
@@ -205,6 +213,7 @@ internal object CampusAuthPolicy {
 
     fun submitSmsCodeScript(phone: String, code: String) = """
         ((phone, code) => {
+          if (location.origin !== 'https://passport2.chaoxing.com' || location.pathname !== '/login') return 'missing';
           const visible = el => !!el && el.getClientRects().length > 0 && !el.disabled && !el.readOnly;
           const inputs = [...document.querySelectorAll('input')].filter(visible);
           const phoneEl = inputs.find(i => /phone|mobile|tel|username|uname|account/i.test([i.name,i.id,i.placeholder].join(' ')));
@@ -219,7 +228,8 @@ internal object CampusAuthPolicy {
           codeEl.dispatchEvent(new Event('input',{bubbles:true}));
           codeEl.dispatchEvent(new Event('change',{bubbles:true}));
           const submit = [...document.querySelectorAll('#loginBtn,#loginButton,button[type=submit],input[type=submit],button.login-btn')].find(visible) ||
-            [...document.querySelectorAll('button')].find(e => visible(e) && /^(登录|立即登录|验证并登录)$/.test((e.innerText || '').trim()));
+            [...document.querySelectorAll('button,input[type=button],input[name=button],.el-button,a,[role=button]')]
+              .find(e => visible(e) && /^(登录|立即登录|验证并登录)$/.test((e.innerText || e.value || '').trim()));
           if (!submit) return 'missing';
           submit.click();
           return 'submitted';
@@ -228,6 +238,10 @@ internal object CampusAuthPolicy {
 
     fun submitCaptchaScript(answer: String) = """
         ((answer) => {
+          const cas = ['https://cas.haust.edu.cn','https://cas-haust-edu-cn-s.haust.edu.cn'].includes(location.origin) &&
+            location.pathname.replace(/\/+$/, '') === '/cas/login';
+          const cx = location.origin === 'https://passport2.chaoxing.com' && location.pathname === '/login';
+          if (!cas && !cx) return 'missing';
           const visible = el => !!el && el.getClientRects().length > 0 && !el.disabled && !el.readOnly;
           const inputs = [...document.querySelectorAll('input')].filter(visible);
           const capEl = inputs.find(i => /captcha|validatecode|verifycode|验证码/i.test([i.name,i.id,i.placeholder].join(' ')));
@@ -237,7 +251,8 @@ internal object CampusAuthPolicy {
           capEl.dispatchEvent(new Event('change',{bubbles:true}));
           const form = capEl.form;
           const submit = [...(form || document).querySelectorAll('#loginBtn,#loginButton,button[type=submit],input[type=submit],button.login-btn')].find(visible) ||
-            [...document.querySelectorAll('button')].find(e => visible(e) && /^(登录|确认|提交|确定|统一身份认证登录|立即登录)$/.test((e.innerText || '').trim()));
+            [...document.querySelectorAll('button,input[type=button],input[name=button],.el-button,a,[role=button]')]
+              .find(e => visible(e) && /^(登录|确认|提交|确定|统一身份认证登录|立即登录)$/.test((e.innerText || e.value || '').trim()));
           if (!submit) return 'missing';
           submit.click();
           return 'submitted';
@@ -254,4 +269,37 @@ internal object CampusAuthPolicy {
             java.util.Base64.getDecoder().decode(dataUrl.substring(comma + 1))
         }.getOrNull()
     }
+}
+
+/** Use the established official form selectors for remembered-password recovery. */
+fun campusReloginPage(target: CampusAuthTarget): CampusLoginPage {
+    require(target == CampusAuthTarget.EAMS || target == CampusAuthTarget.CHAOXING)
+    val chaoxing = target == CampusAuthTarget.CHAOXING
+    return CampusLoginPage(
+        start = target.startUrl,
+        signedIn = { url, state, cookie ->
+            val hasPassword = (state["password"] as? JsonPrimitive)?.booleanOrNull == true
+            if (chaoxing) {
+                !hasPassword && CampusAuthPolicy.chaoxingHome(url) &&
+                    Regex("(?:^|;\\s*)(?:_uid|UID|uf|vc3)=").containsMatchIn(cookie)
+            } else {
+                !hasPassword && CampusAuthPolicy.schoolHome(url) &&
+                    (state["school"] as? JsonPrimitive)?.booleanOrNull == true
+            }
+        },
+        passwordHost = { CampusAuthPolicy.passwordHost(it, chaoxing) },
+        passwordScript = CampusAuthPolicy::passwordScript,
+        inspect = CampusAuthPolicy.inspectPage,
+        canEnterPortal = { !chaoxing && CampusAuthPolicy.isEamsLanding(it) },
+        openPortal = CampusAuthPolicy.landingClickScript,
+        rejection = { text ->
+            when (CampusAuthPolicy.problem(text)) {
+                AuthProblem.CAPTCHA -> CampusRelogin.CHALLENGE
+                AuthProblem.LOCKED, AuthProblem.PASSWORD, AuthProblem.RATE, AuthProblem.SMS ->
+                    CampusRelogin.CREDENTIALS_REJECTED
+                AuthProblem.TIMEOUT, AuthProblem.NETWORK -> CampusRelogin.UNAVAILABLE
+                null -> null
+            }
+        },
+    )
 }

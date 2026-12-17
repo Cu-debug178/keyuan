@@ -217,12 +217,12 @@ class CasTokenAuth(
         }
     }
 
-    suspend fun clearCache() {
+    suspend fun clearCache() = tokenLock.withLock {
         vault.write(Vault.KEY_AIRCON_JWT, null)
         vault.write(Vault.KEY_AIRCON_FAIL_AT, null)
     }
 
-    suspend fun clearFailCooldown() {
+    suspend fun clearFailCooldown() = tokenLock.withLock {
         vault.write(Vault.KEY_AIRCON_FAIL_AT, null)
     }
 

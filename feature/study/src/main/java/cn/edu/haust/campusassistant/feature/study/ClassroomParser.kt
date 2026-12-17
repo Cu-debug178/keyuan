@@ -43,6 +43,16 @@ data class UnwrappedPayload(
  * 与 `harmony/ref-kexiaomiao/apps/web/src/android/lib/classrooms.ts` 完全对齐。
  */
 object ClassroomParser {
+    internal fun campusFor(requested: String, available: List<String>): String {
+        val name = requested.trim()
+        if (name.isEmpty()) return available.firstOrNull { it.contains("开元") } ?: available.firstOrNull().orEmpty()
+        val short = name.removeSuffix("校区").trim()
+        return available.firstOrNull { it == name }
+            ?: available.firstOrNull { it.trim().removeSuffix("校区").trim() == short }
+            ?: available.firstOrNull { short.isNotEmpty() && it.contains(short) }
+            ?: ""
+    }
+
     const val ORIGIN = "https://idle-classroom.haust.edu.cn"
     const val H5_URL = "$ORIGIN/h5/"
 

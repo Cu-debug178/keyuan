@@ -1,0 +1,34 @@
+package cn.edu.haust.campusassistant.feature.study
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class EamsSessionParityTest {
+    @Test fun semesterIsTakenFromTheLatestCookieOrOfficialInput() {
+        val html = """<input name="semester.id" value="32"><input name="ids" value="1234">"""
+        assertEquals(EamsPageInfo("1234", "32"), EamsParser.extractPageInfo(html))
+        assertEquals(EamsPageInfo("1234", "35"), EamsParser.extractPageInfo(html, "semester.id=30", "JSESSIONID=opaque, semester.id=35; Secure"))
+    }
+
+    @Test fun laboratoryRowsKeepCarriedColumnsAfterAHeadingBanner() {
+        val html = """
+            <table>
+              <tr><th colspan="3">实验安排</th></tr>
+              <tr><th>实验项目</th><th>实验地点</th><th>周次</th></tr>
+              <tr><td rowspan="2">数字电路</td><td>实验楼101</td><td>8</td></tr>
+              <tr><td>实验楼102</td><td>9</td></tr>
+            </table>
+        """.trimIndent()
+        val labs = EamsParser.parseCourseTableHtml(html).labs
+        assertEquals(listOf("数字电路", "数字电路"), labs.map { it["实验项目"] })
+        assertEquals(listOf("实验楼101", "实验楼102"), labs.map { it["实验地点"] })
+        assertEquals(listOf("8", "9"), labs.map { it["周次"] })
+    }
+
+    @Test fun campusShortNameSelectsTheRequestedCampus() {
+        val campuses = listOf("开元校区", "西苑校区")
+        assertEquals("西苑校区", ClassroomParser.campusFor("西苑", campuses))
+        assertEquals("开元校区", ClassroomParser.campusFor("", campuses))
+        assertEquals("", ClassroomParser.campusFor("未知", campuses))
+    }
+}

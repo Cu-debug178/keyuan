@@ -74,6 +74,9 @@ import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.feature.notices.CardScreen
 import cn.edu.haust.campusassistant.feature.notices.NoticesScreen
 import cn.edu.haust.campusassistant.feature.study.CampusAuthTarget
+import cn.edu.haust.campusassistant.core.network.CampusRelogin
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import cn.edu.haust.campusassistant.feature.study.CampusWebAuthDialog
 import cn.edu.haust.campusassistant.feature.study.StudyScreen
 import cn.edu.haust.campusassistant.feature.study.StudyTab
@@ -199,7 +202,6 @@ fun CampusChargeApp() {
     /** C4：教室行点「定位」后要在首页地图选中并飞到该楼栋（`App.tsx:2611-2617` 的 mapFocusRoom）。 */
     var mapFocusRoom by remember { mutableStateOf<String?>(null) }
     var globalAuthTarget by remember { mutableStateOf<CampusAuthTarget?>(null) }
-    var silentCampusRecovery by remember { mutableStateOf(false) }
     var chargerOpenKey by remember { mutableStateOf<String?>(null) }
     /** N-09：首页单条通知点击后要在通知页直开的 key（`NoticeItem.key`）。 */
     var noticeOpenKey by remember { mutableStateOf<String?>(null) }
@@ -397,6 +399,7 @@ fun CampusChargeApp() {
         studyState.chaoxingAuthRequired,
         chaoxingReloginBlock,
         userPrefs.demoMode,
+        globalAuthTarget,
     ) {
         if (!isForeground || !networkAvailable || !onboardingInitialized || onboardingOpen || globalAuthTarget != null || userPrefs.demoMode) return@LaunchedEffect
         val account = cn.edu.haust.campusassistant.core.datastore.CampusAccount.SCHOOL
@@ -411,9 +414,25 @@ fun CampusChargeApp() {
                 application.campusLogin.canRecover(chaoxing) -> CampusAuthTarget.CHAOXING
             else -> null
         }
-        if (target != null && globalAuthTarget == null) {
-            silentCampusRecovery = true
-            globalAuthTarget = target
+        if (target != null && application.recoverCampus(target) == CampusRelogin.SUCCESS) {
+            scope.launch {
+                when (target) {
+                    CampusAuthTarget.EAMS -> {
+                        application.resetElectricitySession()
+                        powerLoginEpoch += 1
+                        launch { studyRepo.refreshEams() }
+                        launch {
+                            warmUpSchoolPortal(application)
+                            launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
+                            launch { cardRepo.refresh() }
+                        }
+                        launch { dormPower.refresh() }
+                        launch { aircon.refresh() }
+                    }
+                    CampusAuthTarget.CHAOXING -> studyRepo.refreshChaoxing()
+                    else -> Unit
+                }
+            }
         }
     }
 
@@ -1176,24 +1195,27 @@ fun CampusChargeApp() {
             target = target,
             cookieJar = application.campusCookies,
             memory = application.campusLogin,
-            silentRecovery = silentCampusRecovery,
-            silentRecoveryBlocked = target == CampusAuthTarget.CHAOXING && chaoxingReloginBlock != null,
+            readSchoolAccount = application::readSchoolSessionAccount,
+            onSchoolSessionReady = application::acceptSchoolSession,
             initialChaoxingAccount = userPrefs.chaoxingLastAccount,
             onRememberChaoxingAccount = { acct -> scope.launch { prefs.setChaoxingLastAccount(acct) } },
-            onDismiss = { globalAuthTarget = null; silentCampusRecovery = false },
+            onDismiss = { globalAuthTarget = null },
             onAuthenticated = { classroomToken ->
                 globalAuthTarget = null
-                silentCampusRecovery = false
                 scope.launch {
                     if (userPrefs.demoMode && target in setOf(CampusAuthTarget.EAMS, CampusAuthTarget.CHAOXING)) {
                         prefs.setDemoMode(false)
                     }
                     when (target) {
                         CampusAuthTarget.EAMS -> {
+                            application.resetElectricitySession()
                             powerLoginEpoch += 1
-                            launch { studyRepo.refreshEams() }
-                            launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
-                            launch { cardRepo.refresh() }
+                            launch { studyRepo.refreshEams(bypassCooldown = true) }
+                            launch {
+                                warmUpSchoolPortal(application)
+                                launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
+                                launch { cardRepo.refresh() }
+                            }
                             launch { dormPower.refresh() }
                             launch { aircon.refresh() }
                         }
@@ -1201,7 +1223,7 @@ fun CampusChargeApp() {
                             if (!classroomToken.isNullOrBlank()) studyRepo.saveClassroomToken(classroomToken)
                             studyRepo.loadClassroomMeta()
                         }
-                        CampusAuthTarget.CHAOXING -> studyRepo.refreshChaoxing()
+                        CampusAuthTarget.CHAOXING -> studyRepo.refreshChaoxing(bypassCooldown = true)
                         CampusAuthTarget.DORM_POWER -> {
                             dormPower.sessionChanged()
                             aircon.clearSession()
@@ -1226,6 +1248,16 @@ fun CampusChargeApp() {
             } // end else (MainShell)
         } // end when
     } // end CompositionLocalProvider
+}
+
+private suspend fun warmUpSchoolPortal(app: cn.edu.haust.campusassistant.Campus) {
+    try {
+        withTimeoutOrNull(4_500L) { app.campusBrowser.warmupNoticePortal() }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // Notices and campus card can still try their own signed-in request.
+    }
 }
 
 /** 本机是否已有真实用户偏好/缓存（冷启动判断进入「回看模式」用，`snapshot.ts:62-83` 同义）。 */

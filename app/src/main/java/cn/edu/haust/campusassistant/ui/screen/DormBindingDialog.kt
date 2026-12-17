@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -79,7 +80,9 @@ internal fun AirconBindingDialog(
             current.room?.takeIf { it.roomVerify.isNotBlank() }?.let { RoomOption(it.roomVerify, it.roomName) },
         )
     }
-    var revision by remember { mutableIntStateOf(0) }
+    var buildingRev by remember { mutableIntStateOf(0) }
+    var levelRev by remember { mutableIntStateOf(0) }
+    var roomRev by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     var saveIssue by remember { mutableStateOf("") }
 
@@ -88,21 +91,29 @@ internal fun AirconBindingDialog(
         catch (cancelled: CancellationException) { throw cancelled }
         catch (e: Exception) { BindingOptions(busy = false, auth = e is AirconAuthRequired, error = e.message) }
 
-    val buildings by produceState(BindingOptions(), revision, loginEpoch) { value = fetch("buildings") }
+    val buildings by key(buildingRev, loginEpoch) {
+        produceState(BindingOptions()) { value = fetch("buildings") }
+    }
     val selectedBuilding = buildings.items.firstOrNull { it.id == building?.id }
-    val levels by produceState(BindingOptions(), Triple(revision, loginEpoch, selectedBuilding?.id)) {
-        val b = selectedBuilding
-        value = if (b == null) BindingOptions(busy = false) else fetch("levels", bId = b.id)
+    val levels by key(levelRev, loginEpoch, selectedBuilding?.id) {
+        produceState(BindingOptions()) {
+            val b = selectedBuilding
+            value = if (b == null) BindingOptions(busy = false) else fetch("levels", bId = b.id)
+        }
     }
     val selectedLevel = levels.items.firstOrNull { it.id == level?.id }
         ?: levels.items.singleOrNull()
-    val rooms by produceState(BindingOptions(), listOf(revision, loginEpoch, selectedBuilding?.id, selectedLevel?.id)) {
-        val b = selectedBuilding
-        val l = selectedLevel
-        value = if (b == null || l == null) BindingOptions(busy = false) else fetch("rooms", bId = b.id, lId = l.id)
+    val rooms by key(roomRev, loginEpoch, selectedBuilding?.id, selectedLevel?.id) {
+        produceState(BindingOptions()) {
+            val b = selectedBuilding
+            val l = selectedLevel
+            value = if (b == null || l == null) BindingOptions(busy = false) else fetch("rooms", bId = b.id, lId = l.id)
+        }
     }
     val selectedRoom = rooms.items.firstOrNull { it.id == room?.id }
-    val problem = listOf(buildings, levels, rooms).firstOrNull { it.error != null }
+    val stages = listOf(buildings, levels, rooms)
+    val failedStage = stages.indexOfFirst { it.error != null }
+    val problem = stages.getOrNull(failedStage)
     val auth = problem?.auth == true || current.authNeeded
 
     CCModal(
@@ -142,9 +153,16 @@ internal fun AirconBindingDialog(
                     text = "登录教务并保存密码",
                     block = true,
                 )
-            } else if (problem != null) {
+            }
+            if (problem != null) {
                 CCGlassButton(
-                    onClick = { revision++ },
+                    onClick = {
+                        when (failedStage) {
+                            0 -> buildingRev++
+                            1 -> levelRev++
+                            2 -> roomRev++
+                        }
+                    },
                     variant = CCGlassVariant.Secondary,
                     size = CCGlassSize.Sm,
                     text = "重新加载",
@@ -298,26 +316,48 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
     var area by remember { mutableStateOf(current.room?.area) }
     var building by remember { mutableStateOf(current.room?.building) }
     var room by remember { mutableStateOf(current.room?.room) }
-    var revision by remember { mutableIntStateOf(0) }
+    var areaRev by remember { mutableIntStateOf(0) }
+    var buildingRev by remember { mutableIntStateOf(0) }
+    var roomRev by remember { mutableIntStateOf(0) }
+    var handledAreaRev by remember { mutableIntStateOf(0) }
+    var handledBuildingRev by remember { mutableIntStateOf(0) }
+    var handledRoomRev by remember { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     var saveIssue by remember { mutableStateOf("") }
-    suspend fun fetch(key: String, a: String = "-1", b: String = "-1"): BindingOptions =
-        try { BindingOptions(repository.list(key, a, b, force = revision > 0), busy = false) }
+    suspend fun fetch(key: String, a: String = "-1", b: String = "-1", force: Boolean): BindingOptions =
+        try { BindingOptions(repository.list(key, a, b, force = force), busy = false) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (e: Exception) { BindingOptions(busy = false, auth = e is PowerLoginRequired, error = e.message) }
 
-    val areas by produceState(BindingOptions(), revision, loginEpoch) { value = fetch("area") }
-    val buildings by produceState(BindingOptions(), Triple(revision, loginEpoch, area?.id)) {
-        val selected = area
-        value = if (selected == null) BindingOptions(busy = false) else fetch("build", selected.id)
+    val areas by key(areaRev, loginEpoch) {
+        produceState(BindingOptions()) {
+            val force = areaRev != handledAreaRev
+            handledAreaRev = areaRev
+            value = fetch("area", force = force)
+        }
     }
-    val rooms by produceState(BindingOptions(), listOf(revision, loginEpoch, area?.id, building?.id)) {
-        val selectedArea = area
-        val selectedBuilding = building
-        value = if (selectedArea == null || selectedBuilding == null) BindingOptions(busy = false)
-            else fetch("room", selectedArea.id, selectedBuilding.id)
+    val selectedArea = areas.items.firstOrNull { it.id == area?.id }
+    val buildings by key(buildingRev, loginEpoch, selectedArea?.id) {
+        produceState(BindingOptions()) {
+            val force = buildingRev != handledBuildingRev
+            handledBuildingRev = buildingRev
+            value = if (selectedArea == null) BindingOptions(busy = false)
+                else fetch("build", selectedArea.id, force = force)
+        }
     }
-    val problem = listOf(areas, buildings, rooms).firstOrNull { it.error != null }
+    val selectedBuilding = buildings.items.firstOrNull { it.id == building?.id }
+    val rooms by key(roomRev, loginEpoch, selectedArea?.id, selectedBuilding?.id) {
+        produceState(BindingOptions()) {
+            val force = roomRev != handledRoomRev
+            handledRoomRev = roomRev
+            value = if (selectedArea == null || selectedBuilding == null) BindingOptions(busy = false)
+                else fetch("room", selectedArea.id, selectedBuilding.id, force)
+        }
+    }
+    val selectedRoom = rooms.items.firstOrNull { it.id == room?.id }
+    val stages = listOf(areas, buildings, rooms)
+    val failedStage = stages.indexOfFirst { it.error != null }
+    val problem = stages.getOrNull(failedStage)
     val auth = problem?.auth == true || current.authNeeded
 
     CCModal(
@@ -331,9 +371,9 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            RoomPicker("校区／园区", areas, area) { area = it; building = null; room = null }
-            RoomPicker("楼栋", buildings, building) { building = it; room = null }
-            RoomPicker("房间", rooms, room) { room = it }
+            RoomPicker("校区／园区", areas, selectedArea) { area = it; building = null; room = null }
+            RoomPicker("楼栋", buildings, selectedBuilding) { building = it; room = null }
+            RoomPicker("房间", rooms, selectedRoom) { room = it }
             problem?.error?.let {
                 Text(it, color = CCColor.HueRose, fontSize = 12.5.sp)
             }
@@ -345,9 +385,16 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
                     text = "登录统一支付平台",
                     block = true,
                 )
-            } else if (problem != null) {
+            }
+            if (problem != null) {
                 CCGlassButton(
-                    onClick = { revision++ },
+                    onClick = {
+                        when (failedStage) {
+                            0 -> areaRev++
+                            1 -> buildingRev++
+                            2 -> roomRev++
+                        }
+                    },
                     variant = CCGlassVariant.Secondary,
                     size = CCGlassSize.Sm,
                     text = "重试加载",
@@ -402,7 +449,11 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
                 )
                 CCGlassButton(
                     onClick = {
-                        val selected = PowerRoom(area ?: return@CCGlassButton, building ?: return@CCGlassButton, room ?: return@CCGlassButton)
+                        val selected = PowerRoom(
+                            selectedArea ?: return@CCGlassButton,
+                            selectedBuilding ?: return@CCGlassButton,
+                            selectedRoom ?: return@CCGlassButton,
+                        )
                         scope.launch {
                             saving = true
                             try {
@@ -419,7 +470,8 @@ fun DormBindingDialog(repository: DormPowerRepository, loginEpoch: Int, onLogin:
                     size = CCGlassSize.Md,
                     text = if (saving) "保存中…" else "保存绑定",
                     pending = saving,
-                    enabled = !saving && area != null && building != null && room != null,
+                    enabled = !saving && stages.none { it.busy } &&
+                        selectedArea != null && selectedBuilding != null && selectedRoom != null,
                     modifier = Modifier.weight(1.4f),
                 )
             }

@@ -2,6 +2,7 @@ package cn.edu.haust.campusassistant
 
 import android.app.Application
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import cn.edu.haust.campusassistant.core.capability.AndroidPlatformProbe
 import cn.edu.haust.campusassistant.core.capability.DeviceCapabilityManager
 import cn.edu.haust.campusassistant.core.capability.HapticPlayer
@@ -20,9 +22,14 @@ import cn.edu.haust.campusassistant.core.common.ChargeTrack as Track
 import cn.edu.haust.campusassistant.core.database.openNoticeStore
 import cn.edu.haust.campusassistant.core.database.openSnapshots
 import cn.edu.haust.campusassistant.core.datastore.AppPrefs
+import cn.edu.haust.campusassistant.core.datastore.CampusAccount
 import cn.edu.haust.campusassistant.core.datastore.Vault
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import cn.edu.haust.campusassistant.core.network.CampusHttpClient
+import cn.edu.haust.campusassistant.core.network.CampusHiddenBrowser
+import cn.edu.haust.campusassistant.core.network.CampusRelogin
+import cn.edu.haust.campusassistant.core.network.CampusWebSession
+import cn.edu.haust.campusassistant.core.network.SchoolHomeInfo
 import cn.edu.haust.campusassistant.core.network.ChargeApiError
 import cn.edu.haust.campusassistant.core.network.ChargeBackend
 import cn.edu.haust.campusassistant.core.network.AppEventName
@@ -33,7 +40,10 @@ import cn.edu.haust.campusassistant.core.network.StatisticsGate
 import cn.edu.haust.campusassistant.core.network.UmamiDauTransport
 import cn.edu.haust.campusassistant.feature.notices.CardRepository
 import cn.edu.haust.campusassistant.feature.notices.NoticeRepository
+import cn.edu.haust.campusassistant.feature.notices.NoticeParser
+import cn.edu.haust.campusassistant.feature.study.CampusAuthTarget
 import cn.edu.haust.campusassistant.feature.study.StudyRepository
+import cn.edu.haust.campusassistant.feature.study.campusReloginPage
 import kotlinx.serialization.json.JsonObject
 
 class Campus : Application() {
@@ -200,20 +210,38 @@ class Campus : Application() {
     /** 旧接口兼容字段（部分旧页面仍引用 `app.api` 的只读能力，新代码一律走 `chargeBackend`）。 */
     val reminders by lazy { Reminders(this) }
     val charge by lazy { Charging(this) }
-    val study by lazy { StudyRepository(campusHttp, db, vault, prefs) }
+    internal val campusBrowser by lazy { CampusHiddenBrowser(this, campusCookies) }
+    val study by lazy {
+        StudyRepository(
+            campusHttp, db, vault, prefs,
+            loadEamsInBrowser = campusBrowser::fetchEamsTableHtml,
+            readSchoolHome = campusBrowser::readSchoolHomeInfo,
+            renewClassroomToken = { (casTokenAuth.fetchIdToken() as? CasTokenResult.Success)?.token },
+        )
+    }
     val notices by lazy {
         NoticeRepository(campusHttp, noticeStore).apply {
             webviewBodyLoader = { url, title ->
-                loadNoticeBodyWithWebView(this@Campus, campusCookies, url, title)
+                campusBrowser.loadNoticeHtml(url)?.let { page ->
+                    withContext(Dispatchers.Default) {
+                        NoticeParser.parseNoticeBodyHtml(page.html, page.url, expectedTitle = title)
+                    }
+                }
             }
         }
     }
 
     /** N-02：校园卡余额（i 科大首页卡片，只读，不发起任何支付）。 */
-    val card by lazy { CardRepository(campusHttp, db) }
+    val card by lazy { CardRepository(campusHttp, db, webFetcher = campusBrowser::fetchCardBalance) }
     val casTokenAuth by lazy { CasTokenAuth(vault, campusLogin) }
     val aircon by lazy { AirconElectricityRepository(casTokenAuth, vault, db) }
-    val dormPower by lazy { DormPowerRepository(campusHttp, vault, db, casTokenAuth) }
+    val dormPower by lazy {
+        DormPowerRepository(
+            campusHttp, vault, db, casTokenAuth,
+            browserSession = campusBrowser::ensureCwpaySession,
+            browserPost = campusBrowser::cwpayPost,
+        )
+    }
     internal val homeRefresh by lazy { HomeRefresh(this) }
     /** v0.3.5 河科汇资料库仓库（独立 OkHttp，不带校园 / 充电凭据；缓存落 Room Snapshots）。 */
     val hekehui: cn.edu.haust.campusassistant.feature.hekehui.HekehuiRepository by lazy {
@@ -242,6 +270,57 @@ class Campus : Application() {
     }
 
     val campusHttp by lazy { CampusHttpClient(campusCookies) }
+
+    private val schoolLoginLock = kotlinx.coroutines.sync.Mutex()
+
+    internal suspend fun readSchoolSessionAccount() =
+        vault.read(Vault.KEY_SCHOOL_SESSION_ACCOUNT) ?: campusLogin.load(CampusAccount.SCHOOL)?.account
+
+    internal suspend fun acceptSchoolSession(incoming: CampusCookieJar, info: SchoolHomeInfo) = schoolLoginLock.withLock {
+        val previous = readSchoolSessionAccount()
+        val different = previous != null && info.account.isNotBlank() && info.account != previous
+        if (different) {
+            campusBrowser.invalidateSchoolSession()
+            study.clearSchoolAccountData()
+            card.clearCache()
+            dormPower.clearReadingCache()
+            aircon.clearReadingCache()
+            homeRefresh.clearCache()
+            campusLogin.erase(CampusAccount.SCHOOL)
+            CampusWebSession.clear(CampusWebSession.Realm.SCHOOL)
+            campusCookies.clearHostSuffix("haust.edu.cn")
+        }
+        campusCookies.mergeRealmFrom(incoming, CampusWebSession.Realm.SCHOOL.hosts)
+        if (info.account.isNotBlank()) vault.write(Vault.KEY_SCHOOL_SESSION_ACCOUNT, info.account)
+        study.updateSchoolIdentity(info)
+    }
+
+    internal suspend fun resetElectricitySession() {
+        casTokenAuth.clearFailCooldown()
+        aircon.clearSession()
+        dormPower.sessionChanged(refreshReading = false)
+    }
+
+    internal suspend fun recoverCampus(target: CampusAuthTarget): CampusRelogin = schoolLoginLock.withLock {
+        val realm = if (target == CampusAuthTarget.CHAOXING) CampusAccount.CHAOXING else CampusAccount.SCHOOL
+        if (realm == CampusAccount.CHAOXING && study.silentReloginBlock() != null) return@withLock CampusRelogin.UNAVAILABLE
+        val credentials = campusLogin.reserveRecovery(realm) ?: return@withLock CampusRelogin.UNAVAILABLE
+        val page = campusReloginPage(target)
+        val result = try {
+            if (realm == CampusAccount.SCHOOL) campusBrowser.silentReloginSchool(credentials.account, credentials.password, page)
+            else campusBrowser.silentReloginChaoxing(credentials.account, credentials.password, page)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            CampusRelogin.UNAVAILABLE
+        }
+        when (result) {
+            CampusRelogin.SUCCESS -> campusLogin.confirmed(realm, null, true)
+            CampusRelogin.CHALLENGE, CampusRelogin.CREDENTIALS_REJECTED -> campusLogin.blockRecovery(realm)
+            CampusRelogin.UNAVAILABLE -> Unit
+        }
+        result
+    }
 
     /** 应用启动初始化通知渠道。统计等隐私偏好加载后再决定。 */
     fun onAppCreated() {

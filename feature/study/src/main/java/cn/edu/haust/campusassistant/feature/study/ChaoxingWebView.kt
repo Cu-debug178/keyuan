@@ -14,6 +14,7 @@ import android.webkit.URLUtil
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -29,6 +30,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,11 +42,20 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import cn.edu.haust.campusassistant.core.capability.CampusMedia
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import cn.edu.haust.campusassistant.core.datastore.ChaoxingDownloadRecord
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import cn.edu.haust.campusassistant.core.network.CampusDomainGuard
-import cn.edu.haust.campusassistant.core.network.CampusHttpClient
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 /**
  * D3：应用内学习通 WebView（对应参考端 `browser.open({url,title,downloadSubDir})`
@@ -67,10 +79,21 @@ fun ChaoxingWebViewDialog(
     onDownloadSaved: (ChaoxingDownloadRecord) -> Unit,
 ) {
     val context = LocalContext.current
-    var loading by remember { mutableStateOf(true) }
-    var currentUrl by remember { mutableStateOf(url) }
+    val scope = rememberCoroutineScope()
+    val latestOnDownloadSaved by rememberUpdatedState(onDownloadSaved)
+    val realm = CampusWebSession.Realm.CHAOXING
+    val initialUrl = upgradeChaoxingHttp(url) ?: url
+    val allowed = CampusWebSession.allowsResource(initialUrl, true, realm)
+    var loading by remember(url) { mutableStateOf(allowed) }
+    var currentUrl by remember(url) { mutableStateOf(initialUrl) }
+    var browser by remember(url) { mutableStateOf<WebView?>(null) }
+    var hasHistory by remember(url) { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
 
+    fun back() {
+        val web = browser
+        if (web?.canGoBack() == true) web.goBack() else onDismiss()
+    }
     // 记录本次会话发出的下载：downloadId → (fileName, subDir)
     val pending = remember { mutableMapOf<Long, Pair<String, String>>() }
     val receiver = remember {
@@ -78,10 +101,10 @@ fun ChaoxingWebViewDialog(
             override fun onReceive(ctx: Context, intent: Intent) {
                 if (intent.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
                 val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-                val meta = pending.remove(id) ?: return
+                val meta = pending[id] ?: return
                 val manager = ctx.getSystemService(DownloadManager::class.java) ?: return
                 val query = DownloadManager.Query().setFilterById(id)
-                var status = DownloadManager.STATUS_SUCCESSFUL
+                var status = DownloadManager.STATUS_PENDING
                 var fileName = meta.first
                 var size = 0L
                 var mime = ""
@@ -96,12 +119,14 @@ fun ChaoxingWebViewDialog(
                         }
                     }
                 }
+                if (status != DownloadManager.STATUS_SUCCESSFUL && status != DownloadManager.STATUS_FAILED) return
+                pending.remove(id)
                 if (status != DownloadManager.STATUS_SUCCESSFUL) {
                     notice = "资料下载失败，请稍后重试"
                     return
                 }
                 val uri = manager.getUriForDownloadedFile(id)?.toString().orEmpty()
-                onDownloadSaved(
+                latestOnDownloadSaved(
                     ChaoxingDownloadRecord(
                         id = "$uri:${System.currentTimeMillis()}",
                         fileName = fileName,
@@ -121,8 +146,7 @@ fun ChaoxingWebViewDialog(
     DisposableEffect(Unit) {
         val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
         runCatching {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            context.registerReceiver(receiver, filter)
+            ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         }
         onDispose {
             runCatching { context.unregisterReceiver(receiver) }
@@ -130,9 +154,10 @@ fun ChaoxingWebViewDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::back,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        BackHandler(enabled = hasHistory, onBack = ::back)
         Surface(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
@@ -140,6 +165,7 @@ fun ChaoxingWebViewDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (hasHistory) TextButton(onClick = ::back) { Text("‹ 返回") }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             title.ifBlank { "学习通" },
@@ -162,46 +188,113 @@ fun ChaoxingWebViewDialog(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                     )
                 }
-                val realm = CampusWebSession.Realm.CHAOXING
+                if (!allowed) Text("该网页来源不受信任", modifier = Modifier.padding(14.dp))
                 AndroidView(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     onRelease = {
                         runCatching {
                             val cookies = CampusWebSession.cookiesFor(it)
-                            cookieJar.importHeader(currentUrl, cookies.getCookie(currentUrl))
+                            CampusWebSession.exportRealm(cookies, cookieJar, realm, currentUrl)
                         }
+                        browser = null
                         CampusWebSession.release(it, realm)
                     },
                     factory = { ctx ->
                         WebView(ctx).apply {
-                            val webCookies = CampusWebSession.prepare(this, realm)
+                            val web = this
+                            browser = web
+                            val webCookies = CampusWebSession.prepare(web, realm, allowLoginCompatibility = true)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.useWideViewPort = true
                             settings.loadWithOverviewMode = true
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
-                            settings.userAgentString = CampusHttpClient.DESKTOP_UA
+                            settings.userAgentString = null
+                            fun startFile(downloadUrl: String, disposition: String?, mime: String?, ua: String?) {
+                                val parsed = downloadUrl.toHttpUrlOrNull()
+                                if (parsed == null || !CampusDomainGuard.isAllowedChaoxingDownloadUrl(parsed)) {
+                                    notice = "该文件来源不受信任，已取消下载"
+                                    return
+                                }
+                                val filename = URLUtil.guessFileName(downloadUrl, disposition, mime)
+                                val folder = sanitizeSubDir(downloadSubDir.orEmpty())
+                                val destination = if (folder.isEmpty()) "科小喵" else "科小喵/$folder"
+                                val userAgent = ua.orEmpty().ifBlank { settings.userAgentString.orEmpty() }
+                                val referer = currentUrl
+                                loading = false
+                                if (CampusWebSession.allowsResource(downloadUrl, true, realm)) {
+                                    // 系统下载器无法在每次重定向前重新选择凭据。登录文件沿白名单逐跳读取。
+                                    CampusWebSession.exportRealm(webCookies, cookieJar, realm, referer)
+                                    scope.launch {
+                                        notice = "开始下载：$filename"
+                                        try {
+                                            val saved = withContext(Dispatchers.IO) {
+                                                downloadChaoxingFile(ctx.applicationContext, downloadUrl, filename, folder, mime, userAgent, referer, cookieJar)
+                                            }
+                                            latestOnDownloadSaved(
+                                                ChaoxingDownloadRecord(
+                                                    id = saved.uri.toString(), fileName = saved.name,
+                                                    courseName = folder, size = saved.bytes, uri = saved.uri.toString(),
+                                                    mimeType = saved.mime, path = "Download/$destination/${saved.name}",
+                                                    savedAt = System.currentTimeMillis(),
+                                                ),
+                                            )
+                                            notice = "已保存到 Download/$destination/"
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            notice = "资料下载失败，请重试或检查存储权限"
+                                        }
+                                    }
+                                    return
+                                }
+                                // 云盘签名链接由系统管理，使用不携带账号数据的请求。
+                                runCatching {
+                                    val manager = ctx.getSystemService(DownloadManager::class.java)
+                                        ?: error("DownloadManager 不可用")
+                                    val request = DownloadManager.Request(Uri.parse(downloadUrl))
+                                        .setTitle(filename)
+                                        .setMimeType(mime)
+                                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "$destination/$filename")
+                                    if (userAgent.isNotBlank()) request.addRequestHeader("User-Agent", userAgent)
+                                    pending[manager.enqueue(request)] = filename to folder
+                                    notice = "开始下载：$filename"
+                                }.onFailure { notice = "无法保存到 Download 目录，请检查存储权限" }
+                            }
                             webViewClient = object : WebViewClient() {
                                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
-                                    CampusWebSession.blockedResource(request)
+                                    CampusWebSession.blockedResource(request, realm)
 
                                 override fun shouldOverrideUrlLoading(
                                     view: WebView,
                                     request: WebResourceRequest,
                                 ): Boolean {
                                     val target = request.url.toString()
-                                    val upgraded = upgradeChaoxingHttp(target)
+                                    val upgraded = if (request.isForMainFrame) upgradeChaoxingHttp(target) else null
                                     if (upgraded != null) {
                                         currentUrl = upgraded
                                         view.loadUrl(upgraded)
                                         return true
                                     }
-                                    val parsed = target.toHttpUrlOrNull() ?: return true
-                                    // 白名单之外的域名不外跳，也不在页内打开
-                                    if (!CampusDomainGuard.isAllowedUrl(parsed)) return true
-                                    currentUrl = target
-                                    return false
+                                    if (request.isForMainFrame && request.method == "GET" &&
+                                        !CampusWebSession.allowsResource(target, true, realm) &&
+                                        target.toHttpUrlOrNull()?.let(CampusDomainGuard::isAllowedChaoxingDownloadUrl) == true
+                                    ) {
+                                        startFile(target, null, null, null)
+                                        return true
+                                    }
+                                    return !CampusWebSession.allowsResource(target, request.isForMainFrame, realm)
+                                }
+
+                                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                    if (CampusWebSession.allowsResource(url, true, realm)) currentUrl = url
+                                    hasHistory = view.canGoBack()
+                                }
+
+                                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                    loading = true
                                 }
 
                                 override fun onReceivedError(
@@ -216,48 +309,22 @@ fun ChaoxingWebViewDialog(
                                             view.loadUrl(upgraded)
                                             return
                                         }
+                                        loading = false
                                     }
                                 }
 
                                 override fun onPageFinished(view: WebView, url: String) {
                                     loading = false
-                                    currentUrl = url
+                                    hasHistory = view.canGoBack()
                                 }
                             }
                             setDownloadListener(
-                                DownloadListener { downloadUrl, _, contentDisposition, mimeType, _ ->
-                                    val parsed = downloadUrl.toHttpUrlOrNull()
-                                    if (parsed == null || !CampusDomainGuard.isAllowedUrl(parsed)) {
-                                        notice = "该文件来源不受信任，已取消下载"
-                                        return@DownloadListener
-                                    }
-                                    val fileName = URLUtil.guessFileName(downloadUrl, contentDisposition, mimeType)
-                                    val subDir = sanitizeSubDir(downloadSubDir.orEmpty())
-                                    val relative = if (subDir.isBlank()) {
-                                        "科小喵/$fileName"
-                                    } else {
-                                        "科小喵/$subDir/$fileName"
-                                    }
-                                    runCatching {
-                                        val manager = ctx.getSystemService(DownloadManager::class.java)
-                                            ?: error("DownloadManager 不可用")
-                                        val request = DownloadManager.Request(Uri.parse(downloadUrl))
-                                            .setTitle(fileName)
-                                            .setMimeType(mimeType)
-                                            .setNotificationVisibility(
-                                                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED,
-                                            )
-                                            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, relative)
-                                        val id = manager.enqueue(request)
-                                        pending[id] = fileName to subDir
-                                        notice = "开始下载：$fileName"
-                                    }.onFailure {
-                                        notice = "无法保存到 Download 目录，请检查存储权限"
-                                    }
+                                DownloadListener { downloadUrl, ua, contentDisposition, mimeType, _ ->
+                                    startFile(downloadUrl, contentDisposition, mimeType, ua)
                                 },
                             )
-                            CampusWebSession.seed(webCookies, cookieJar, url) {
-                                if (parent != null) loadUrl(url) else post { if (parent != null) loadUrl(url) }
+                            if (allowed) CampusWebSession.seedRealm(webCookies, cookieJar, realm, initialUrl) {
+                                if (browser === web) loadUrl(initialUrl)
                             }
                         }
                     },
@@ -280,12 +347,49 @@ internal fun sanitizeSubDir(raw: String): String = raw
  * 避免 Android 9+ `ERR_CLEARTEXT_NOT_PERMITTED`（对齐参考端 `SchoolBrowserPlugin.java:187-197`）。
  */
 internal fun upgradeChaoxingHttp(url: String): String? {
-    if (!url.startsWith("http://", ignoreCase = true)) return null
-    val parsed = url.toHttpUrlOrNull() ?: return null
-    val host = parsed.host.lowercase()
-    return if (host == "chaoxing.com" || host.endsWith(".chaoxing.com")) {
-        "https://" + url.substring(7)
-    } else {
-        null
+    val upgraded = CampusDomainGuard.upgradeOfficialHttp(url) ?: return null
+    return upgraded.takeIf { CampusWebSession.allowsResource(it, true, CampusWebSession.Realm.CHAOXING) }
+}
+
+private val documentDownloads = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+    .connectTimeout(12, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+
+private fun downloadChaoxingFile(
+    context: Context,
+    rawUrl: String,
+    name: String,
+    folder: String,
+    mime: String?,
+    userAgent: String,
+    referer: String,
+    cookies: CampusCookieJar,
+): CampusMedia.Saved {
+    var nextUrl = rawUrl.toHttpUrlOrNull() ?: throw IOException("资料地址无效")
+    val source = referer.toHttpUrlOrNull()
+    repeat(8) {
+        if (!CampusDomainGuard.isAllowedChaoxingDownloadUrl(nextUrl)) throw IOException("资料重定向地址不受信任")
+        val request = Request.Builder().url(nextUrl).apply {
+            if (userAgent.isNotBlank()) header("User-Agent", userAgent)
+            if (CampusWebSession.allowsResource(nextUrl.toString(), true, CampusWebSession.Realm.CHAOXING)) {
+                cookies.cookieHeaderFor(nextUrl.toString()).takeIf(String::isNotBlank)?.let { header("Cookie", it) }
+                if (source?.host == nextUrl.host && source.port == nextUrl.port && source.isHttps) {
+                    header("Referer", source.newBuilder().fragment(null).build().toString())
+                }
+            }
+        }.build()
+        documentDownloads.newCall(request).execute().use { response ->
+            val redirect = response.header("Location")?.takeIf { response.isRedirect }?.let(nextUrl::resolve)
+            if (redirect != null) {
+                nextUrl = redirect
+            } else {
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                val body = response.body ?: throw IOException("资料内容为空")
+                val type = body.contentType()?.let { it.type + "/" + it.subtype }
+                    ?: mime.orEmpty().ifBlank { "application/octet-stream" }
+                if (type == "text/html") throw IOException("资料页面需要重新登录")
+                return CampusMedia.saveDownload(context, name, folder, type, body.byteStream())
+            }
+        }
     }
+    throw IOException("资料重定向次数过多")
 }

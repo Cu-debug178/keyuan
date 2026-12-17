@@ -15,6 +15,7 @@ import okhttp3.CookieJar
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -47,6 +48,25 @@ object CampusDomainGuard {
             host.endsWith(".haust.edu.cn") ||
             host == "chaoxing.com" ||
             host.endsWith(".chaoxing.com")
+    }
+
+    /** 超星资料 / 附件真实文件常由云盘 CDN `*.cldisk.com` 下发，仅对下载链路放行。 */
+    fun isAllowedChaoxingDownloadUrl(url: HttpUrl): Boolean {
+        val host = url.host.lowercase()
+        if (host == "charge.qianze.top" || host.endsWith(".qianze.top")) return false
+        if (url.scheme != "https" || url.username.isNotEmpty() || url.password.isNotEmpty()) return false
+        return host == "chaoxing.com" ||
+            host.endsWith(".chaoxing.com") ||
+            host == "cldisk.com" ||
+            host.endsWith(".cldisk.com")
+    }
+
+    fun upgradeOfficialHttp(rawUrl: String): String? {
+        val parsed = rawUrl.toHttpUrlOrNull() ?: return null
+        if (parsed.scheme != "http") return null
+        val https = parsed.newBuilder().scheme("https")
+        if (parsed.port == 80) https.port(443)
+        return https.build().takeIf(::isAllowedUrl)?.toString()
     }
 
     fun assertAllowed(rawUrl: String): HttpUrl {
@@ -87,17 +107,31 @@ class CampusCookieJar(
     override fun loadForRequest(url: HttpUrl): List<Cookie> {
         if (!CampusDomainGuard.isAllowedUrl(url)) return emptyList()
         val now = System.currentTimeMillis()
-        val out = mutableListOf<Cookie>()
-        val expired = mutableListOf<String>()
+        val matched = mutableListOf<Cookie>()
         for ((k, c) in store) {
             if (c.expiresAt <= now) {
-                expired.add(k)
+                store.remove(k, c)
             } else if (c.matches(url)) {
-                out.add(c)
+                matched.add(c)
             }
         }
-        expired.forEach { store.remove(it) }
-        return out
+        // 同名 Cookie 去重：优先 hostOnly、更长 path、更具体 domain，避免重复发送 Cookie 头
+        val dedup = LinkedHashMap<String, Cookie>()
+        matched.sortedWith(
+            compareByDescending<Cookie> { it.hostOnly }
+                .thenByDescending { it.path.length }
+                .thenByDescending { it.domain.length },
+        ).forEach { c ->
+            dedup.putIfAbsent(c.name, c)
+        }
+        return dedup.values.toList()
+    }
+
+    private fun normalizedPath(rawPath: String): String {
+        val clean = rawPath.substringBefore('?').substringBefore('#')
+        if (clean.isEmpty() || clean == "/") return "/"
+        val dir = if (clean.endsWith("/")) clean.dropLast(1) else clean.substringBeforeLast('/')
+        return dir.ifBlank { "/" }
     }
 
     /** 从 Android WebView `CookieManager.getCookie(url)` 导入同域 Cookie。 */
@@ -107,27 +141,62 @@ class CampusCookieJar(
         val pairs = cookieHeader.split(';').map { it.trim() }.filter { '=' in it }
         var changed = false
         val shareSubdomains = url.host == "haust.edu.cn" || url.host == "chaoxing.com"
+        val cookiePath = if (shareSubdomains) "/" else normalizedPath(url.encodedPath)
+        val now = System.currentTimeMillis()
         for (pair in pairs) {
             val idx = pair.indexOf('=')
             val name = pair.substring(0, idx).trim()
             val value = pair.substring(idx + 1).trim()
             if (name.isEmpty()) continue
+            if (!shareSubdomains) {
+                val coveredByParent = store.values.any { existing ->
+                    existing.expiresAt > now &&
+                        !existing.hostOnly &&
+                        existing.name == name &&
+                        existing.value == value &&
+                        existing.matches(url)
+                }
+                if (coveredByParent) continue
+            }
             val builder = Cookie.Builder()
                 .name(name)
                 .value(value)
                 .secure()
-                .path("/")
-                .expiresAt(System.currentTimeMillis() + 7L * 24 * 3600 * 1000)
+                .path(cookiePath)
+                .expiresAt(now + 7L * 24 * 3600 * 1000)
             if (shareSubdomains) {
                 builder.domain(url.host)
             } else {
                 builder.hostOnlyDomain(url.host)
             }
-            val cookie = builder.build()
-            store[cookieKey(cookie)] = cookie
-            changed = true
+            val cookie = runCatching { builder.build() }.getOrNull() ?: continue
+            val key = cookieKey(cookie)
+            val previous = store[key]
+            if (previous?.value != cookie.value || previous.expiresAt <= now) {
+                store[key] = cookie
+                changed = true
+            }
         }
         if (changed) onChanged?.invoke(exportJson())
+    }
+
+    fun cookiesForRealm(hosts: List<String>): List<Cookie> {
+        val now = System.currentTimeMillis()
+        val hostSet = hosts.map { it.lowercase() }.toSet()
+        return store.values.filter { c ->
+            if (c.expiresAt <= now) return@filter false
+            val domain = c.domain.lowercase().trimStart('.')
+            domain in hostSet || hostSet.any { root -> domain.endsWith(".$root") } ||
+                (!c.hostOnly && hostSet.any { h -> h.endsWith(".$domain") })
+        }
+    }
+
+    /** Promote the just-verified browser session after clearing the previous account if needed. */
+    fun mergeRealmFrom(source: CampusCookieJar, hosts: List<String>) {
+        val incoming = source.cookiesForRealm(hosts)
+        if (incoming.isEmpty()) return
+        incoming.forEach { store[cookieKey(it)] = it }
+        onChanged?.invoke(exportJson())
     }
 
     fun cookieHeaderFor(rawUrl: String): String {
@@ -307,7 +376,7 @@ class CampusHttpClient internal constructor(
 
     private fun follow(first: Request, timedClient: OkHttpClient): Response {
         var current = first
-        for (hop in 0..5) {
+        for (hop in 0..9) {
             val response = timedClient.newCall(current).execute()
             val location = response.header("Location")
             if (!response.isRedirect || location == null) return response
@@ -324,9 +393,13 @@ class CampusHttpClient internal constructor(
             if (preserveMethod && current.body != null && !sameOrigin) {
                 throw BlockedCampusRedirect()
             }
-            val next = if (sameOrigin) current.newBuilder() else Request.Builder()
-                .header("User-Agent", DESKTOP_UA)
-                .also { builder -> current.header("Accept")?.let { builder.header("Accept", it) } }
+            val next = if (sameOrigin) {
+                current.newBuilder().removeHeader("Cookie")
+            } else {
+                Request.Builder()
+                    .header("User-Agent", DESKTOP_UA)
+                    .also { builder -> current.header("Accept")?.let { builder.header("Accept", it) } }
+            }
             next.url(destination).removeHeader("Referer")
             if (!preserveMethod && current.method !in setOf("GET", "HEAD")) {
                 next.get().removeHeader("Content-Type").removeHeader("Content-Length")

@@ -1,6 +1,9 @@
 package cn.edu.haust.campusassistant.feature.notices
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,6 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.jsoup.Jsoup
 import cn.edu.haust.campusassistant.core.database.Snapshots
 import cn.edu.haust.campusassistant.core.network.CampusHttpClient
+import cn.edu.haust.campusassistant.core.network.CampusCardPage
 
 /**
  * 校园卡余额视图（对应 `card.ts:51-66` 的 `fetchCard` 返回值 + `adapters.ts:703-706` 的 `cardView`）。
@@ -51,8 +55,7 @@ sealed class CardFetchResult {
 /**
  * 校园卡余额解析（对齐 `card.ts:10-66` 的 `EXTRACT_JS` 正则与判定）。
  *
- * 参考端用 WebView 执行 JS 抓 `document.body.innerText`，本端用 [CampusHttpClient]
- * 取 HTML + Jsoup 抽纯文本，再跑同一组正则 —— 得到的结果一致，且不依赖 WebView。
+ * 当调用方提供渲染器时从 DOM 读余额。静态 HTML 回退也使用同一组匹配规则。
  */
 object CardParser {
     /** `card.ts:8` 的 `URL_INDEX`。 */
@@ -107,7 +110,9 @@ object CardParser {
 class CardRepository(
     private val http: CampusHttpClient,
     private val snapshots: Snapshots,
+    private val webFetcher: (suspend () -> CampusCardPage)? = null,
 ) {
+    private val session = Mutex()
     private val _state = MutableStateFlow(CardUiState())
     val state: StateFlow<CardUiState> = _state.asStateFlow()
 
@@ -116,17 +121,29 @@ class CardRepository(
         _state.update { it.copy(info = cached, hasCache = true) }
     }
 
-    suspend fun refresh() = withContext(Dispatchers.IO) {
+    suspend fun refresh() = session.withLock { withContext(Dispatchers.IO) {
         val previous = _state.value.info ?: snapshots.load(KEY_CARD)?.let(::decode)
         _state.update { it.copy(busy = true, error = null, authRequired = false) }
-        val result = runCatching {
-            val resp = http.get(CardParser.URL_INDEX, timeoutMs = 12_000L)
-            if (resp.status !in 200..299) {
-                CardFetchResult.Network("校园卡页面加载失败（HTTP ${resp.status}）")
-            } else {
-                CardParser.parse(resp.body, resp.finalUrl)
+        val result = try {
+            when (val page = webFetcher?.invoke()) {
+                is CampusCardPage.Balance -> CardFetchResult.Success(CardInfo(page.value, System.currentTimeMillis()))
+                CampusCardPage.LoginRequired -> CardFetchResult.Auth
+                CampusCardPage.Unavailable -> CardFetchResult.Unavailable("校园卡页面未返回有效余额")
+                null -> {
+                    val response = http.get(CardParser.URL_INDEX, timeoutMs = 12_000L)
+                    if (response.status !in 200..299) {
+                        CardFetchResult.Network("校园卡页面加载失败（HTTP ${response.status}）")
+                    } else {
+                        CardParser.parse(response.body, response.finalUrl)
+                    }
+                }
             }
-        }.getOrElse { CardFetchResult.Network("校园卡页面加载失败，请检查网络后重试") }
+        } catch (cancelled: CancellationException) {
+            _state.update { it.copy(busy = false) }
+            throw cancelled
+        } catch (_: Exception) {
+            CardFetchResult.Network("校园卡页面加载失败，请检查网络后重试")
+        }
 
         when (result) {
             is CardFetchResult.Success -> {
@@ -158,11 +175,13 @@ class CardRepository(
                 )
             }
         }
-    }
+    } }
 
-    suspend fun clearCache() = withContext(Dispatchers.IO) {
-        snapshots.remove(KEY_CARD)
-        _state.value = CardUiState()
+    suspend fun clearCache() = session.withLock {
+        withContext(Dispatchers.IO) {
+            snapshots.remove(KEY_CARD)
+            _state.value = CardUiState()
+        }
     }
 
     private fun encode(info: CardInfo): String =

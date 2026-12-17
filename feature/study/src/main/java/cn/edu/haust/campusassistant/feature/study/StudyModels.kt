@@ -43,6 +43,7 @@ data class CourseTableData(
     /** 教务页面上的「第 N 教学周」（S5 校准锚点用）；0 = 未解析到。 */
     val currentWeek: Int = 0,
     val fetchedAt: Long = 0L,
+    val studentName: String = "",
 ) {
     /** 是否真的拉到了课表（区分「真没课」与「没登录 / 没拉下来」，`App.tsx:1474-1479`）。 */
     val hasTable: Boolean

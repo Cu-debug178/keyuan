@@ -42,9 +42,10 @@ object CampusWebSession {
         view: WebView,
         realm: Realm,
         allowLoginCompatibility: Boolean = false,
+        isolatedProfile: String = realm.profile,
     ): CookieManager {
         val cookies = if (isolated()) {
-            WebViewCompat.setProfile(view, realm.profile)
+            WebViewCompat.setProfile(view, isolatedProfile)
             WebViewCompat.getProfile(view).cookieManager
         } else CookieManager.getInstance()
         val settings = view.settings
@@ -53,11 +54,7 @@ object CampusWebSession {
         }
         settings.allowFileAccess = false
         settings.allowContentAccess = false
-        settings.mixedContentMode = if (allowLoginCompatibility) {
-            android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-        } else {
-            android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        }
+        settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
         cookies.setAcceptCookie(true)
         cookies.setAcceptThirdPartyCookies(view, allowLoginCompatibility)
@@ -68,21 +65,98 @@ object CampusWebSession {
         if (isolated()) WebViewCompat.getProfile(view).cookieManager else CookieManager.getInstance()
 
     fun seed(cookies: CookieManager, jar: CampusCookieJar, url: String, loaded: () -> Unit) {
-        val pairs = jar.cookieHeaderFor(url).split(';').map(String::trim).filter { '=' in it }
-        if (pairs.isEmpty()) {
+        val realm = realm(url)
+        seedRealm(cookies, jar, realm, url, loaded)
+    }
+
+    fun seedRealm(
+        cookies: CookieManager,
+        jar: CampusCookieJar,
+        realm: Realm,
+        fallbackUrl: String,
+        loaded: () -> Unit,
+    ) {
+        if (!allowsResource(fallbackUrl, isMainFrame = true, realm = realm)) {
             loaded()
             return
         }
-        var pending = pairs.size
-        for (pair in pairs) cookies.setCookie(url, "$pair; Path=/; Secure; HttpOnly") {
-            if (--pending == 0) loaded()
+        val cookieItems = jar.cookiesForRealm(realm.hosts)
+        if (cookieItems.isEmpty()) {
+            val pairs = jar.cookieHeaderFor(fallbackUrl).split(';').map(String::trim).filter { '=' in it }
+            if (pairs.isEmpty()) {
+                loaded()
+                return
+            }
+            var pending = pairs.size
+            for (pair in pairs) cookies.setCookie(fallbackUrl, "$pair; Path=/; Secure") {
+                if (--pending == 0) {
+                    cookies.flush()
+                    loaded()
+                }
+            }
+            return
+        }
+        var pending = cookieItems.size
+        for (c in cookieItems) {
+            val cleanDomain = c.domain.trimStart('.')
+            val targetUrl = "https://$cleanDomain/"
+            val attr = buildString {
+                append(c.name).append('=').append(c.value)
+                if (!c.hostOnly) append("; Domain=").append(cleanDomain)
+                append("; Path=").append(c.path.ifBlank { "/" })
+                if (c.secure) append("; Secure")
+                if (c.httpOnly) append("; HttpOnly")
+            }
+            cookies.setCookie(targetUrl, attr) {
+                if (--pending == 0) {
+                    cookies.flush()
+                    loaded()
+                }
+            }
         }
     }
 
-    fun blockedResource(request: WebResourceRequest): WebResourceResponse? {
-        val url = request.url
-        if (url.scheme == "data" || url.scheme == "blob" || url.toString() == "about:blank") return null
-        if (url.toString().toHttpUrlOrNull()?.let(CampusDomainGuard::isAllowedUrl) == true) return null
+    fun exportRealm(
+        cookies: CookieManager,
+        jar: CampusCookieJar,
+        realm: Realm,
+        currentUrl: String = "",
+    ) {
+        cookies.flush()
+        val urls = buildList {
+            if (realm == Realm.SCHOOL) {
+                add("https://haust.edu.cn/")
+                add("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/")
+                add("https://cas-haust-edu-cn-s.haust.edu.cn/cas/")
+                add("https://cas.haust.edu.cn/cas/")
+                add("https://cwpay.haust.edu.cn/xysf/")
+            } else {
+                add("https://chaoxing.com/")
+                add("https://mooc1-api.chaoxing.com/work/")
+                add("https://mooc1.chaoxing.com/mycourse/")
+                add("https://mooc2-ans.chaoxing.com/mooc2-ans/")
+            }
+            if (allowsResource(currentUrl, isMainFrame = true, realm = realm)) add(currentUrl)
+            realm.hosts.forEach { add("https://$it/") }
+        }.distinct()
+        for (target in urls) {
+            jar.importHeader(target, cookies.getCookie(target))
+        }
+    }
+
+    fun allowsResource(url: String, isMainFrame: Boolean, realm: Realm? = null): Boolean {
+        if (!isMainFrame && (url.startsWith("data:") || url.startsWith("blob:") || url == "about:blank")) return true
+        val parsed = url.toHttpUrlOrNull() ?: return false
+        if (!parsed.isHttps || parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return false
+        if (parsed.host == "qianze.top" || parsed.host.endsWith(".qianze.top")) return false
+        val official = CampusDomainGuard.isAllowedUrl(parsed)
+        if (official && realm != null && this.realm(url) != realm) return false
+        // 附属 CDN 只提供 HTTPS 子资源，登录与取正文仍受当前会话域约束。
+        return official || !isMainFrame
+    }
+
+    fun blockedResource(request: WebResourceRequest, realm: Realm? = null): WebResourceResponse? {
+        if (allowsResource(request.url.toString(), request.isForMainFrame, realm)) return null
         return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(byteArrayOf()))
     }
 
@@ -103,9 +177,11 @@ object CampusWebSession {
         val default = CookieManager.getInstance()
         for (realm in realms) {
             if (isolated()) {
-                ProfileStore.getInstance().getProfile(realm.profile)?.let { profile ->
-                    removeAll(profile.cookieManager)
-                    profile.webStorage.deleteAllData()
+                for (name in listOf(realm.profile, realm.profile + "-background", realm.profile + "-signin")) {
+                    ProfileStore.getInstance().getProfile(name)?.let { profile ->
+                        removeAll(profile.cookieManager)
+                        profile.webStorage.deleteAllData()
+                    }
                 }
             }
         }
@@ -115,6 +191,9 @@ object CampusWebSession {
         } else for (realm in realms) expireLegacyCookies(default, realm)
     }
 
+    suspend fun clearCookies(cookies: CookieManager, realm: Realm) {
+        if (isolated()) removeAll(cookies) else expireLegacyCookies(cookies, realm)
+    }
     private suspend fun removeAll(cookies: CookieManager) = suspendCancellableCoroutine<Unit> { wait ->
         cookies.removeAllCookies {
             cookies.flush()
