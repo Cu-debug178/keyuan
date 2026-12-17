@@ -24,6 +24,52 @@ internal data class GlassOptics(
     }
 }
 
+
+/**
+ * 上游 engine.ts:329-470 GLOW / GLOW_SMALL / GLOW_BRIEF / MORPH_GLOW 参数与 flashTune 插值。
+ * Android 无通用表面/菜单/形态变换玻璃引擎，保留这些纯参数供按钮/选择高光与逐项对照测试。
+ */
+internal data class GlassGlow(
+    val amount: Float = 3.55f,
+    val stack: Float = 3f,
+    val select: Float = 0.45f,
+    val selectReach: Float = 1.6f,
+    val selectSpread: Float = 1.2f,
+    val selectLeave: Float = 0.5f,
+    val reach: Float = 1.65f,
+    val spread: Float = 3f,
+    val hold: Float = 0.2f,
+    val riseSpeed: Float = 60f,
+    val fadeSpeed: Float = 5.5f,
+    val spreadSpeed: Float = 5f,
+    val cover: Float = 0.9f,
+    val coverUntil: Float = 0.1f,
+    val coverFadeSpeed: Float = 10f,
+) {
+    /** 按 small (0=大玻璃,1=小控件) 与 brief（一次性短闪）选值（engine.ts:1983-1989）。 */
+    fun tune(small: Float, brief: Boolean = false): GlassGlow {
+        if (brief) return tune(small, false).copy(hold = 0.05f, riseSpeed = 90f, fadeSpeed = 11f, spreadSpeed = 10f)
+        if (small <= 0f) return this
+        if (small >= 1f) return SMALL
+        fun lerp(a: Float, b: Float) = a + (b - a) * small
+        return GlassGlow(
+            amount = amount, stack = stack, select = select, selectReach = selectReach,
+            selectSpread = selectSpread, selectLeave = selectLeave,
+            reach = lerp(reach, SMALL.reach), spread = lerp(spread, SMALL.spread),
+            hold = hold, riseSpeed = lerp(riseSpeed, SMALL.riseSpeed),
+            fadeSpeed = fadeSpeed, spreadSpeed = spreadSpeed,
+            cover = cover, coverUntil = coverUntil, coverFadeSpeed = coverFadeSpeed,
+        )
+    }
+    companion object {
+        val DEFAULT = GlassGlow()
+        val SMALL = GlassGlow(reach = 0.7f, spread = 0.7f, riseSpeed = 24f, coverUntil = 0.5f)
+        val BRIEF = GlassGlow.DEFAULT.copy(hold = 0.05f, riseSpeed = 90f, fadeSpeed = 11f, spreadSpeed = 10f)
+        val MORPH = GlassGlow.DEFAULT.copy(stack = 3.5f, hold = 0.5f)
+        val MORPH_SMALL = SMALL.copy(stack = 3.5f, hold = 0.5f)
+    }
+}
+
 /** MIT upstream liquid-glass/engine.ts LIGHT spring parameters. */
 internal object GlassPressLight {
     private const val RISE_SECONDS = 0.24f

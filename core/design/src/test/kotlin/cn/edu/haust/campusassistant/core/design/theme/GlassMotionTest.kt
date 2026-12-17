@@ -256,4 +256,33 @@ class GlassMotionTest {
         assertEquals(10f, GlassPull.DRIFT_OUT, 0f)
     }
 
+
+    @Test
+    fun glassGlowTuneMatchesGlowSmallBriefAndMorphPresets() {
+        val g = GlassGlow.DEFAULT
+        assertEquals(3.55f, g.amount, 0f)
+        assertEquals(3f, g.stack, 0f)
+        assertEquals(0.45f, g.select, 0f)
+        assertEquals(1.65f, g.reach, 0f)
+        assertEquals(3f, g.spread, 0f)
+        assertEquals(60f, g.riseSpeed, 0f)
+        assertEquals(5.5f, g.fadeSpeed, 0f)
+        assertEquals(3.55f, g.tune(0.999f).amount, 0f)
+        assertEquals(1.65f, g.tune(0f).reach, 0f)
+        assertEquals(0.7f, g.tune(1f).reach, 0f)
+        assertEquals(24f, g.tune(1.5f).riseSpeed, 0f)
+        assertEquals(0.5f, g.tune(1f).coverUntil, 0f)
+        assertEquals(1.65f + (0.7f - 1.65f) * 0.25f, g.tune(0.25f).reach, 1e-5f)
+        assertEquals(3f + (0.7f - 3f) * 0.25f, g.tune(0.25f).spread, 1e-5f)
+        val brief = g.tune(1f, brief = true)
+        assertEquals(0.05f, brief.hold, 0f)
+        assertEquals(90f, brief.riseSpeed, 0f)
+        assertEquals(11f, brief.fadeSpeed, 0f)
+        assertEquals(10f, brief.spreadSpeed, 0f)
+        assertEquals(0.7f, brief.reach, 0f)
+        assertEquals(3.5f, GlassGlow.MORPH.stack, 0f)
+        assertEquals(0.5f, GlassGlow.MORPH.hold, 0f)
+        assertEquals(3.5f, GlassGlow.MORPH_SMALL.stack, 0f)
+    }
+
 }
