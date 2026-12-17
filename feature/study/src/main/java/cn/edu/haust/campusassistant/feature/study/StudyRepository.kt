@@ -247,7 +247,8 @@ class StudyRepository(
             val parsedCourse = coursePage?.takeIf(::usableEamsTable)?.body?.let(EamsParser::parseCourseTableHtml)
                 ?.takeUnless { it.loginRequired }
             val now = System.currentTimeMillis()
-            val verifyIdentity = if (parsedCourse?.recognized == true) probeSchoolSession()?.takeIf { it.verified }?.info else null
+            val verifyResult = if (parsedCourse?.recognized == true) probeSchoolSession()?.takeIf { it.verified } else null
+            val verifyIdentity = verifyResult?.info
             var courseData = previous.courses
             if (parsedCourse?.recognized == true) {
                 val week = verifyIdentity?.currentWeek?.takeIf { it in 1..30 }
@@ -272,7 +273,9 @@ class StudyRepository(
                     studentName = verifyIdentity?.studentName.orEmpty().ifBlank { previous.courses.studentName },
                 )
                 if (week in 1..30) {
-                    syncWeekAnchor(week)
+                    // adapters.ts:217-227 anchorFromSession：周一取 status.checkedAt 验活时刻所在周，
+                    // 不能用当前系统日（跨周加载缓存会把旧周次错绑到新周一）。
+                    syncWeekAnchor(week, verifyResult?.checkedAt ?: now)
                 } else if (termChanged) {
                     prefs.setWeekAnchor(0, "")
                 }
@@ -329,10 +332,16 @@ class StudyRepository(
         }
     }
 
-    private suspend fun syncWeekAnchor(week: Int) {
+    private suspend fun syncWeekAnchor(week: Int, checkedAtMs: Long = System.currentTimeMillis()) {
         if (week in 1..30) {
-            val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
-            prefs.setWeekAnchor(week, today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).toString())
+            // adapters.ts:217-227 anchorFromSession：周一必须取验活时刻 checkedAt 所在周的周一，
+            // 绝不能用当前系统日期（跨周加载旧缓存会把旧周次错绑到新周一）。
+            val checkedDate = java.time.Instant.ofEpochMilli(checkedAtMs)
+                .atZone(java.time.ZoneId.of("Asia/Shanghai")).toLocalDate()
+            prefs.setWeekAnchor(
+                week,
+                checkedDate.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).toString(),
+            )
         }
     }
 

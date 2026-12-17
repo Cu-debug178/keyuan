@@ -44,6 +44,8 @@ data class SchoolVerifyResult(
     val finalHost: String = "",
     val finalPath: String = "",
     val detail: String = "",
+    /** 原仓 status.checkedAt：验活成功时刻（epoch ms），用于周次锚点按验活所在周周一计算。 */
+    val checkedAt: Long = 0L,
 )
 
 class SchoolSessionVerifyException(
@@ -262,6 +264,7 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
                 stage = "verified",
                 finalHost = finalHost,
                 finalPath = finalPath,
+                checkedAt = System.currentTimeMillis(),
             )
         }
 
