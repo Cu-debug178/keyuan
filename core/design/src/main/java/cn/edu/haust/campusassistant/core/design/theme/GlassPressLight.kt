@@ -4,6 +4,26 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.PI
 
+/** 上游 glass-layer.tsx / glass-card / glass-dialog 的光学参数（纯数据，可单测）。 */
+internal data class GlassOptics(
+    val blur: Float = 0f,
+    val dispersion: Float = 0.12f,
+    val bendCurve: Float = 1.6f,
+    val magnify: Float = 0f,
+    val refraction: Float = 1f,
+    val blurMix: Float = 1f,
+    val frostEdge: Float = 1f,
+) {
+    companion object {
+        /** glass-card.tsx:44-70 默认值。 */
+        val Card = GlassOptics(blur = 3f, dispersion = 0f, bendCurve = 12f, magnify = 0f, blurMix = 1f, frostEdge = 1f)
+        /** glass-dialog.tsx:87-107 默认值。 */
+        val Dialog = GlassOptics(blur = 10.25f, dispersion = 0.12f, bendCurve = 12f, magnify = 0f, blurMix = 0.89f, frostEdge = 1.15f)
+        /** clear glass-layer 默认：无霜、锐利弯折 + mip 轻模糊，saturation 1。 */
+        val Clear = GlassOptics(blur = 0f, dispersion = 0.12f, bendCurve = 1.6f, magnify = 0f, refraction = 1f, blurMix = 0f, frostEdge = 1f)
+    }
+}
+
 /** MIT upstream liquid-glass/engine.ts LIGHT spring parameters. */
 internal object GlassPressLight {
     private const val RISE_SECONDS = 0.24f
@@ -131,4 +151,52 @@ internal class GlassChoiceFlash(private val aspect: Float = 3.0f) {
         glow = next
         glowVelocity = velocity
     }
+}
+
+/**
+ * engine.ts:3172-3177 的编程触发高光簿记（`engine.light(view,{press,brief})` + `lit(view)`）。
+ * 每个 view key 独立保存 flash：按钮/ press=true 走 GLOW（含叠光），表面走 choice/brief。
+ */
+internal class GlassProgrammaticFlash {
+    private val flashes = LinkedHashMap<String, GlassButtonFlash>()
+    private val choices = LinkedHashMap<String, GlassChoiceFlash>()
+
+    fun light(key: String, press: Boolean = false, brief: Boolean = false, aspect: Float = 3f): Unit {
+        if (press) {
+            choices.remove(key)
+            val f = flashes.getOrPut(key) { GlassButtonFlash() }
+            f.press(androidx.compose.ui.geometry.Offset.Unspecified, androidx.compose.ui.unit.IntSize(100, 40))
+            // engine.light(view) 是编程脉冲：不是按住（by=-1/key=false），先置 level/hold 再立刻松手。
+            f.release()
+        } else {
+            flashes.remove(key)
+            val c = GlassChoiceFlash(aspect)
+            choices[key] = c
+            // brief and surface-choice share GLOW_BRIEF timing; choice uses select values upstream.
+            c.step(0.05f)
+        }
+    }
+
+    /** 所有活动高光推进一帧；返回是否仍有变化。 */
+    fun step(dt: Float): Boolean {
+        var active = false
+        val fit = flashes.entries.iterator()
+        while (fit.hasNext()) {
+            val f = fit.next().value
+            val moving = f.step(dt)
+            if (moving) active = true
+            if (!moving && f.sample.amount <= 0f) fit.remove()
+        }
+        val cit = choices.entries.iterator()
+        while (cit.hasNext()) {
+            val c = cit.next().value
+            val moving = c.step(dt)
+            if (moving) active = true
+            if (!moving && c.amount <= 0f) cit.remove()
+        }
+        return active
+    }
+
+    fun lit(key: String): Boolean =
+        (flashes[key]?.sample?.amount ?: 0f) > 0.004f || (choices[key]?.amount ?: 0f) > 0.004f
 }

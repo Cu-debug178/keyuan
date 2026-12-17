@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import cn.edu.haust.campusassistant.core.capability.GlassEffects
 import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropLayer
+import cn.edu.haust.campusassistant.core.design.theme.GlassOptics
 import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropOrigin
 import cn.edu.haust.campusassistant.core.design.theme.LocalInsideBackdropSource
 import cn.edu.haust.campusassistant.core.design.token.CCGlass
@@ -144,6 +145,10 @@ fun Modifier.ccLiquidBackdrop(
     refraction: Boolean = true,
     saturate: Float = CCGlass.Saturate,
     sourceWindowOrigin: Offset? = null,
+    dispersion: Float = GlassOptics.Clear.dispersion,
+    bendCurve: Float = GlassOptics.Clear.bendCurve,
+    magnify: Float = GlassOptics.Clear.magnify,
+    refractionScale: Float = GlassOptics.Clear.refraction,
 ): Modifier {
     val backdropLayer = LocalBackdropLayer.current
     val defaultOrigin = LocalBackdropOrigin.current
@@ -162,9 +167,10 @@ fun Modifier.ccLiquidBackdrop(
     val blurPx = with(density) { blurRadius.toPx() }
     val cornerPx = with(density) { cornerRadius.toPx() }
     // Give the blur real surroundings to read beyond the glass outline.
-    val samplePadding = ceil(3f * blurPx.coerceIn(0f, 80f)).toInt()
+    // engine.ts 的采样外扩来自 bevel/放大/拉伸；这里按模糊半径与折射量估算（至少 8px）。
+    val samplePadding = maxOf(8, ceil((3f * blurPx.coerceIn(0f, 80f) + 4f * refractionScale).coerceAtLeast(0f)).toInt())
 
-    val effect = remember(componentSize, cornerPx, blurPx, dark, saturate, samplePadding) {
+    val effect = remember(componentSize, cornerPx, blurPx, dark, saturate, samplePadding, dispersion, bendCurve, magnify, refractionScale) {
         if (componentSize.width <= 1 || componentSize.height <= 1) {
             null
         } else {
@@ -176,6 +182,10 @@ fun Modifier.ccLiquidBackdrop(
                 dark = dark,
                 saturate = saturate,
                 samplePaddingPx = samplePadding,
+                dispersion = dispersion,
+                bendCurve = bendCurve,
+                magnify = magnify,
+                refractionScale = refractionScale,
             )
         }
     }

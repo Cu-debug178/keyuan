@@ -210,4 +210,36 @@ class GlassMotionTest {
         assertEquals(3, GlassLens.nearestIndex(9f, 4))
         assertEquals(0, GlassLens.nearestIndex(2f, 1))
     }
+
+    @Test
+    fun `glass optics defaults follow upstream clear card and dialog presets`() {
+        assertEquals(0f, GlassOptics.Clear.blur, 0f)
+        assertEquals(0.12f, GlassOptics.Clear.dispersion, 0f)
+        assertEquals(1.6f, GlassOptics.Clear.bendCurve, 0f)
+        assertEquals(3f, GlassOptics.Card.blur, 0f)
+        assertEquals(0f, GlassOptics.Card.dispersion, 0f)
+        assertEquals(12f, GlassOptics.Card.bendCurve, 0f)
+        assertEquals(10.25f, GlassOptics.Dialog.blur, 0f)
+        assertEquals(0.89f, GlassOptics.Dialog.blurMix, 0f)
+        assertEquals(1.15f, GlassOptics.Dialog.frostEdge, 0f)
+    }
+
+    @Test
+    fun `programmatic light tracks press and surface choice independently until lit fades`() {
+        val lights = GlassProgrammaticFlash()
+        assertFalse(lights.lit("btn"))
+        lights.light("btn")
+        assertTrue(lights.lit("btn"))
+        lights.light("surface")
+        assertTrue(lights.lit("surface"))
+        var frames = 0
+        while (lights.step(0.05f) && frames < 300) frames++
+        assertTrue("frames=$frames", frames > 4)
+        assertFalse(lights.lit("btn"))
+        assertFalse(lights.lit("surface"))
+        // button press adds up to stack 3; held release first keeps it lit for at least 0.2s hold.
+        lights.light("btn")
+        assertTrue(lights.step(0.05f))
+        assertTrue(lights.lit("btn"))
+    }
 }

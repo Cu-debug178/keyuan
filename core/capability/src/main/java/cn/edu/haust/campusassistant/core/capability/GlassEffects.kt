@@ -122,6 +122,8 @@ object GlassEffects {
         uniform float refractionPx;
         uniform float isDark;
         uniform float colorSplit;
+        uniform float bendCurve;
+        uniform float magnify;
 
         float sdRoundedBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + r;
@@ -142,13 +144,15 @@ object GlassEffects {
 
             float rimBand = max(10.0, min(halfSize.x, halfSize.y) * 0.55);
             float t = clamp(1.0 - abs(dist) / rimBand, 0.0, 1.0);
-            float rim = t * t;
+            float rim = pow(t, max(bendCurve, 0.05));
             float2 dir = length(p) > 0.001 ? normalize(p) : float2(0.0);
+            // engine.ts:1410-1411: magnify pulls samples towards the centre; bend follows pow(edge, bendCurve).
+            float2 samplePoint = fragCoord + p * magnify;
             float2 bend = -dir * (rim * refractionPx);
-            half4 color = sampleBackdrop(fragCoord + bend);
+            half4 color = sampleBackdrop(samplePoint + bend);
             if (colorSplit > 0.0 && rim > 0.0 && color.a > 0.0) {
-                half4 red = sampleBackdrop(fragCoord + bend * (1.0 + colorSplit));
-                half4 blue = sampleBackdrop(fragCoord + bend * (1.0 - colorSplit));
+                half4 red = sampleBackdrop(samplePoint + bend * (1.0 + colorSplit));
+                half4 blue = sampleBackdrop(samplePoint + bend * (1.0 - colorSplit));
                 // Use the centre alpha for all channels, including beside a transparent source edge.
                 if (red.a > 0.0) color.r = red.r / red.a * color.a;
                 if (blue.a > 0.0) color.b = blue.b / blue.a * color.a;
@@ -215,9 +219,28 @@ object GlassEffects {
         saturate: Float = 1.50f,
         samplePaddingPx: Int = 0,
         dispersion: Float = 0.12f,
+        bendCurve: Float = 1.6f,
+        magnify: Float = 0f,
+        refractionScale: Float = 1f,
     ): RenderEffect? {
-        if (blurRadiusPx <= 0.5f) return null
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+        if (blurRadiusPx <= 0.5f) {
+            // engine.ts clear glass: sharp bend with no system blur; still build AGSL when available.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || widthPx <= 2f || heightPx <= 2f) return null
+            return runCatching {
+                createAgslDirect(
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    cornerRadiusPx = cornerRadiusPx,
+                    dark = dark,
+                    samplePaddingPx = samplePaddingPx,
+                    colorSplit = dispersion.coerceAtLeast(0f) * 0.35f,
+                    bendCurve = bendCurve,
+                    magnify = magnify,
+                    refractionScale = refractionScale,
+                ).asComposeRenderEffect()
+            }.getOrNull()
+        }
         val blurEffect = runCatching { createBlurAndroidEffect(blurRadiusPx, saturate) }
             .getOrNull() ?: return null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && widthPx > 2f && heightPx > 2f) {
@@ -230,6 +253,9 @@ object GlassEffects {
                     dark = dark,
                     samplePaddingPx = samplePaddingPx,
                     colorSplit = dispersion.coerceAtLeast(0f) * 0.35f,
+                    bendCurve = bendCurve,
+                    magnify = magnify,
+                    refractionScale = refractionScale,
                 )
             }.getOrNull()
             if (refraction != null) return refraction.asComposeRenderEffect()
@@ -255,6 +281,31 @@ object GlassEffects {
     }
 
     @RequiresApi(33)
+    private fun createAgslDirect(
+        widthPx: Float,
+        heightPx: Float,
+        cornerRadiusPx: Float,
+        dark: Boolean,
+        samplePaddingPx: Int,
+        colorSplit: Float,
+        bendCurve: Float = 1.6f,
+        magnify: Float = 0f,
+        refractionScale: Float = 1f,
+    ): AndroidRenderEffect {
+        val shader = RuntimeShader(LIQUID_GLASS_AGSL).apply {
+            setFloatUniform("iResolution", widthPx, heightPx)
+            setFloatUniform("samplePadding", samplePaddingPx.toFloat())
+            setFloatUniform("cornerRadius", cornerRadiusPx.coerceIn(0f, min(widthPx, heightPx) * 0.5f))
+            setFloatUniform("refractionPx", min(14f, min(widthPx, heightPx) * 0.14f) * refractionScale.coerceIn(0f, 3.7f))
+            setFloatUniform("isDark", if (dark) 1f else 0f)
+            setFloatUniform("colorSplit", colorSplit)
+            setFloatUniform("bendCurve", bendCurve.coerceIn(0.05f, 20f))
+            setFloatUniform("magnify", magnify.coerceIn(-0.5f, 0.5f))
+        }
+        return AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable")
+    }
+
+    @RequiresApi(33)
     private fun createAgslChainedEffect(
         blurEffect: AndroidRenderEffect,
         widthPx: Float,
@@ -263,14 +314,19 @@ object GlassEffects {
         dark: Boolean,
         samplePaddingPx: Int,
         colorSplit: Float,
+        bendCurve: Float = 1.6f,
+        magnify: Float = 0f,
+        refractionScale: Float = 1f,
     ): AndroidRenderEffect {
         val shader = RuntimeShader(LIQUID_GLASS_AGSL).apply {
             setFloatUniform("iResolution", widthPx, heightPx)
             setFloatUniform("samplePadding", samplePaddingPx.toFloat())
             setFloatUniform("cornerRadius", cornerRadiusPx.coerceIn(0f, min(widthPx, heightPx) * 0.5f))
-            setFloatUniform("refractionPx", min(10f, min(widthPx, heightPx) * 0.14f))
+            setFloatUniform("refractionPx", min(10f, min(widthPx, heightPx) * 0.14f) * refractionScale.coerceIn(0f, 3.7f))
             setFloatUniform("isDark", if (dark) 1f else 0f)
             setFloatUniform("colorSplit", colorSplit)
+            setFloatUniform("bendCurve", bendCurve.coerceIn(0.05f, 20f))
+            setFloatUniform("magnify", magnify.coerceIn(-0.5f, 0.5f))
         }
         val agsl = AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable")
         return AndroidRenderEffect.createChainEffect(agsl, blurEffect)
