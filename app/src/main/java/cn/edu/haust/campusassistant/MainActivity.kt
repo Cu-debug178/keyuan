@@ -50,6 +50,47 @@ class MainActivity : ComponentActivity() {
             if (continuation != null && continuation.isActive) continuation.resume(granted)
         }
 
+    private var screenHealRegistered = false
+    private var lastScreenHealAt = 0L
+
+    private val screenHealReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(ctx: android.content.Context?, intent: android.content.Intent?) {
+            if (ctx == null || intent == null) return
+            val nowUp = android.os.SystemClock.uptimeMillis()
+            // 原仓 MainActivity.java:186-207：亮屏/解锁按 3 秒去抖即时补刷实况/课程边界。
+            if (nowUp - lastScreenHealAt < 3_000L) return
+            lastScreenHealAt = nowUp
+            runCatching { CoursePushRuntime.refresh(ctx.applicationContext) }
+        }
+    }
+
+    private fun registerScreenSelfHeal() {
+        if (screenHealRegistered) return
+        screenHealRegistered = runCatching {
+            val filter = android.content.IntentFilter().apply {
+                addAction(android.content.Intent.ACTION_SCREEN_ON)
+                addAction(android.content.Intent.ACTION_USER_PRESENT)
+            }
+            appContext().registerReceiver(screenHealReceiver, filter)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun appContext(): android.content.Context = applicationContext
+
+    /** 原仓 applyExcludeFromRecents：按偏好控制最近任务是否排除当前任务。 */
+    private fun applyExcludeFromRecents(excluded: Boolean) {
+        runCatching {
+            val am = getSystemService(android.app.ActivityManager::class.java) ?: return
+            am.appTasks.forEach { task -> runCatching { task.setExcludeFromRecents(excluded) } }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyExcludeFromRecents(false)
+    }
+
     override fun onStart() {
         super.onStart()
         val app = application as Campus
@@ -59,6 +100,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         val app = application as Campus
+        // 原仓 MainActivity.java:162-167：若开启隐藏最近任务，退后台时排除任务以保护闹钟/实况。
+        if (PushRuntime.hideFromRecents(this)) applyExcludeFromRecents(true)
         app.foreground = false
         app.foregroundFlow.value = false
         // 切后台时把埋点队列补发一次（参考端 `charge-track.ts` 的 visibilitychange → flush）
@@ -73,6 +116,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val app = application as Campus
         app.currentActivity = WeakReference(this)
+        registerScreenSelfHeal()
         // #12：读取通知点击带来的推送路由（冷启动）
         consumePushRoute(intent)
         setContent {
@@ -136,6 +180,10 @@ class MainActivity : ComponentActivity() {
         val pending = permissionContinuation
         permissionContinuation = null
         if (pending != null && pending.isActive) pending.resume(false)
+        if (screenHealRegistered) {
+            runCatching { applicationContext.unregisterReceiver(screenHealReceiver) }
+            screenHealRegistered = false
+        }
         super.onDestroy()
     }
 
