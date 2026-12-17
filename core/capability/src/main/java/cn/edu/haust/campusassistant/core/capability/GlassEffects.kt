@@ -161,13 +161,17 @@ object GlassEffects {
             // engine.ts:1410-1411: magnify pulls samples towards the centre; bend follows pow(edge, bendCurve).
             float2 samplePoint = fragCoord + p * magnify;
             float2 bend = -dir * (rim * refractionPx);
+            // engine.ts:1005-1010 bent(): 三通道在 bend*(1±split) 独立读取（R 外弯、G 中心、B 内弯），
+            // 各按自身 alpha 反预乘后沿用中心 alpha，避免透明源边缘串色。
             half4 color = sampleBackdrop(samplePoint + bend);
             if (colorSplit > 0.0 && rim > 0.0 && color.a > 0.0) {
                 half4 red = sampleBackdrop(samplePoint + bend * (1.0 + colorSplit));
                 half4 blue = sampleBackdrop(samplePoint + bend * (1.0 - colorSplit));
-                // Use the centre alpha for all channels, including beside a transparent source edge.
                 if (red.a > 0.0) color.r = red.r / red.a * color.a;
                 if (blue.a > 0.0) color.b = blue.b / blue.a * color.a;
+                // green stays at centre bend
+            } else if (colorSplit > 0.0 && color.a > 0.0) {
+                color = sampleBackdrop(samplePoint + bend);
             }
             // 磨砂（engine.ts:1385-1428）：只在玻璃内部生效（dist<0）；
             // 边缘 sigma 按 frostEdge * rim^1.3 加深；13 抽头高斯核近似 frosted() 的 patch 采样。
