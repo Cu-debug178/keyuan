@@ -124,6 +124,14 @@ object GlassEffects {
         uniform float colorSplit;
         uniform float bendCurve;
         uniform float magnify;
+        // MIRROR (engine.ts:402-443,1519-1562)：边缘环境反射
+        uniform float mirrorOn;
+        uniform float mirrorBand;
+        uniform float mirrorDepth;
+        uniform float mirrorGain;
+        uniform float mirrorDim;
+        uniform float mirrorFall;
+        uniform float mirrorReach;
 
         float sdRoundedBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + r;
@@ -156,6 +164,42 @@ object GlassEffects {
                 // Use the centre alpha for all channels, including beside a transparent source edge.
                 if (red.a > 0.0) color.r = red.r / red.a * color.a;
                 if (blue.a > 0.0) color.b = blue.b / blue.a * color.a;
+            }
+
+            // 边缘环境反射 MIRROR：只在玻璃内部（dist<0）读玻璃外的邻居色；
+            // 与「玻璃下方的本底」比较，颜色差异经增益后提亮/压暗边缘。
+            if (mirrorOn > 0.5 && dist < 0.0 && color.a > 0.0) {
+                float insideEdge = -dist;
+                float depthPx = max(1.0, mirrorDepth * min(halfSize.x, halfSize.y));
+                float into = clamp(insideEdge / depthPx, 0.0, 1.0);
+                float look = mirrorReach * (1.0 - into);
+                float2 across = float2(-dir.y, dir.x) * 2.0;
+                float3 under = float3(color.rgb) / float(color.a);
+                float3 seen = float3(0.0);
+                for (int i = 0; i < 3; i++) {
+                    float ahead = look * (0.4 + 0.3 * float(i));
+                    float2 outward = fragCoord + dir * ahead;
+                    float2 inward = fragCoord - dir * min(ahead, min(halfSize.x, halfSize.y));
+                    half4 s1 = sampleBackdrop(outward);
+                    half4 s2 = sampleBackdrop(outward + across);
+                    half4 s3 = sampleBackdrop(outward - across);
+                    float3 se = float3(s1.a > 0.0 ? s1.rgb / float(s1.a) : vec3(0.0));
+                    float3 sa = float3(s2.a > 0.0 ? s2.rgb / float(s2.a) : se);
+                    float3 sb = float3(s3.a > 0.0 ? s3.rgb / float(s3.a) : se);
+                    seen += (se * 0.4 + sa * 0.3 + sb * 0.3) * (i == 0 ? 0.25 : (i == 1 ? 0.35 : 0.4));
+                    // 记录玻璃下方内容（避免把穿透的自己当成邻居）
+                    half4 u1 = sampleBackdrop(inward);
+                    under = mix(under, float3(u1.a > 0.0 ? u1.rgb / float(u1.a) : under), 0.35);
+                }
+                float3 differs = (seen - under) * mirrorGain;
+                float much = min(max(max(abs(differs.r), abs(differs.g)), abs(differs.b)), 1.0);
+                float3 hue = differs / max(max(max(abs(differs.r), abs(differs.g)), abs(differs.b)), 1e-4);
+                float band = pow(1.0 - into, mirrorFall) * mirrorBand * smoothstep(0.0, 7.0, insideEdge);
+                float mirror = clamp(band, 0.0, 1.0) * much;
+                float3 glassNow = float3(color.rgb) / float(color.a);
+                glassNow *= 1.0 - max(-hue, 0.0) * mirror * mirrorDim;
+                glassNow += max(clamp(under + hue, 0.0, 1.0) - glassNow, 0.0) * mirror;
+                color.rgb = half3(clamp(glassNow, 0.0, 1.0)) * color.a;
             }
 
             float topFactor = clamp(1.0 - (point.y / max(1.0, iResolution.y)) * 1.85, 0.0, 1.0);
@@ -222,6 +266,7 @@ object GlassEffects {
         bendCurve: Float = 1.6f,
         magnify: Float = 0f,
         refractionScale: Float = 1f,
+        mirror: Boolean = true,
     ): RenderEffect? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         if (blurRadiusPx <= 0.5f) {
@@ -238,6 +283,7 @@ object GlassEffects {
                     bendCurve = bendCurve,
                     magnify = magnify,
                     refractionScale = refractionScale,
+                    mirror = mirror,
                 ).asComposeRenderEffect()
             }.getOrNull()
         }
@@ -256,6 +302,7 @@ object GlassEffects {
                     bendCurve = bendCurve,
                     magnify = magnify,
                     refractionScale = refractionScale,
+                    mirror = mirror,
                 )
             }.getOrNull()
             if (refraction != null) return refraction.asComposeRenderEffect()
@@ -291,6 +338,7 @@ object GlassEffects {
         bendCurve: Float = 1.6f,
         magnify: Float = 0f,
         refractionScale: Float = 1f,
+        mirror: Boolean = true,
     ): AndroidRenderEffect {
         val shader = RuntimeShader(LIQUID_GLASS_AGSL).apply {
             setFloatUniform("iResolution", widthPx, heightPx)
@@ -301,8 +349,20 @@ object GlassEffects {
             setFloatUniform("colorSplit", colorSplit)
             setFloatUniform("bendCurve", bendCurve.coerceIn(0.05f, 20f))
             setFloatUniform("magnify", magnify.coerceIn(-0.5f, 0.5f))
+            applyMirrorUniforms(mirror, widthPx, heightPx)
         }
         return AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable")
+    }
+
+    @RequiresApi(33)
+    private fun RuntimeShader.applyMirrorUniforms(mirror: Boolean, widthPx: Float, heightPx: Float) {
+        setFloatUniform("mirrorOn", if (mirror) 1f else 0f)
+        setFloatUniform("mirrorBand", 0.7f)
+        setFloatUniform("mirrorDepth", 0.58f)
+        setFloatUniform("mirrorGain", 1.8f)
+        setFloatUniform("mirrorDim", 0.65f)
+        setFloatUniform("mirrorFall", 1f)
+        setFloatUniform("mirrorReach", maxOf(24f, minOf(96f, 0.55f * maxOf(widthPx, heightPx))))
     }
 
     @RequiresApi(33)
@@ -317,6 +377,7 @@ object GlassEffects {
         bendCurve: Float = 1.6f,
         magnify: Float = 0f,
         refractionScale: Float = 1f,
+        mirror: Boolean = true,
     ): AndroidRenderEffect {
         val shader = RuntimeShader(LIQUID_GLASS_AGSL).apply {
             setFloatUniform("iResolution", widthPx, heightPx)
@@ -327,6 +388,7 @@ object GlassEffects {
             setFloatUniform("colorSplit", colorSplit)
             setFloatUniform("bendCurve", bendCurve.coerceIn(0.05f, 20f))
             setFloatUniform("magnify", magnify.coerceIn(-0.5f, 0.5f))
+            applyMirrorUniforms(mirror, widthPx, heightPx)
         }
         val agsl = AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable")
         return AndroidRenderEffect.createChainEffect(agsl, blurEffect)

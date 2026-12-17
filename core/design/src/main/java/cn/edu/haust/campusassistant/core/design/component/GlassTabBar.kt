@@ -117,6 +117,7 @@ fun GlassTabBar(
     var dragPos by remember { mutableStateOf<Float?>(null) }
     var holdLensPos by remember { mutableStateOf<Float?>(null) }
     var pressedSlot by remember { mutableStateOf<Int?>(null) }
+    var holdClickLanded by remember { mutableStateOf(false) }
     val latestForDerived by rememberUpdatedState(
         Triple(selectedIndex, dragPos, holdLensPos),
     )
@@ -245,6 +246,7 @@ fun GlassTabBar(
                         }
                     } else null
                     var lastPos: Float? = null
+                    var gracePending = false
                     try {
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -261,7 +263,15 @@ fun GlassTabBar(
                                         latestOnSelect(target)
                                     }
                                 }
+                                // glass-lens.tsx:499-506：松手后 80ms GRACE 内若没有 click 触发选中，
+                                // apart 玻璃留驻 80ms 让浏览器 click 落地，再 leave 收回原位。
+                                if (lastPos == null && holdLensPos != null) gracePending = true
                                 break
+                            }
+                            // 按住另项后横向移动 ≥4px 立即在该项张开 apart 玻璃（glass-lens.tsx:507-518）。
+                            if (holdLensPos == null && pointerSlot != startIndex && kotlin.math.abs(delta.x) >= 4f) {
+                                holdJob?.cancel()
+                                holdLensPos = pointerSlot * slotWidthPx
                             }
                             if (lastPos == null && !GlassVisuals.dragStarted(delta.x, delta.y)) continue
                             holdJob?.cancel()
@@ -278,8 +288,15 @@ fun GlassTabBar(
                     } finally {
                         holdJob?.cancel()
                         dragPos = null
-                        holdLensPos = null
                         pressedSlot = null
+                        if (gracePending) {
+                            scope.launch {
+                                delay(GlassLens.GRACE_MS)
+                                if (dragPos == null && pressedSlot == null) holdLensPos = null
+                            }
+                        } else {
+                            holdLensPos = null
+                        }
                     }
                 }
             }
