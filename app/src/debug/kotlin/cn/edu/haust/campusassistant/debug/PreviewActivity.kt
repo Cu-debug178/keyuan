@@ -386,7 +386,13 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
         }
         mode.startsWith("statistics-privacy") -> {
             var enabled by remember(mode) { mutableStateOf(mode != "statistics-privacy-off") }
-            Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(if (dark) CCDarkColor.Ground else CCColor.Ground)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
                 cn.edu.haust.campusassistant.ui.screen.StatisticsPrivacyContent(enabled, { enabled = it }, {})
             }
         }
