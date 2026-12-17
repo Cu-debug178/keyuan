@@ -505,12 +505,18 @@ fun <T> CCSegmented(
                         dampingRatio = GlassLens.SLIDE_ZETA,
                         stiffness = GlassLens.SLIDE_OMEGA * GlassLens.SLIDE_OMEGA,
                     ),
-                )
+                ) {
+                    traveling = GlassLens.isTraveling(
+                        distancePx = kotlin.math.abs(value - targetPx),
+                        slotWidthPx = slotWidthPx,
+                    )
+                }
                 traveling = false
             }
         }
 
-        val lensOpen = refraction && !reduced && (dragging || traveling || holdLensIndex != null)
+        val lensOpen = refraction && !reduced &&
+            (dragging || traveling || activePressedIndex == index || holdLensIndex != null)
         val drawLens = refraction && (stationaryHighlight == null || lensOpen)
         val lensAmount by animateFloatAsState(
             targetValue = if (lensOpen) 1f else 0f,
@@ -602,6 +608,12 @@ fun <T> CCSegmented(
                         }
                         .width(slotWidth)
                         .height(buttonHeight)
+                        .ccGlassLensLandingLight(
+                            traveling = traveling,
+                            enabled = refraction && !reduced,
+                            canLand = activePressedIndex == null && !dragging && holdLensIndex == null,
+                            aspect = slotWidth.value / buttonHeight.value,
+                        )
                         .then(
                             if (drawLens) {
                                 Modifier

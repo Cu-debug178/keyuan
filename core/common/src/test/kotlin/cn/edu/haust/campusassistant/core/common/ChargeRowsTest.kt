@@ -240,15 +240,22 @@ class ChargeRowsTest {
     }
 
     @Test
-    fun `空 provider 设备被忽略 空名回退 stationId`() {
+    fun `空 provider 设备被忽略 空名回退 stationId 纯空白保留空名`() {
         val rows = ChargeRows.group(
             listOf(
                 ChargeRows.DeviceRow(provider = "", stationId = "X", rawName = "楼", totalPorts = 1),
                 ChargeRows.DeviceRow(provider = "zzsx", stationId = "A", rawName = "  ", totalPorts = 2, freePorts = 2),
+                ChargeRows.DeviceRow(provider = "zzsx", stationId = "B", rawName = "", totalPorts = 1, freePorts = 1),
             ),
         )
-        assertEquals(1, rows.size)
-        assertEquals("zzsx|A|", rows[0].key)
+        assertEquals(2, rows.size)
+        // 对应原仓 charge-core.ts:381："  " 非空，trim 后成为 ""，不再回退 stationId。
+        // 排序按 displayName.localeCompare："B" 排在「未知点位」之前。
+        assertEquals("zzsx|B|", rows[0].key)
+        assertEquals("zzsx||", rows[1].key)
+        assertEquals("B", rows[0].rawName)
+        assertEquals("", rows[1].rawName)
+        assertEquals("未知点位", rows[1].name)
     }
 
     @Test
@@ -266,4 +273,20 @@ class ChargeRowsTest {
         assertEquals("双新电器", rows.jumpName)
         assertEquals("wx123", rows.jumpAppId)
     }
+    @Test fun stationKeepsFirstValidAppIdWithoutDisplayNameAndUnknownDistance() {
+        val first = ChargeRows.DeviceRow(
+            "zzsx", "first", "乾园", jumpAppId = "fixture-app",
+            lat = 34.6, lng = 112.41, distanceMeters = Double.NaN,
+        )
+        val next = first.copy(
+            stationId = "second", jumpName = "后来名称", jumpAppId = "fixture-second",
+            lat = 34.65, lng = 112.45, distanceMeters = 50.0,
+        )
+        val row = ChargeRows.group(listOf(first, next)).single()
+        assertEquals("fixture-app", row.jumpAppId)
+        assertEquals(null, row.jumpName)
+        assertEquals(34.65, row.lat)
+        assertEquals(50.0, row.distanceMeters)
+    }
+
 }

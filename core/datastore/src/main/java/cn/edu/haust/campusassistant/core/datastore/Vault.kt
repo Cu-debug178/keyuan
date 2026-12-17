@@ -84,6 +84,7 @@ class Vault(context: Context) {
                 KEY_AIRCON_JWT,
                 KEY_AIRCON_SESSION,
                 KEY_AIRCON_FAIL_AT,
+                CampusLoginMemory.SCHOOL_LOCK_UNTIL,
             ).forEach { prefs.remove(stringPreferencesKey(it)) }
             CampusAccount.entries.forEach { realm ->
                 prefs.remove(stringPreferencesKey(realm.nameKey))

@@ -92,7 +92,8 @@ object ChargeRows {
         val groups = LinkedHashMap<String, MutableGroup>()
         for (item in items) {
             if (item.provider.isEmpty()) continue
-            val name = item.rawName.trim().ifEmpty { item.stationId.trim() }
+            // JS: String(item.name || item.stationId || '').trim() —— 仅空串回退，纯空白保留为空名
+            val name = item.rawName.ifEmpty { item.stationId }.trim()
             val areaId = item.areaId
             val key = "${item.provider}|$name|$areaId"
             val group = groups.getOrPut(key) { MutableGroup(item.provider, name, areaId) }
@@ -102,20 +103,22 @@ object ChargeRows {
             group.chargingPorts += item.chargingPorts
             if (item.zone.isNotBlank()) group.zones.add(item.zone)
             if (item.online) group.online = true
-            if (group.jumpName == null && !item.jumpName.isNullOrBlank()) {
+            if (group.jumpName.isNullOrEmpty() && group.jumpAppId.isNullOrEmpty() &&
+                (!item.jumpName.isNullOrEmpty() || !item.jumpAppId.isNullOrEmpty())) {
                 group.jumpName = item.jumpName
                 group.jumpAppId = item.jumpAppId
             }
             item.maxElapsedMinutes?.let { elapsed ->
                 group.maxElapsed = group.maxElapsed?.let { maxOf(it, elapsed) } ?: elapsed
             }
-            item.distanceMeters?.takeIf { it.isFinite() }?.let { distance ->
+            val distance = item.distanceMeters?.takeIf { it.isFinite() }
+            distance?.let {
                 group.distance = group.distance?.let { minOf(it, distance) } ?: distance
             }
             val lat = item.lat?.takeIf { it.isFinite() }
             val lng = item.lng?.takeIf { it.isFinite() }
             if (lat != null && lng != null) {
-                group.coords.add(Coordinate(lat, lng, item.distanceMeters))
+                group.coords.add(Coordinate(lat, lng, distance))
             }
             for (c in item.connectors) {
                 // 插口带所属设备，绝不丢设备归属（ChargersPage 按设备分组渲染）

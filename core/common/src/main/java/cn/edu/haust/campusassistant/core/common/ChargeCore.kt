@@ -42,13 +42,12 @@ object ChargeCore {
         "zzsx" to "双新电器",
         "cdz" to "充电桩平台",
         "leyaoyao" to "乐摇摇",
-        "lyy" to "乐摇摇",
         "isfdz" to "大功率快充",
     )
 
-    /** 后端 alertProviderDisplay 的权威中文名（internal/api/alert_handlers.go）。 */
+    /** 后端 alertProviderDisplay 的权威中文名（internal/api/alert_handlers.go）；与原仓一致，未登记的 provider 原样展示。 */
     fun providerLabel(provider: String): String =
-        PROVIDER_LABELS[provider] ?: provider.ifBlank { "未知平台" }
+        PROVIDER_LABELS[provider] ?: provider.ifEmpty { "未知平台" }
 
     /**
      * 楼栋展示名：把后端原始名规范成用户看得懂的短名。
@@ -78,7 +77,7 @@ object ChargeCore {
         Regex("^河科大(?:开元校区)?(.+)$") to { m -> m.groupValues[1] },
     )
 
-    fun zoneLabel(zone: String?): String? = when (zone?.trim()?.lowercase()) {
+    fun zoneLabel(zone: String?): String? = when (zone?.lowercase()) {
         "north" -> "北区"
         "south" -> "南区"
         else -> null
@@ -96,7 +95,7 @@ object ChargeCore {
         if (key.isEmpty() || key.length > 255) return false
         val parts = key.split('|')
         if (parts.size < 3) return false
-        return parts[0].isNotBlank() && parts[1].isNotBlank()
+        return parts[0].isNotEmpty() && parts[1].isNotEmpty()
     }
 
     /** `portKey = provider|port|stationId|connectorId`（跨端端口主键）。 */
@@ -319,7 +318,7 @@ object ChargeCore {
     fun occupancyPercent(totalPorts: Int, freePorts: Int): Int {
         if (totalPorts <= 0) return 0
         if (freePorts <= 0) return 100
-        return max(0, min(100, (((totalPorts - freePorts).toFloat() / totalPorts) * 100).roundToInt()))
+        return max(0, min(100, (((totalPorts - freePorts).toDouble() / totalPorts) * 100).roundToInt()))
     }
 
     /**
@@ -344,7 +343,7 @@ object ChargeCore {
     fun occupancyLabel(totalPorts: Int, freePorts: Int): String {
         if (totalPorts <= 0) return "未接入插口数据"
         if (freePorts == 0) return "已满 · 无空闲口"
-        val occupancy = max(0, min(100, (((totalPorts - freePorts).toFloat() / totalPorts) * 100).roundToInt()))
+        val occupancy = max(0, min(100, (((totalPorts - freePorts).toDouble() / totalPorts) * 100).roundToInt()))
         return when {
             occupancy >= 90 -> "$occupancy% 紧张占用"
             occupancy < 60 -> "车位极充裕 · 推荐前往"
@@ -486,7 +485,8 @@ object ChargeCore {
         val byFreeFirst: Comparator<T> = compareByDescending { freeOf(it) > 0 }
         val byDistance: Comparator<T> =
             compareBy { distanceOf(it) ?: UNKNOWN_DISTANCE }
-        val byName: Comparator<T> = compareBy { nameOf(it) }
+        val collator = java.text.Collator.getInstance()
+        val byName: Comparator<T> = Comparator { a, b -> collator.compare(nameOf(a), nameOf(b)) }
         return when (mode) {
             SortMode.FREE -> rows.sortedWith(
                 compareByDescending<T> { freeOf(it) }.then(byDistance).then(byName),

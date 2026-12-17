@@ -22,6 +22,39 @@ import kotlin.math.min
  */
 object GlassEffects {
 
+    private const val FLASH_AGSL = """
+        uniform shader surface;
+        uniform float2 center;
+        uniform float reach;
+        uniform float amount;
+
+        half4 main(float2 point) {
+            half4 color = surface.eval(point);
+            if (color.a <= 0.0) return color;
+            float3 glass = float3(color.rgb) / float(color.a);
+            float2 delta = (point - center) / max(reach, 1.0);
+            float glow = amount * exp(-dot(delta, delta));
+            float luma = max(dot(glass, float3(0.2126, 0.7152, 0.0722)), 0.0001);
+            glass *= pow(luma, 1.0 / (1.0 + glow)) / luma;
+            return half4(clamp(glass, 0.0, 1.0) * color.a, color.a);
+        }
+    """
+
+    /** 在现有材质上应用 MIT 上游 engine.ts 的 GLOW 亮度变化。 */
+    fun createFlashEffect(): ((Float, Float, Float, Float) -> RenderEffect)? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        return runCatching {
+            val shader = RuntimeShader(FLASH_AGSL)
+            val effect: (Float, Float, Float, Float) -> RenderEffect = { x, y, reach, amount ->
+                shader.setFloatUniform("center", x, y)
+                shader.setFloatUniform("reach", reach)
+                shader.setFloatUniform("amount", amount)
+                AndroidRenderEffect.createRuntimeShaderEffect(shader, "surface").asComposeRenderEffect()
+            }
+            effect
+        }.getOrNull()
+    }
+
     private const val SURFACE_LIGHT_AGSL = """
         uniform float2 bounds;
         uniform float cornerRadius;
@@ -65,31 +98,45 @@ object GlassEffects {
             float reflection = rim * (0.14 + 0.43 * down + 0.23 * right + 0.20 * left);
             float reach = clamp(max(bounds.x, bounds.y) * 0.9, 36.0 * pixelsPerDp, 180.0 * pixelsPerDp);
             float touchDistance = length(point - press.xy) / reach;
-            float touch = (1.0 - smoothstep(0.0, 1.0, touchDistance)) * press.z;
-            float light = clamp(reflection * mix(1.0, 0.43, dark) * thickness +
-                touch * mix(0.32, 0.22, dark), 0.0, 0.94);
+            float touch = max(1.0 - touchDistance, 0.0) * press.z;
+            float rimLight = clamp(reflection * mix(1.0, 0.43, dark) * thickness, 0.0, 0.94);
+            float touchLight = clamp(touch * mix(0.30, 0.16, dark), 0.0, 1.0);
 
             float3 pigment = mix(float3(0.34, 0.36, 0.44), float3(0.02, 0.025, 0.045), dark);
-            return half4(pigment * shade * (1.0 - light) + float3(light),
-                shade * (1.0 - light) + light);
+            // Rim is the glass's own reflection; LIGHT is then laid over the finished glass as
+            // white, exactly as engine.ts:1573-1577 (`mix(glass, vec3(1), min(white, 1))`).
+            float3 glass = pigment * shade * (1.0 - rimLight) + float3(rimLight);
+            float alpha = shade * (1.0 - rimLight) + rimLight;
+            float mixWhite = clamp(touchLight, 0.0, 1.0);
+            glass = mix(glass, float3(1.0), mixWhite);
+            alpha = mix(alpha, 1.0, mixWhite);
+            return half4(glass, alpha);
         }
     """
 
     private const val LIQUID_GLASS_AGSL = """
         uniform shader composable;
         uniform float2 iResolution;
+        uniform float samplePadding;
         uniform float cornerRadius;
         uniform float refractionPx;
         uniform float isDark;
+        uniform float colorSplit;
 
         float sdRoundedBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + r;
             return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
         }
 
+        half4 sampleBackdrop(float2 point) {
+            float2 sampleSize = iResolution + 2.0 * samplePadding;
+            return composable.eval(clamp(point, float2(0.5), sampleSize - 0.5));
+        }
+
         half4 main(float2 fragCoord) {
+            float2 point = fragCoord - samplePadding;
             float2 halfSize = iResolution * 0.5;
-            float2 p = fragCoord - halfSize;
+            float2 p = point - halfSize;
             float r = min(cornerRadius, min(halfSize.x, halfSize.y));
             float dist = sdRoundedBox(p, halfSize, r);
 
@@ -97,14 +144,17 @@ object GlassEffects {
             float t = clamp(1.0 - abs(dist) / rimBand, 0.0, 1.0);
             float rim = t * t;
             float2 dir = length(p) > 0.001 ? normalize(p) : float2(0.0);
-            float2 sampleCoord = clamp(
-                fragCoord - dir * (rim * refractionPx),
-                float2(0.5),
-                iResolution - float2(0.5)
-            );
-            half4 color = composable.eval(sampleCoord);
+            float2 bend = -dir * (rim * refractionPx);
+            half4 color = sampleBackdrop(fragCoord + bend);
+            if (colorSplit > 0.0 && rim > 0.0 && color.a > 0.0) {
+                half4 red = sampleBackdrop(fragCoord + bend * (1.0 + colorSplit));
+                half4 blue = sampleBackdrop(fragCoord + bend * (1.0 - colorSplit));
+                // Use the centre alpha for all channels, including beside a transparent source edge.
+                if (red.a > 0.0) color.r = red.r / red.a * color.a;
+                if (blue.a > 0.0) color.b = blue.b / blue.a * color.a;
+            }
 
-            float topFactor = clamp(1.0 - (fragCoord.y / max(1.0, iResolution.y)) * 1.85, 0.0, 1.0);
+            float topFactor = clamp(1.0 - (point.y / max(1.0, iResolution.y)) * 1.85, 0.0, 1.0);
             float rimBoost = rim * (isDark > 0.5 ? 0.12 : 0.22) * (0.35 + 0.65 * topFactor);
             // The backdrop is premultiplied. Transparent pixels must stay transparent at the rim.
             color.rgb = min(color.rgb + half3(rimBoost) * color.a, half3(color.a));
@@ -163,26 +213,28 @@ object GlassEffects {
         blurRadiusPx: Float,
         dark: Boolean,
         saturate: Float = 1.50f,
+        samplePaddingPx: Int = 0,
+        dispersion: Float = 0.12f,
     ): RenderEffect? {
         if (blurRadiusPx <= 0.5f) return null
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
-        return runCatching {
-            val blurEffect = createBlurAndroidEffect(blurRadiusPx, saturate)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                widthPx > 2f &&
-                heightPx > 2f
-            ) {
+        val blurEffect = runCatching { createBlurAndroidEffect(blurRadiusPx, saturate) }
+            .getOrNull() ?: return null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && widthPx > 2f && heightPx > 2f) {
+            val refraction = runCatching {
                 createAgslChainedEffect(
                     blurEffect = blurEffect,
                     widthPx = widthPx,
                     heightPx = heightPx,
                     cornerRadiusPx = cornerRadiusPx,
                     dark = dark,
-                ).asComposeRenderEffect()
-            } else {
-                blurEffect.asComposeRenderEffect()
-            }
-        }.getOrNull()
+                    samplePaddingPx = samplePaddingPx,
+                    colorSplit = dispersion.coerceAtLeast(0f) * 0.35f,
+                )
+            }.getOrNull()
+            if (refraction != null) return refraction.asComposeRenderEffect()
+        }
+        return blurEffect.asComposeRenderEffect()
     }
 
     @RequiresApi(31)
@@ -209,12 +261,16 @@ object GlassEffects {
         heightPx: Float,
         cornerRadiusPx: Float,
         dark: Boolean,
+        samplePaddingPx: Int,
+        colorSplit: Float,
     ): AndroidRenderEffect {
         val shader = RuntimeShader(LIQUID_GLASS_AGSL).apply {
             setFloatUniform("iResolution", widthPx, heightPx)
+            setFloatUniform("samplePadding", samplePaddingPx.toFloat())
             setFloatUniform("cornerRadius", cornerRadiusPx.coerceIn(0f, min(widthPx, heightPx) * 0.5f))
             setFloatUniform("refractionPx", min(10f, min(widthPx, heightPx) * 0.14f))
             setFloatUniform("isDark", if (dark) 1f else 0f)
+            setFloatUniform("colorSplit", colorSplit)
         }
         val agsl = AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable")
         return AndroidRenderEffect.createChainEffect(agsl, blurEffect)

@@ -359,6 +359,11 @@ class AppPrefs internal constructor(
         store.edit { it[K_CX_LAST_ACCOUNT] = clean }
     }
 
+    /** 仅退出学习通时清掉上次账号（原仓 clearChaoxing 删除 CHAOXING_LAST_ACCOUNT_KEY）。 */
+    suspend fun clearChaoxingLastAccount() {
+        store.edit { it.remove(K_CX_LAST_ACCOUNT) }
+    }
+
     /** 清空本机业务偏好（「清除登录凭据」会调用；保留引导完成标记与主题）。 */
     suspend fun clearBusinessPrefs() {
         store.edit {

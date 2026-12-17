@@ -36,8 +36,8 @@ import cn.edu.haust.campusassistant.core.capability.GlassEffects
 import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropLayer
 import cn.edu.haust.campusassistant.core.design.theme.LocalBackdropOrigin
 import cn.edu.haust.campusassistant.core.design.theme.LocalInsideBackdropSource
-import cn.edu.haust.campusassistant.core.design.theme.LocalReducedMotion
 import cn.edu.haust.campusassistant.core.design.token.CCGlass
+import kotlin.math.ceil
 
 /** 从 Shape 解析实际绘制的圆角半径（px）；胶囊/椭圆返回 `-1f` 让着色器取最大圆角。 */
 private fun Shape.resolveCornerRadiusPx(size: Size, layoutDirection: LayoutDirection, density: Density): Float =
@@ -91,9 +91,10 @@ fun Modifier.ccGlassLighting(
                 drawPath(outline, finish, style = Stroke(3.dp.toPx()))
                 drawPath(outline, rim, style = Stroke(2.dp.toPx()))
                 if (amount > 0f) {
+                    val opacity = ((if (dark) 0.16f else 0.30f) * amount).coerceIn(0f, 1f)
                     drawRect(
                         Brush.radialGradient(
-                            listOf(Color.White.copy(alpha = (if (dark) 0.22f else 0.32f) * amount), Color.Transparent),
+                            listOf(Color.White.copy(alpha = opacity), Color.White.copy(alpha = 0f)),
                             center = spot,
                             radius = (size.maxDimension * 0.9f).coerceIn(36.dp.toPx(), 180.dp.toPx()),
                         ),
@@ -148,10 +149,11 @@ fun Modifier.ccLiquidBackdrop(
     val defaultOrigin = LocalBackdropOrigin.current
     val resolvedOrigin = sourceWindowOrigin ?: defaultOrigin
     val insideSource = LocalInsideBackdropSource.current
-    val reduced = LocalReducedMotion.current
     val density = LocalDensity.current
 
-    if (!refraction || insideSource || backdropLayer == null || reduced) {
+    // upstream engine.ts:13 "prefers-reduced-motion freezes every spring at its target":
+    // the static shader still renders. Only the animation layers below consult LocalReducedMotion.
+    if (!refraction || insideSource || backdropLayer == null) {
         return this.background(tint, shape)
     }
 
@@ -159,8 +161,10 @@ fun Modifier.ccLiquidBackdrop(
     var componentSize by remember { mutableStateOf(IntSize.Zero) }
     val blurPx = with(density) { blurRadius.toPx() }
     val cornerPx = with(density) { cornerRadius.toPx() }
+    // Give the blur real surroundings to read beyond the glass outline.
+    val samplePadding = ceil(3f * blurPx.coerceIn(0f, 80f)).toInt()
 
-    val effect = remember(componentSize.width, componentSize.height, cornerPx, blurPx, dark, saturate) {
+    val effect = remember(componentSize, cornerPx, blurPx, dark, saturate, samplePadding) {
         if (componentSize.width <= 1 || componentSize.height <= 1) {
             null
         } else {
@@ -171,6 +175,7 @@ fun Modifier.ccLiquidBackdrop(
                 blurRadiusPx = blurPx,
                 dark = dark,
                 saturate = saturate,
+                samplePaddingPx = samplePadding,
             )
         }
     }
@@ -191,12 +196,18 @@ fun Modifier.ccLiquidBackdrop(
                     val relX = windowOffset.x - resolvedOrigin.x
                     val relY = windowOffset.y - resolvedOrigin.y
                     sampledLayer.renderEffect = effect
-                    sampledLayer.record {
-                        translate(left = -relX, top = -relY) {
+                    val sampleSize = IntSize(
+                        componentSize.width + 2 * samplePadding,
+                        componentSize.height + 2 * samplePadding,
+                    )
+                    sampledLayer.record(size = sampleSize) {
+                        translate(left = samplePadding - relX, top = samplePadding - relY) {
                             drawLayer(backdropLayer)
                         }
                     }
-                    drawLayer(sampledLayer)
+                    translate(left = -samplePadding.toFloat(), top = -samplePadding.toFloat()) {
+                        drawLayer(sampledLayer)
+                    }
                 }
                 drawRect(color = tint)
             }

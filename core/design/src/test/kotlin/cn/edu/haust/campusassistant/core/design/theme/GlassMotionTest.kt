@@ -12,6 +12,29 @@ import org.junit.Test
  */
 class GlassMotionTest {
 
+    @Test
+    fun `held light rises with slight bounce and fades with critical damping`() {
+        assertEquals(0.8f, GlassPressLight.dampingRatio(held = true), 0.0001f)
+        assertEquals(1f, GlassPressLight.dampingRatio(held = false), 0.0001f)
+        assertEquals(685.389f, GlassPressLight.stiffness(held = true), 0.01f)
+        assertEquals(223.801f, GlassPressLight.stiffness(held = false), 0.01f)
+    }
+
+    @Test
+    fun `brief lens flash fades as it spreads`() {
+        val flash = GlassChoiceFlash()
+        assertTrue(flash.step(0.05f))
+        val peakAmount = flash.amount
+        val peakReach = flash.reach
+        assertTrue(peakAmount > 1.4f)
+        repeat(4) { assertTrue(flash.step(0.05f)) }
+        assertTrue(flash.amount < peakAmount)
+        assertTrue(flash.reach > peakReach)
+        repeat(20) { flash.step(0.05f) }
+        assertEquals(0f, flash.amount, 0f)
+        assertFalse(flash.step(0.05f))
+    }
+
     // ── GlassPull（engine.ts:522-558）───────────────────────────────────────
     @Test
     fun `pull constants match reference engine PULL`() {

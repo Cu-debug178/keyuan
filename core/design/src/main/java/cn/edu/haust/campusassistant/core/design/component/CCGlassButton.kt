@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -157,12 +158,15 @@ fun CCGlassButton(
         animationSpec = if (animateGlass) spring(dampingRatio = 0.6f, stiffness = 256f) else tween(0),
         label = "glass-button-press",
     )
-    val glow = rememberGlassPressGlow(pressedOrHeld, animateGlass)
+    // A tap can put the action in its pending state before its optical response is over.
+    val flashEnabled = refraction && !reduced && enabled
+    val flash = rememberGlassButtonFlash(interaction, flashEnabled) { pull.size }
+    val heldLight = rememberGlassHeldLight(pressedOrHeld, animateGlass)
     var pressPoint by remember { mutableStateOf(Offset.Unspecified) }
     // 参考 LIGHT：亮斑固定在按下落点，不跟随拖动。图标钮无 pointerInput 也由交互事件拿到落点。
     LaunchedEffect(interaction) {
         interaction.interactions.collect { event ->
-            if (event is androidx.compose.foundation.interaction.PressInteraction.Press) {
+            if (event is PressInteraction.Press) {
                 pressPoint = event.pressPosition
             }
         }
@@ -349,18 +353,6 @@ fun CCGlassButton(
             },
         )
         .clip(shape)
-        .then(surfaceModifier)
-        .then(
-            if (refraction) {
-                Modifier.ccGlassLighting(
-                    shape = shape,
-                    dark = dark,
-                    strength = lightingStrength,
-                    pressPosition = { pressPoint },
-                    pressAmount = { if (animateGlass) glow.value else 0f },
-                )
-            } else Modifier,
-        )
         .border(1.dp, if (refraction && isGlass) Color.Transparent else borderColor, shape)
         .clickable(
             enabled = active,
@@ -400,13 +392,32 @@ fun CCGlassButton(
                 }
             }
         }
-        .padding(horizontal = if (isIcon) 0.dp else hPad)
-
     Box(
         modifier = baseModifier,
         contentAlignment = Alignment.Center,
     ) {
+        val materialFlash = if (flashEnabled) Modifier.ccGlassFlash { _, _ -> flash.value } else Modifier
+        Box(
+            Modifier.matchParentSize()
+                .then(materialFlash)
+                .then(surfaceModifier)
+                .then(
+                    if (refraction) Modifier.ccGlassLighting(shape, dark, lightingStrength) else Modifier,
+                ),
+        )
+        if (animateGlass) {
+            Box(
+                Modifier.matchParentSize().ccGlassLighting(
+                    shape = shape,
+                    dark = dark,
+                    strength = 0f,
+                    pressPosition = { if (enablePull && pull.holding) pull.downLocal else pressPoint },
+                    pressAmount = { heldLight.value },
+                ),
+            )
+        }
         Row(
+            modifier = Modifier.padding(horizontal = if (isIcon) 0.dp else hPad),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center,
         ) {

@@ -314,6 +314,12 @@ fun GlassTabBar(
                     spotColor = pillShadowColor,
                 )
                 .clip(shape)
+                .ccGlassLensLandingLight(
+                    traveling = traveling,
+                    enabled = animateLens,
+                    canLand = pressedSlot == null && !isDragging && holdLensPos == null,
+                    aspect = slotWidth.value / CCGlass.ButtonHeight.value,
+                )
                 .background(indicatorBrush)
                 .border(
                     width = 1.dp,
