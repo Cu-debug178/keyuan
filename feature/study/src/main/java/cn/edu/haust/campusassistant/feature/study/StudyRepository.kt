@@ -165,29 +165,15 @@ class StudyRepository(
         _state.update { it.copy(eamsBusy = true, eamsError = null) }
         try {
             val previous = _state.value
-            val coursePage = tryEams { requestEamsTable(isCourse = true) }
-            if (coursePage?.let(::eamsLogin) == true || coursePage?.body?.let(EamsParser::parseCourseTableHtml)?.loginRequired == true) {
-                val verify = probeSchoolSession()
-                val (needsAuth, errMsg) = classifyEamsAuthOutcome(verify)
-                if (verify?.verified != true) {
-                    vault.write(Vault.KEY_EAMS_META, null)
-                }
-                CampusAuthDiag.record(
-                    stage = "eams_course_login_detected",
-                    url = coursePage?.finalUrl.orEmpty(),
-                    httpStatus = coursePage?.status,
-                    outcome = if (verify?.verified == true) "still_authenticated" else "auth_failed",
-                    reason = verify?.failure?.name ?: "VERIFY_NULL",
-                )
-                _state.update {
-                    it.copy(
-                        eamsAuthRequired = needsAuth,
-                        eamsError = errMsg,
-                    )
-                }
-                return@withContext
+            val courseRequest = requestEamsTableWithSessionRetry(isCourse = true)
+            val coursePage = courseRequest.response
+            if (coursePage?.let { eamsLogin(it) || EamsParser.parseCourseTableHtml(it.body).loginRequired } == true) {
+                val (needsAuth, errMsg) = classifyEamsAuthOutcome(courseRequest.session)
+                _state.update { it.copy(eamsAuthRequired = needsAuth, eamsError = errMsg) }
+                if (needsAuth) return@withContext
             }
-            val parsedCourse = coursePage?.body?.let(EamsParser::parseCourseTableHtml)
+            val parsedCourse = coursePage?.takeIf(::usableEamsTable)?.body?.let(EamsParser::parseCourseTableHtml)
+                ?.takeUnless { it.loginRequired }
             val now = System.currentTimeMillis()
             val verifyIdentity = if (parsedCourse?.recognized == true) probeSchoolSession()?.takeIf { it.verified }?.info else null
             var courseData = previous.courses
@@ -222,23 +208,16 @@ class StudyRepository(
                 _state.update { it.copy(courses = courseData) }
             }
 
-            delay(700L)
-            val examPage = tryEams { requestEamsTable(isCourse = false) }
-            val parsedExams = examPage?.body?.let(EamsParser::parseExamTableHtml)
-            val examLoginPage = examPage?.let(::eamsLogin) == true || parsedExams?.loginRequired == true
-            val examVerify = if (examLoginPage && parsedCourse?.recognized != true) probeSchoolSession() else null
+            delay(350L)
+            val examRequest = requestEamsTableWithSessionRetry(isCourse = false)
+            val examPage = examRequest.response
+            val parsedExams = examPage?.takeIf(::usableEamsTable)?.body?.let(EamsParser::parseExamTableHtml)
+                ?.takeUnless { it.loginRequired }
+            val examLoginPage = examPage?.let {
+                eamsLogin(it) || EamsParser.parseExamTableHtml(it.body).loginRequired
+            } == true
             val examNeedsLogin = examLoginPage && parsedCourse?.recognized != true &&
-                classifyEamsAuthOutcome(examVerify).first
-            if (examLoginPage) {
-                vault.write(Vault.KEY_EAMS_META, null)
-                CampusAuthDiag.record(
-                    stage = "eams_exam_login_detected",
-                    url = examPage?.finalUrl.orEmpty(),
-                    httpStatus = examPage?.status,
-                    outcome = if (examNeedsLogin) "auth_failed" else "kept_session",
-                    reason = examVerify?.failure?.name ?: if (parsedCourse?.recognized == true) "COURSE_OK" else "VERIFY_NULL",
-                )
-            }
+                classifyEamsAuthOutcome(examRequest.session).first
             val examData = if (parsedExams?.recognized == true && !examNeedsLogin) {
                 ExamTableData(parsedExams.term.ifBlank { courseData.term }, parsedExams.exams, now)
                     .also { snapshots.save(KEY_EXAMS, encodeExams(it)) }
@@ -277,6 +256,29 @@ class StudyRepository(
             val today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
             prefs.setWeekAnchor(week, today.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY)).toString())
         }
+    }
+
+    private data class EamsTableRequest(val response: CampusHttpResponse?, val session: SchoolVerifyResult? = null)
+
+    private suspend fun requestEamsTableWithSessionRetry(isCourse: Boolean): EamsTableRequest {
+        val first = tryEams { requestEamsTable(isCourse) } ?: return EamsTableRequest(null)
+        val loginPage = eamsLogin(first) || if (isCourse) {
+            EamsParser.parseCourseTableHtml(first.body).loginRequired
+        } else {
+            EamsParser.parseExamTableHtml(first.body).loginRequired
+        }
+        if (!loginPage) return EamsTableRequest(first)
+
+        vault.write(Vault.KEY_EAMS_META, null)
+        val session = probeSchoolSession()
+        CampusAuthDiag.record(
+            stage = if (isCourse) "eams_course_session" else "eams_exam_session",
+            url = first.finalUrl,
+            outcome = if (session?.verified == true) "retry" else "auth_failed",
+            reason = session?.failure?.name.orEmpty(),
+        )
+        val response = if (session?.verified == true) tryEams { requestEamsTable(isCourse) } else first
+        return EamsTableRequest(response, session)
     }
 
     private suspend fun requestEamsTable(isCourse: Boolean): CampusHttpResponse? {
@@ -339,7 +341,7 @@ class StudyRepository(
             ids = info.ids.ifBlank { ids }
             semester = info.semesterId.ifBlank { semester }
             vault.write(Vault.KEY_EAMS_META, buildJsonObject { put("ids", ids); put("semester", semester) }.toString())
-            delay(700L)
+            delay(500L)
         }
         val query = buildList {
             add("ignoreHead=1")
@@ -352,10 +354,10 @@ class StudyRepository(
         }.joinToString("&")
         val url = "$table?$query"
         val headers = mapOf("Referer" to entry)
-        val response = http.get(url, headers, 8_000L)
-        if (!response.body.contains("请不要过快点击")) return response
+        val response = http.get(url, headers, 10_000L)
+        if (eamsLogin(response) || !response.body.contains("请不要过快点击")) return response
         delay(2_200L)
-        return http.get(url, headers, 8_000L)
+        return http.get(url, headers, 10_000L)
     }
 
     private fun eamsLogin(response: CampusHttpResponse): Boolean =
@@ -1585,6 +1587,10 @@ class StudyRepository(
                 },
             )
         }.getOrNull()
+
+        internal fun usableEamsTable(response: CampusHttpResponse): Boolean =
+            response.status in 200..299 &&
+                !EamsParser.requiresSchoolLogin(response.status, response.finalUrl, response.body)
 
         internal fun classifyEamsAuthOutcome(verify: SchoolVerifyResult?): Pair<Boolean, String> = when {
             verify?.verified == true -> false to "课表暂未更新，已保留上次缓存"

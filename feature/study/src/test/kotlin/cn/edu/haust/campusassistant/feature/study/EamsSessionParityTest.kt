@@ -15,6 +15,16 @@ class EamsSessionParityTest {
         assertTrue(EamsParser.requiresSchoolLogin(401, target, ""))
         assertTrue(EamsParser.requiresSchoolLogin(200, "https://cas.haust.edu.cn/cas/login", ""))
     }
+    @Test fun errorResponsesNeverReplaceTheAcademicSnapshot() {
+        val template = cn.edu.haust.campusassistant.core.network.CampusHttpResponse(
+            200, EamsParser.COURSE_TABLE_URL, "fixture",
+        )
+        assertTrue(StudyRepository.usableEamsTable(template))
+        assertFalse(StudyRepository.usableEamsTable(template.copy(status = 403)))
+        assertFalse(StudyRepository.usableEamsTable(template.copy(status = 500)))
+        assertFalse(StudyRepository.usableEamsTable(template.copy(finalUrl = "https://cas.haust.edu.cn/cas/login")))
+    }
+
     @Test fun semesterIsTakenFromTheLatestCookieOrOfficialInput() {
         val html = """<input name="semester.id" value="32"><input name="ids" value="1234">"""
         assertEquals(EamsPageInfo("1234", "32"), EamsParser.extractPageInfo(html))
