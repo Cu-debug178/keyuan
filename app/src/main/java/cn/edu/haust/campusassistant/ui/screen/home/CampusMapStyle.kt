@@ -133,7 +133,7 @@ object CampusMapStyle {
         // 3. campus-outline
         addLayer(
             "campus-outline", "line",
-            "{\"source\":\"campus\",\"paint\":{\"line-color\":\"${if (dark) "#314763" else "#c4d0df"}\",\"line-width\":1.4}}",
+            "{\"source\":\"campus\",\"paint\":{\"line-color\":\"${if (dark) "#314763" else "#c4d0df"}\",\"line-width\":1.2}}",
         )
         // 4. paved-areas（surface 里 kind != bridge 的部分）
         addLayer(
@@ -207,7 +207,7 @@ object CampusMapStyle {
         // 13. shoreline
         addLayer(
             "shoreline", "line",
-            "{\"source\":\"water\",\"paint\":{\"line-color\":\"${if (dark) "#2d5c8a" else "#6db3e6"}\",\"line-width\":1.1}}",
+            "{\"source\":\"water\",\"paint\":{\"line-color\":\"${if (dark) "#2d5c8a" else "#6db3e6"}\",\"line-width\":1.0}}",
         )
         // 14-19. 三级道路 × 双层描边（`KaiyuanMap.tsx:126-139`）
         // 每条道路先画 casing（描边，宽一点），再画内芯（白）。
@@ -257,7 +257,7 @@ object CampusMapStyle {
             "{\"source\":\"buildings\",\"paint\":{" +
                 "\"fill-color\":\"${if (dark) "#050a12" else "#6b7285"}\"," +
                 "\"fill-opacity\":${if (dark) "0.34" else "0.12"}," +
-                "\"fill-translate\":[1.6,2.2]}}",
+                "\"fill-translate\":[2.2,2.8]}}",
         )
         // 23. building-selected-halo
         addLayer(
@@ -274,6 +274,16 @@ object CampusMapStyle {
                 "\"layout\":{\"line-join\":\"round\",\"line-cap\":\"round\"}," +
                 "\"paint\":{\"line-color\":\"${if (dark) "#d2ceff" else "#ffffff"}\"," +
                 "\"line-width\":1.8,\"line-opacity\":0.95}}",
+        )
+        // 24b. buildings-hit（上游 KaiyuanMap.tsx:292-303）：常驻 style、默认隐藏的透明 3D 命中层；
+        // GLB 模型就绪后挤出隐藏，仅靠它承接点屋顶/墙面的选楼。
+        addLayer(
+            "buildings-hit", "fill-extrusion",
+            "{\"source\":\"buildings\",\"filter\":[\"!=\",[\"get\",\"id\"],\"gongjiao-corridor\"]," +
+                "\"layout\":{\"visibility\":\"none\"},\"paint\":{" +
+                "\"fill-extrusion-color\":\"#000000\"," +
+                "\"fill-extrusion-height\":[\"number\",[\"get\",\"height\"]]," +
+                "\"fill-extrusion-opacity\":0.001}}",
         )
         // 25. buildings-3d（排除 gongjiao-corridor —— 它由 elevated-3d 以悬空连廊渲染）
         addLayer(

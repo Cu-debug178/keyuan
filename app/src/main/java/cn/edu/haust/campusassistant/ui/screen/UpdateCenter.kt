@@ -83,7 +83,16 @@ internal class UpdateCenter(private val context: Context, private val prefs: App
         val directory = File(context.cacheDir, "updates").apply { mkdirs() }
         val target = File(directory, expected + ".apk")
         if (target.isFile && apkSha256(target) == expected && UpdatePackageIdentity.verify(context, target)) return@withContext target
-        val candidates = (listOf(release.apkUrl) + release.mirrors).distinct().take(6)
+        // 对齐 update-config.ts buildApkDownloadUrls：先声明 mirrors，再对 GitHub 主链展开代理前缀，最后直连。
+        val clean = release.apkUrl.trim()
+        val candidates = buildList {
+            release.mirrors.forEach { m -> if (m.trim().startsWith("https://")) add(m.trim()) }
+            if (Regex("^https://(?:github\\.com|objects\\.githubusercontent\\.com|release-assets\\.githubusercontent\\.com)/", RegexOption.IGNORE_CASE).containsMatchIn(clean)) {
+                GITHUB_MIRROR_PREFIXES.forEach { add(it + clean) }
+            }
+            if (clean.startsWith("https://")) add(clean)
+        }.distinct()
+        if (candidates.isEmpty()) throw IOException("发布清单未提供有效的下载地址")
         for (url in candidates) {
             currentCoroutineContext().ensureActive()
             val temp = File.createTempFile("update-", ".part", directory)

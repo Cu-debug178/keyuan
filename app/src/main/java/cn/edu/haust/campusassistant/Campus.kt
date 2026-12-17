@@ -73,6 +73,7 @@ class Campus : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        cn.edu.haust.campusassistant.core.network.CampusAuthDiag.initialize(this)
         runCatching { onAppCreated() }
         appScope.launch {
             prefs.preferences.map { it.dauEnabled }.distinctUntilChanged().collect { enabled ->
@@ -222,6 +223,7 @@ class Campus : Application() {
     }
     val notices by lazy {
         NoticeRepository(campusHttp, noticeStore).apply {
+            sessionRecovery = { recoverCampus(CampusAuthTarget.EAMS) == CampusRelogin.SUCCESS }
             webviewBodyLoader = { url, title ->
                 campusBrowser.loadNoticeHtml(url)?.let { page ->
                     withContext(Dispatchers.Default) {

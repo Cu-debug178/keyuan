@@ -281,6 +281,9 @@ class DormPowerRepository(
         _state.value = if (room != null) DormPowerState(room = room) else DormPowerState()
     }
 
+    /** 清除登录凭据时仅清会话/读数缓存，保留房间绑定（原仓 clearAccountCache 保留 DORM_ROOM_KEY）。 */
+    suspend fun clearCredentialsCache() = clearCache()
+
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         transport.withLock { csrf = "" }
         unlink()

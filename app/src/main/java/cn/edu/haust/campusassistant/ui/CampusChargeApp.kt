@@ -1292,7 +1292,7 @@ fun CampusChargeApp() {
                             if (!classroomToken.isNullOrBlank()) studyRepo.saveClassroomToken(classroomToken)
                             studyRepo.loadClassroomMeta()
                         }
-                        CampusAuthTarget.CHAOXING -> studyRepo.refreshChaoxing(bypassCooldown = true)
+                        CampusAuthTarget.CHAOXING -> studyRepo.refreshAfterChaoxingLogin()
                         CampusAuthTarget.DORM_POWER -> {
                             dormPower.sessionChanged()
                             aircon.clearSession()

@@ -113,6 +113,7 @@ fun MapLibreCampusView(
     var host by remember { mutableStateOf<CampusMapHost?>(null) }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var styleLoaded by remember { mutableStateOf(false) }
+    var activeStyle by remember { mutableStateOf<Style?>(null) }
     var readySeq by remember { mutableIntStateOf(0) }
 
     // 回调用 rememberUpdatedState，避免监听器捕获旧闭包
@@ -214,13 +215,23 @@ fun MapLibreCampusView(
         val m = map ?: return@LaunchedEffect
         val json = styleJson ?: return@LaunchedEffect
         styleLoaded = false
+        activeStyle = null
         m.setStyle(Style.Builder().fromJson(json)) { style ->
             styleLoaded = true
+            activeStyle = style
             // 校区切换：可拖拽范围也要跟着换（开元 bounds ≠ 西苑 bounds）
             runCatching { m.setLatLngBoundsForCameraTarget(maxBoundsOf(bounds)) }
             // style 重建后必须重新应用选中态（参考站 `styledata` 后 reapply）
             applySelection(style, prevId = null, nextId = latestSelectedId)
             host?.overlay?.invalidate()
+        }
+    }
+
+    LaunchedEffect(activeStyle, map, campusId, viewMode, dark) {
+        val nativeMap = map ?: return@LaunchedEffect
+        val style = activeStyle ?: return@LaunchedEffect
+        if (CampusLayers.normalize(campusId) == CampusLayers.CAMPUS_KAIYUAN && viewMode == HomeMapViewMode.D3) {
+            showKaiyuanModels(context.assets, nativeMap, style, dark)
         }
     }
 
@@ -581,7 +592,7 @@ object CampusMapBounds {
 private const val MIN_ZOOM = 14.2
 private const val MAX_ZOOM = 18.8
 
-private val BUILDING_LAYERS = arrayOf("buildings-3d", "building-roofs")
+private val BUILDING_LAYERS = arrayOf("buildings-3d", "building-roofs", MODEL_BUILDING_HIT_ID)
 
 /** 同步高亮用的两个 source（参考站 `['buildings','roofs']`）。 */
 private val SELECTION_SOURCES = listOf("buildings", "roofs")

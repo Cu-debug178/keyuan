@@ -525,6 +525,13 @@ class AirconElectricityRepository(
         unlink()
     }
 
+    /** 清除登录凭据时仅清会话/读数缓存，保留空调房间绑定（原仓 clearAccountCache 保留绑定）。 */
+    suspend fun clearCredentialsCache() = withContext(Dispatchers.IO) {
+        clearSession()
+        snapshots.remove(AIRCON_READING_CACHE)
+        _state.value = AirconState(room = _state.value.room)
+    }
+
     suspend fun clearReadingCache() = refreshes.run("clear-reading") {
         withContext(Dispatchers.IO) {
             snapshots.remove(AIRCON_READING_CACHE)

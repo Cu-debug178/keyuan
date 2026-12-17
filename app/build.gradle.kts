@@ -10,6 +10,11 @@ android {
     namespace = "cn.edu.haust.campusassistant"
     compileSdk = libs.versions.compileSdk.get().toInt()
     buildToolsVersion = "36.0.0"
+    ndkVersion = "28.2.13676358"
+
+    externalNativeBuild {
+        ndkBuild { path = file("src/main/cpp/Android.mk") }
+    }
 
     defaultConfig {
         applicationId = "cn.edu.haust.campusassistant"
@@ -25,6 +30,13 @@ android {
         // 分发包保留 ARM64 和 ARMv7 的 MapLibre 原生库。
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+        externalNativeBuild {
+            ndkBuild {
+                if (System.getProperty("os.name").startsWith("Windows")) {
+                    arguments("HOST_OS=windows")
+                }
+            }
         }
     }
 
@@ -112,4 +124,27 @@ dependencies {
     debugImplementation(libs.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
+}
+
+// Windows 中文工程路径下，NDK make 按系统 ANSI 代码页（GBK）输出 dry-run 命令，
+// 而 AGP 8.13 的 NdkBuildExternalNativeJsonGenerator 固定按 UTF-8 读取，导致
+// android_gradle_build*.json 中项目根路径被替换为 U+FFFD，构建阶段随即找不到 .so。
+// 在 AGP 生成元数据后、构建原生库前按同一编码还原路径，保持普通 Gradle 入口可用。
+tasks.matching { it.name.startsWith("configureNdkBuild") }.configureEach {
+    doLast {
+        val root = rootProject.projectDir.absolutePath
+        if (root.all { it.code <= 0x7f }) return@doLast
+        val gbk = charset("GBK")
+        val mangled = String(root.toByteArray(gbk), Charsets.UTF_8)
+        if (mangled == root) return@doLast
+        val from = mangled.replace("\\", "\\\\")
+        val to = root.replace("\\", "\\\\")
+        val cxxRoot = layout.buildDirectory.dir(".cxx").get().asFile
+        cxxRoot.walkTopDown().filter {
+            it.isFile && (it.name == "android_gradle_build.json" || it.name == "android_gradle_build_mini.json")
+        }.forEach { file ->
+            val text = file.readText(Charsets.UTF_8)
+            if (text.contains(from)) file.writeText(text.replace(from, to), Charsets.UTF_8)
+        }
+    }
 }

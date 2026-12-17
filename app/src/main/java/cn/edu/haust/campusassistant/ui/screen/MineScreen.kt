@@ -43,6 +43,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -102,6 +103,7 @@ import cn.edu.haust.campusassistant.core.common.ChargeLiveIsland
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import cn.edu.haust.campusassistant.core.datastore.GlassMode
+import cn.edu.haust.campusassistant.core.datastore.CampusAccount
 import cn.edu.haust.campusassistant.core.datastore.ThemeMode
 import cn.edu.haust.campusassistant.core.datastore.UserPreferences
 import cn.edu.haust.campusassistant.core.design.component.CCDialog
@@ -128,6 +130,7 @@ import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
+import cn.edu.haust.campusassistant.core.network.CampusAuthDiag
 import cn.edu.haust.campusassistant.feature.study.CampusAuthTarget
 import cn.edu.haust.campusassistant.feature.study.ChaoxingParser
 import cn.edu.haust.campusassistant.feature.study.BellSchedule
@@ -284,6 +287,7 @@ fun MineScreen(
     var query by remember { mutableStateOf("") }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showResetDeviceConfirm by remember { mutableStateOf(false) }
+    var showSchoolAccount by remember { mutableStateOf(false) }
     var showClearCampusConfirm by remember { mutableStateOf(false) }
     var showLogoutChaoxingConfirm by remember { mutableStateOf(false) }
     var statusNote by remember { mutableStateOf("") }
@@ -724,7 +728,7 @@ fun MineScreen(
                                 icon = CCIcons.User,
                                 iosTone = CCIosIconTone.Blue,
                                 dot = loggedIn,
-                                onClick = { onOpenAuth(CampusAuthTarget.EAMS) },
+                                onClick = { if (loggedIn) showSchoolAccount = true else onOpenAuth(CampusAuthTarget.EAMS) },
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
@@ -924,7 +928,9 @@ fun MineScreen(
                                 add(SearchHit("关于应用", "科小喵 · 版本 ${BuildConfig.VERSION_NAME}", null, false, false, "cat", CCIosIconTone.Violet) { page = ProfileSubPage.ABOUT })
                             }
                             if (rowMatches("教务账号", null, accountValue, "")) {
-                                add(SearchHit("教务账号", null, accountValue, loggedIn, false, "user", CCIosIconTone.Blue) { onOpenAuth(CampusAuthTarget.EAMS) })
+                                add(SearchHit("教务账号", null, accountValue, loggedIn, false, "user", CCIosIconTone.Blue) {
+                                    if (loggedIn) showSchoolAccount = true else onOpenAuth(CampusAuthTarget.EAMS)
+                                })
                             }
                             if (rowMatches("数据同步", null, syncValue, "")) {
                                 add(SearchHit("数据同步", null, syncValue, false, false, "sync", CCIosIconTone.Green, onClick = ::syncCampusData))
@@ -1255,6 +1261,34 @@ fun MineScreen(
         }
     }
 
+    if (showSchoolAccount && loggedIn) {
+        var saved by remember { mutableStateOf<Boolean?>(null) }
+        LaunchedEffect(Unit) { saved = app.campusLogin.load(CampusAccount.SCHOOL) != null }
+        CCDialog(onClose = { showSchoolAccount = false }) { dismiss ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("教务账号管理", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("当前状态 · $accountValue", color = pal.text)
+                Text(when (saved) {
+                    true -> "自动续登 · 已通过本机 Keystore 加密保存密码"
+                    false -> "自动续登 · 未保存密码（过期需手动登录）"
+                    null -> "自动续登 · 检测中…"
+                }, color = pal.secondary)
+                CCGlassButton(
+                    onClick = { dismiss(); syncCampusData() },
+                    variant = CCGlassVariant.Primary, block = true, text = "立即同步教务数据",
+                )
+                CCGlassButton(
+                    onClick = { dismiss(); onOpenAuth(CampusAuthTarget.EAMS) },
+                    variant = CCGlassVariant.Secondary, block = true, text = "切换其他教务账号",
+                )
+                CCGlassButton(
+                    onClick = { showSchoolAccount = false; showClearCampusConfirm = true },
+                    variant = CCGlassVariant.Danger, block = true, text = "退出登录并清除凭据",
+                )
+            }
+        }
+    }
+
     // ── 清除登录凭据确认 ────────────────────────────────────────────────
     if (showClearCampusConfirm) {
         CCDialog(onClose = { showClearCampusConfirm = false }) { requestDismiss ->
@@ -1264,7 +1298,7 @@ fun MineScreen(
             ) {
                 Text("清除登录凭据？", color = pal.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "将清除本机保存的教务/学习通 Cookie、登录凭据、课表、考试、通知缓存与空闲教室令牌（不影响充电桩收藏）。",
+                    "将清除本机保存的教务/学习通 Cookie、登录凭据、课表、考试、通知缓存、本地诊断日志与空闲教室令牌（充电桩收藏继续保留）。",
                     color = pal.secondary,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -1278,11 +1312,12 @@ fun MineScreen(
                                 app.study.clearAllCampusData()
                                 app.notices.clearAllCache()
                                 app.card.clearCache()
-                                app.dormPower.clearAll()
-                                app.aircon.clearAll()
+                                app.dormPower.clearCredentialsCache()
+                                app.aircon.clearCredentialsCache()
                                 app.casTokenAuth.clearCache()
                                 app.homeRefresh.clearCache()
                                 app.prefs.clearBusinessPrefs()
+                                CampusAuthDiag.clear()
                                 cn.edu.haust.campusassistant.PushRuntime.cancelAllStored(context, clearNotifications = true)
                             }
                             CampusGlanceWidget.refreshAll(context)
@@ -1606,7 +1641,9 @@ private fun PrivacySubPage(
         "4. 权限最小化原则" to "应用不申请通讯录、短信或通话记录权限。地图定位和测距在前台使用定位权限。开启实况、提醒或自动勿扰时使用相应的系统权限。保存图片到相册和应用内安装更新时按 Android 规范使用相册写入或未知来源安装权限。",
         "5. 匿名活跃与功能热度统计（可一键关闭）" to
             "为帮助作者了解每日使用人数和常用功能并优先维护，应用默认发送匿名页面路径、功能名称、版本号和屏幕尺寸。充电热度使用本机随机访客编号。Umami 返回的临时统计标识仅存内存，关闭统计后清除。统计请求内容不包含学号、姓名、Cookie、IP、定位、搜索词或设备硬件号。你可以在下方随时一键关闭。",
-        "6. 随时可控与彻底清除" to "你可以随时在「设置 → 退出学习通」单独清除学习通会话与缓存，或在「设置 → 清除登录凭据」一键彻底销毁本机所有已保存凭据、Cookie 与账号缓存。项目全部源代码以 MIT 协议公开，欢迎随时审计。",
+        "6. 随时可控与彻底清除" to "你可以随时在「设置 → 退出学习通」单独清除学习通会话与缓存，或在「设置 → 清除登录凭据」一键彻底销毁本机所有已保存凭据、Cookie、本地诊断日志与账号缓存。项目全部源代码以 MIT 协议公开，欢迎随时审计。",
+        "7. 非官方开源声明与校方沟通渠道" to
+            "科小喵为学生自发维护的非官方开源工具，与河南科技大学官方和超星官方无隶属关系。对接口访问、数据展示或合规有建议时，可通过 GitHub 仓库 asweopqvcbmbko-cmyk/kexiaomiao 提交 Issue。",
     )
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -2290,6 +2327,27 @@ private fun FeedbackSubPage(pal: PfPalette, onBack: () -> Unit, onToast: (String
     var groupCopied by remember { mutableStateOf(false) }
     var copiedJob by remember { mutableStateOf<Job?>(null) }
 
+    val app = campus()
+    val study by app.study.state.collectAsState()
+    val online by app.networkAvailableFlow.collectAsState()
+    val haptics = LocalHaptics.current
+    var reportExpanded by remember { mutableStateOf(false) }
+    var reportCopied by remember { mutableStateOf(false) }
+    val diagRevision by CampusAuthDiag.revision.collectAsState()
+    val reportEvents = remember(diagRevision) { CampusAuthDiag.snapshot() }
+    val report = remember(reportEvents, study.eamsAuthRequired, study.courses.hasTable, study.chaoxing.loggedIn, online) {
+        DiagnosticReport.build(
+            reportEvents, BuildConfig.VERSION_NAME, android.os.Build.VERSION.RELEASE, online,
+            !study.eamsAuthRequired && study.courses.hasTable, study.chaoxing.loggedIn,
+        )
+    }
+    LaunchedEffect(reportCopied) {
+        if (reportCopied) {
+            delay(2000L)
+            reportCopied = false
+        }
+    }
+
     val (savingGroupQr, groupQrSaved, onSaveGroupQr) = rememberQrGallerySaver(
         resId = R.drawable.qq_group_qr,
         filePrefix = "KeXiaoMiao-QQ-Group-QR",
@@ -2318,6 +2376,57 @@ private fun FeedbackSubPage(pal: PfPalette, onBack: () -> Unit, onToast: (String
             onToast("已复制 QQ 群号 $QQ_GROUP_NUMBER")
         },
         onSaveGroupQr = onSaveGroupQr,
+        diagnostics = {
+            PfSettingsGroup(pal = pal) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("问题诊断与 Bug 反馈", color = pal.text, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "遇到登录、同步或闪退问题时，可以复制脱敏报告。当前已记录 ${reportEvents.size} 条日志。",
+                        color = pal.secondary, fontSize = 13.5.sp,
+                    )
+                    CCGlassButton(
+                        onClick = {
+                            haptics.light()
+                            val copied = runCatching {
+                                context.getSystemService(ClipboardManager::class.java)
+                                    .setPrimaryClip(ClipData.newPlainText("科小喵脱敏诊断报告", report))
+                            }.isSuccess
+                            reportCopied = copied
+                            onToast(if (copied) "已复制脱敏诊断报告，可直接发到 QQ 群或 Issue" else "复制失败，请展开下方预览手动复制")
+                        },
+                        variant = CCGlassVariant.Primary, block = true, icon = if (reportCopied) CCIcons.Check else CCIcons.Copy,
+                        text = if (reportCopied) "已复制脱敏诊断报告" else "一键复制脱敏诊断报告",
+                    )
+                    CCGlassButton(
+                        onClick = {
+                            haptics.light()
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(DiagnosticReport.issueUrl(report))))
+                            }.onFailure { onToast("无法打开 GitHub，请检查浏览器") }
+                        },
+                        variant = CCGlassVariant.Secondary, block = true,
+                        text = "去 GitHub 提交 Issue（自动带摘要）",
+                    )
+                    Text(
+                        "查看脱敏报告内容 / 清空日志", color = pal.accent, fontSize = 12.sp,
+                        modifier = Modifier.clickableNoRipple { reportExpanded = !reportExpanded },
+                    )
+                    if (reportExpanded) {
+                        SelectionContainer {
+                            Text(report, color = pal.secondary, fontSize = 11.sp, lineHeight = 16.sp)
+                        }
+                        CCGlassButton(
+                            onClick = {
+                                CampusAuthDiag.clear()
+                                // revision 递增会触发重组并重新 snapshot()
+                                onToast("已清空本地诊断日志")
+                            },
+                            variant = CCGlassVariant.Secondary, text = "清空日志",
+                        )
+                    }
+                }
+            }
+        },
     )
 }
 
@@ -2329,6 +2438,7 @@ internal fun FeedbackSubPageContent(
     onBack: () -> Unit,
     onCopyGroupNumber: () -> Unit,
     onSaveGroupQr: () -> Unit,
+    diagnostics: @Composable () -> Unit = {},
 ) {
     val pal = pfPalette()
     val dark = LocalIsDark.current
@@ -2341,6 +2451,7 @@ internal fun FeedbackSubPageContent(
                 .padding(top = 68.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            diagnostics()
             PfSettingsGroup(pal = pal) {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(QQ_GROUP_NAME, color = pal.text, fontSize = 16.5.sp, fontWeight = FontWeight.Bold)

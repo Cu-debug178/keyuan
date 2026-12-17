@@ -85,6 +85,7 @@ class CampusMapStyleTest {
             "building-contact-shadow",
             "building-selected-halo",
             "building-selected-outline",
+            "buildings-hit",
             "buildings-3d",
             "building-roofs",
             "elevated-3d",
@@ -102,8 +103,11 @@ class CampusMapStyleTest {
     @Test
     fun `buildings and roofs and elevated are fill-extrusion with vertical gradient`() {
         val s = style()
-        // 三个 fill-extrusion 图层（buildings-3d / building-roofs / elevated-3d）
-        assertEquals(3, Regex("\"type\":\"fill-extrusion\"").findAll(s).count())
+        // 4 个 fill-extrusion 图层（上游 KaiyuanMap.tsx：buildings-hit + buildings-3d / building-roofs / elevated-3d）
+        assertEquals(4, Regex("\"type\":\"fill-extrusion\"").findAll(s).count())
+        // buildings-hit 常驻且默认隐藏（GLB 就绪后由模型层切到 visible）。
+        assertTrue(s.contains("\"id\":\"buildings-hit\""))
+        assertTrue(Regex("\"id\":\"buildings-hit\",\"type\":\"fill-extrusion\",[^}]*\"visibility\":\"none\"").containsMatchIn(s))
         // 都要有垂直渐变（3D 立体感）
         assertEquals(3, Regex("\"fill-extrusion-vertical-gradient\":true").findAll(s).count())
         // 屋顶与 elevated 必须有 base
