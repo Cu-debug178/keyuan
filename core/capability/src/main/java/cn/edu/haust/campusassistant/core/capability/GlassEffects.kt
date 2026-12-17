@@ -169,18 +169,30 @@ object GlassEffects {
                 if (red.a > 0.0) color.r = red.r / red.a * color.a;
                 if (blue.a > 0.0) color.b = blue.b / blue.a * color.a;
             }
-            // 磨砂：边缘处 sigma 按 frostEdge*edge^1.3 加深（engine.ts:1420），
-            // 锐利弯折采样与磨砂按 frostMix 混合（1=纯磨砂，<1 保留锐利色散）。
-            if (frostBlur > 0.01) {
+            // 磨砂（engine.ts:1385-1428）：只在玻璃内部生效（dist<0）；
+            // 边缘 sigma 按 frostEdge * rim^1.3 加深；13 抽头高斯核近似 frosted() 的 patch 采样。
+            // 锐利弯折结果与磨砂按 frostMix 混合（1=纯磨砂，<1 保留锐利色散）。
+            if (frostBlur > 0.01 && dist < 0.0) {
                 float edgeAmt = clamp(rim, 0.0, 1.0);
                 float sigma = frostBlur * mix(1.0, frostEdge, pow(edgeAmt, 1.3));
                 float2 centerPoint = samplePoint + bend;
-                float2 dd = float2(sigma * 0.55, 0.0);
-                half4 f1 = sampleBackdrop(centerPoint + dd);
-                half4 f2 = sampleBackdrop(centerPoint - dd);
-                half4 f3 = sampleBackdrop(centerPoint + float2(0.0, sigma * 0.55));
-                half4 f4 = sampleBackdrop(centerPoint - float2(0.0, sigma * 0.55));
-                half4 frost = (color + f1 + f2 + f3 + f4) * 0.2;
+                float2 dx = float2(sigma, 0.0);
+                float2 dy = float2(0.0, sigma);
+                half4 frost = color * 0.16;
+                frost += sampleBackdrop(centerPoint + dx * 0.5) * 0.12;
+                frost += sampleBackdrop(centerPoint - dx * 0.5) * 0.12;
+                frost += sampleBackdrop(centerPoint + dy * 0.5) * 0.12;
+                frost += sampleBackdrop(centerPoint - dy * 0.5) * 0.12;
+                float2 d1 = (dx + dy) * 0.353553;
+                float2 d2 = (dx - dy) * 0.353553;
+                frost += sampleBackdrop(centerPoint + d1) * 0.045;
+                frost += sampleBackdrop(centerPoint - d1) * 0.045;
+                frost += sampleBackdrop(centerPoint + d2) * 0.045;
+                frost += sampleBackdrop(centerPoint - d2) * 0.045;
+                frost += sampleBackdrop(centerPoint + dx) * 0.045;
+                frost += sampleBackdrop(centerPoint - dx) * 0.045;
+                frost += sampleBackdrop(centerPoint + dy) * 0.045;
+                frost += sampleBackdrop(centerPoint - dy) * 0.045;
                 color = mix(color, frost, clamp(frostMix, 0.0, 1.0));
             }
 
