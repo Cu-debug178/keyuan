@@ -292,6 +292,37 @@ object BellSchedule {
     private val weekSpaces = Regex("\\s+")
     private val weekToken = Regex("(\\d+)(?:-(\\d+))?")
 
+    /** 周次表达式最小/最大周（`adapters.ts:290-298` 的 `weekRange`）；无有效段返回 null。 */
+    fun weekRange(expr: String): Pair<Int, Int>? {
+        val normalized = java.text.Normalizer.normalize(expr, java.text.Normalizer.Form.NFKC).trim()
+        if (normalized.isEmpty()) return null
+        var min = Int.MAX_VALUE
+        var max = Int.MIN_VALUE
+        for (rawPart in normalized.split(weekSeparators)) {
+            val part = rawPart.trim()
+            if (part.isEmpty()) continue
+            val cleaned = part
+                .replace(weekLabels, " ")
+                .replace(weekRangeMarks, "-")
+                .replace(weekRangeSpaces, "-")
+                .trim()
+            if (cleaned.isEmpty()) continue
+            for (token in cleaned.split(weekSpaces)) {
+                if (token.isEmpty()) continue
+                val bounds = weekToken.matchEntire(token)?.groupValues ?: continue
+                val from = bounds[1].toIntOrNull() ?: continue
+                val to = bounds[2].ifEmpty { bounds[1] }.toIntOrNull() ?: continue
+                if (from <= 0 || to < from || to > 30) continue
+                min = minOf(min, from)
+                max = maxOf(max, to)
+            }
+        }
+        return if (min != Int.MAX_VALUE && max != Int.MIN_VALUE) min to max else null
+    }
+
+    /** 本地日期所在周的周一（ISO yyyy-MM-dd，`adapters.ts:204-211` localMondayString）。 */
+    fun localMondayString(date: LocalDate = LocalDate.now()): String = mondayOf(date).toString()
+
     /** 把节次列表拆成连续段（`adapters.ts:315-331` 的 `runs`）。 */
     fun runs(periods: List<Int>): List<Pair<Int, Int>> {
         val ps = periods.filter { it > 0 }.distinct().sorted()

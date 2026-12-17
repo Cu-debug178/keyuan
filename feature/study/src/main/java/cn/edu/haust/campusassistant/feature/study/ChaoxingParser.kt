@@ -602,6 +602,30 @@ object ChaoxingParser {
     fun activityKey(activity: ChaoxingActivity): String =
         "activity:${activity.courseId}:${activity.activeId.ifBlank { activity.title.trim() }}"
 
+    /**
+     * 任务稳定身份（`adapters.ts:65-90` taskIdentityKey）：去掉超星会变化的签名查询参数，
+     * 排序剩余 query；课程 NFKC+小写+空白折叠；url 为空时退回标题。用于本地手动完成记录对账。
+     */
+    fun taskIdentityKey(kind: String, course: String, title: String, url: String): String {
+        fun normPart(value: String): String = Normalizer.normalize(value, Normalizer.Form.NFKC)
+            .trim().lowercase().replace(Regex("\\s+"), " ")
+        fun stableUrl(value: String): String {
+            if (value.isBlank()) return ""
+            val parsed = value.toHttpUrlOrNull() ?: return value.substringBefore('#')
+            val builder = parsed.newBuilder()
+            val dropped = setOf("enc", "workenc", "openc", "token", "sign", "signature", "timestamp", "_t", "random")
+            val kept = (0 until parsed.querySize)
+                .map { index -> parsed.queryParameterName(index) to parsed.queryParameterValue(index) }
+                .filter { (name, _) -> name.lowercase() !in dropped }
+                .sortedBy { it.first }
+            builder.query(null)
+            kept.forEach { (name, value) -> builder.addQueryParameter(name, value) }
+            return builder.build().toString()
+        }
+        val subject = stableUrl(url).ifBlank { normPart(title) }
+        return "${kind}|${normPart(course)}|$subject"
+    }
+
     /** 课程名归一化（`chaoxing.ts:33-34`）：NFKC、去书名号、空白折叠、小写。 */
     fun normalizeCourseName(name: String): String =
         Normalizer.normalize(name, Normalizer.Form.NFKC)

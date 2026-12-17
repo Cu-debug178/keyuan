@@ -371,4 +371,20 @@ class ScheduleTest {
         assertEquals(listOf("B", "A", "C"), BellSchedule.examsSorted(listOf(next, late, early)).map { it.name })
     }
 
+
+    @Test
+    fun adapterWeekRangeMondayAndTaskIdentityMatchUpstream() {
+        assertEquals(1 to 16, BellSchedule.weekRange("1-16周"))
+        assertEquals(1 to 15, BellSchedule.weekRange("1-15单周"))
+        assertEquals(2 to 16, BellSchedule.weekRange("[2-6],[8-16]"))
+        assertEquals(13 to 13, BellSchedule.weekRange("第13周"))
+        assertEquals(null, BellSchedule.weekRange("无"))
+        assertEquals("2026-12-14", BellSchedule.localMondayString(java.time.LocalDate.of(2026, 12, 17)))
+        assertEquals("2026-12-14", BellSchedule.localMondayString(java.time.LocalDate.of(2026, 12, 14)))
+        val a = ChaoxingParser.taskIdentityKey("work", " 操作系统 ", "第三章", "https://mooc1-api.chaoxing.com/work/do?b=2&enc=abc&a=1&sign=xyz")
+        val b = ChaoxingParser.taskIdentityKey("work", "操作系统", "不同标题", "https://mooc1-api.chaoxing.com/work/do?a=1&b=2&timestamp=5")
+        assertEquals(a, b)
+        assertEquals("work|操作系统|第三章", ChaoxingParser.taskIdentityKey("work", "操作系统", " 第三章 ", "").replace(" ", ""))
+    }
+
 }
