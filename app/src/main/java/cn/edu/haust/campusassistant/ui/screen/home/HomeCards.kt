@@ -497,13 +497,13 @@ fun HomeNoticeCard(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clickablePressable(onClick = { onOpenNotice(notice) })
                                 // `.home-notice-item { padding:11px 0 }`
                                 // `.home-notice-item:last-child { padding-bottom:2px }`
                                 .padding(
                                     top = 11.dp,
                                     bottom = if (index == shown.lastIndex) 2.dp else 11.dp,
-                                )
-                                .clickablePressable(onClick = { onOpenNotice(notice) }),
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {

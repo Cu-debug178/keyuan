@@ -21,6 +21,12 @@ import org.junit.Test
  *   漏掉会让 POI 胶囊压在玻璃底栏上（实测出现过）。
  */
 class HomeSheetGeometryTest {
+    @org.junit.Test
+    fun collapsedSheetOnlyTakesAnUpwardVerticalSwipe() {
+        org.junit.Assert.assertTrue(HomeSheetGeometry.startsOpening(8f, -46f))
+        org.junit.Assert.assertFalse(HomeSheetGeometry.startsOpening(64f, -20f))
+        org.junit.Assert.assertFalse(HomeSheetGeometry.startsOpening(0f, 30f))
+    }
 
     @Test
     fun `sheet closed translation equals one full viewport`() {

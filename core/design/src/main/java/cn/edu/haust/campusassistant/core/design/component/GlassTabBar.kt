@@ -81,7 +81,7 @@ import kotlinx.coroutines.launch
  * - 拖动：滑块以 `drag` 弹簧（omega=40, zeta=0.999）跟手，同时宽度 +12%、高度 +35% 膨胀；
  * - 松手：以 `slide` 弹簧（omega=14, zeta=0.75）落位，膨胀按 press 弹簧回落到 0。
  *
- * `lite` 模式与 `LocalReducedMotion` 下：无折射、无膨胀、无透镜动画，滑块直接落位。
+ * `lite` 模式下仅过渡滑块位置。减少动态效果启用时直接落位。
  */
 @Composable
 fun GlassTabBar(
@@ -128,7 +128,7 @@ fun GlassTabBar(
 
     // 松手/切栏落位：slide 弹簧 omega=14, zeta=0.75（参考 SPRINGS.slide）。
     LaunchedEffect(targetOffsetPx, dragPos != null, holdLensPos, reduced, refraction) {
-        if (!offsetInitialized || dragPos != null || reduced || !refraction) {
+        if (!offsetInitialized || dragPos != null || reduced) {
             indicatorX.snapTo(targetOffsetPx)
             offsetInitialized = true
         } else if (holdLensPos != null) {
@@ -136,7 +136,7 @@ fun GlassTabBar(
         } else {
             indicatorX.animateTo(
                 targetValue = targetOffsetPx,
-                animationSpec = spring(
+                animationSpec = if (!refraction) tween(CCMotion.PILL_MS, easing = CCMotion.SpringEasing) else spring(
                     dampingRatio = GlassLens.SLIDE_ZETA,
                     stiffness = GlassLens.SLIDE_OMEGA * GlassLens.SLIDE_OMEGA,
                 ),
@@ -232,14 +232,14 @@ fun GlassTabBar(
                 sourceWindowOrigin = LocalBackdropOrigin.current,
             )
             .border(width = 1.dp, color = borderColor, shape = shape)
-            .pointerInput(count, barWidthDpFloat, densityVal, padPx, slotWidthPx, reduced) {
+            .pointerInput(count, barWidthDpFloat, densityVal, padPx, slotWidthPx, animateLens) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val startIndex = latestSelected
                     val pointerSlot = ((down.position.x - padPx) / slotWidthPx)
                         .toInt()
                         .coerceIn(0, count - 1)
-                    if (animateLens && pointerSlot != startIndex) {
+                    val holdJob = if (animateLens && pointerSlot != startIndex) {
                         pressedSlot = pointerSlot
                         // HOLD=100ms：按在另一项上未移动时，透镜在按点张开（glass-lens.tsx:480-498）。
                         scope.launch {
@@ -250,11 +250,11 @@ fun GlassTabBar(
                                 indicatorX.snapTo(pos * slotWidthPx)
                             }
                         }
-                    }
+                    } else null
                     var lastPos: Float? = null
                     try {
                         while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (change.isConsumed || event.changes.count { it.pressed } > 1) break
                             val delta = (change.position - down.position) / densityVal
@@ -271,6 +271,7 @@ fun GlassTabBar(
                                 break
                             }
                             if (lastPos == null && !GlassVisuals.dragStarted(delta.x, delta.y)) continue
+                            holdJob?.cancel()
                             holdLensPos = null
                             change.consume()
                             lastPos = GlassVisuals.dragPosition(
@@ -282,6 +283,7 @@ fun GlassTabBar(
                             dragPos = lastPos
                         }
                     } finally {
+                        holdJob?.cancel()
                         dragPos = null
                         holdLensPos = null
                         pressedSlot = null
@@ -373,7 +375,7 @@ fun GlassTabBar(
                     dark = dark,
                     animateIcon = dragPos == null && !reduced,
                     onClick = {
-                        haptics.light()
+                        if (index != latestSelected) haptics.light()
                         onSelect(index)
                     },
                     modifier = Modifier.width(slotWidth),

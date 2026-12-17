@@ -76,6 +76,7 @@ import cn.edu.haust.campusassistant.feature.notices.NoticesScreen
 import cn.edu.haust.campusassistant.feature.study.CampusAuthTarget
 import cn.edu.haust.campusassistant.core.network.CampusRelogin
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import cn.edu.haust.campusassistant.feature.study.CampusWebAuthDialog
 import cn.edu.haust.campusassistant.feature.study.StudyScreen
@@ -207,6 +208,7 @@ fun CampusChargeApp() {
     var noticeOpenKey by remember { mutableStateOf<String?>(null) }
     /** N-09 / Home.tsx:1580-1594：首页单条通知点击后原地弹出正文弹窗（不切走路由）。 */
     var homeDetailNotice by remember { mutableStateOf<cn.edu.haust.campusassistant.feature.notices.NoticeItem?>(null) }
+    var returnToHomeNotice by remember { mutableStateOf<cn.edu.haust.campusassistant.feature.notices.NoticeItem?>(null) }
     /** N-06：应用内浏览器请求（原文 / 附件）。 */
     var inAppBrowser by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -257,23 +259,9 @@ fun CampusChargeApp() {
             locating = false
             android.widget.Toast.makeText(application, "定位失败，请检查系统定位开关与权限", android.widget.Toast.LENGTH_SHORT).show()
         } else {
-            runCatching {
-                val manager = application.getSystemService(android.location.LocationManager::class.java)
-                val fine = result["android.permission.ACCESS_FINE_LOCATION"] == true
-                val provider = if (
-                    manager.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) && fine
-                ) {
-                    android.location.LocationManager.GPS_PROVIDER
-                } else {
-                    android.location.LocationManager.NETWORK_PROVIDER
-                }
-                androidx.core.location.LocationManagerCompat.getCurrentLocation(
-                    manager,
-                    provider,
-                    null as android.os.CancellationSignal?,
-                    androidx.core.content.ContextCompat.getMainExecutor(application),
-                ) { loc ->
-                    locating = false
+            scope.launch {
+                try {
+                    val loc = currentCampusLocation(application, result["android.permission.ACCESS_FINE_LOCATION"] == true)
                     if (loc != null) {
                         val coord = loc.longitude to loc.latitude
                         userLocation = coord
@@ -282,14 +270,18 @@ fun CampusChargeApp() {
                     } else {
                         android.widget.Toast.makeText(application, "定位超时，请稍后重试", android.widget.Toast.LENGTH_SHORT).show()
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    android.widget.Toast.makeText(application, "定位服务暂不可用", android.widget.Toast.LENGTH_SHORT).show()
+                } finally {
+                    locating = false
                 }
-            }.onFailure {
-                locating = false
-                android.widget.Toast.makeText(application, "定位服务暂不可用", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }
     fun locate() {
+        if (locating) return
         locating = true
         locator.launch(
             arrayOf(
@@ -533,13 +525,14 @@ fun CampusChargeApp() {
             else -> {
 
     val nav = rememberNavController()
-    val initialTab = remember { userPrefs.lastTab.takeIf { route -> TABS.any { it.route == route } } ?: Routes.HOME }
+    val restoredTab = remember { userPrefs.lastTab.takeIf { route -> TABS.any { it.route == route } } ?: Routes.HOME }
+    var tabRestored by remember { mutableStateOf(false) }
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
     val dark = LocalIsDark.current
 
     fun switchTab(target: String) {
-        if (target != currentRoute) {
+        if (target != nav.currentDestination?.route) {
             nav.navigate(target) {
                 popUpTo(nav.graph.findStartDestination().id) { saveState = true }
                 launchSingleTop = true
@@ -548,11 +541,30 @@ fun CampusChargeApp() {
         }
     }
 
+    LaunchedEffect(Unit) {
+        val startedAt = nav.currentBackStackEntryFlow.first().destination.route
+        if (startedAt == Routes.HOME) switchTab(restoredTab)
+        tabRestored = true
+    }
+
+    fun navigateToHomeAndFocus(room: String) {
+        val subpages = setOf(Routes.TIMETABLE, Routes.CLASSROOM, Routes.EXAM, Routes.NOTICES, Routes.CARD)
+        while (nav.currentDestination?.route in subpages && nav.popBackStack()) {
+            // The active subpage is popped without saving it.
+        }
+        classroomInitBuilding = ""
+        classroomInitCampus = ""
+        mapFocusRoom = room
+        if (!nav.popBackStack(Routes.HOME, inclusive = false) && nav.currentDestination?.route != Routes.HOME) {
+            nav.navigate(Routes.HOME) { launchSingleTop = true }
+        }
+    }
+
     // #12：消费通知栏点击路由（参考端 App.tsx:791-818 的 navigateByPushRoute）
     val pendingPushRoute by application.pendingPushRoute.collectAsState()
-    LaunchedEffect(pendingPushRoute, onboardingInitialized, onboardingOpen) {
+    LaunchedEffect(pendingPushRoute, onboardingInitialized, onboardingOpen, tabRestored) {
         val route = pendingPushRoute ?: return@LaunchedEffect
-        if (!onboardingInitialized || onboardingOpen) return@LaunchedEffect
+        if (!onboardingInitialized || onboardingOpen || !tabRestored) return@LaunchedEffect
         application.pendingPushRoute.value = null
         when (route) {
             cn.edu.haust.campusassistant.feature.study.PushSchedule.ROUTE_SCHEDULE -> {
@@ -583,9 +595,9 @@ fun CampusChargeApp() {
     // DS-07：一级 tab 显示底栏；「我的」进入子页时底栏下移淡出（参考端 `App.tsx:2958`）
     val inSub = currentRoute == Routes.MINE && mineInSub
     val showTabBar = isTabRoot && !inSub
-    LaunchedEffect(currentRoute) {
+    LaunchedEffect(currentRoute, tabRestored) {
         val route = currentRoute
-        if (route != null && TABS.any { it.route == route }) prefs.setLastTab(route)
+        if (tabRestored && route != null && TABS.any { it.route == route }) prefs.setLastTab(route)
     }
     LaunchedEffect(currentRoute, studyInitialTab, onboardingInitialized, onboardingOpen, userPrefsOrNull?.dauEnabled) {
         if (!onboardingInitialized || onboardingOpen || userPrefsOrNull?.dauEnabled != true) return@LaunchedEffect
@@ -604,7 +616,9 @@ fun CampusChargeApp() {
         }
         event?.let { application.dau.track(it) }
     }
-    BackHandler(enabled = showTabBar && currentRoute != Routes.HOME) { switchTab(Routes.HOME) }
+    BackHandler(enabled = showTabBar && currentRoute != Routes.HOME) {
+        if (!nav.popBackStack(Routes.HOME, inclusive = false)) switchTab(Routes.HOME)
+    }
     // v0.3.5：通知从底栏改为首页子页，返回键与页头返回都回到首页（等价参考端 `if (sub) setSub(null)`）。
     // 注意不能直接 switchTab(HOME)：restoreState=true 会把已保存的 NOTICES 一起恢复回来。
     fun closeNoticesSub() {
@@ -640,7 +654,16 @@ fun CampusChargeApp() {
         .navigationBarsPadding()
 
     // 首页的地图是原生 View，底栏在该页使用玻璃底色。
-    val composeBackdrop = backdropLayer.takeIf { (currentRoute ?: initialTab) != Routes.HOME }
+    val composeBackdrop = backdropLayer.takeIf { currentRoute != null && currentRoute != Routes.HOME }
+    var homeClock by remember { mutableStateOf(java.time.LocalDateTime.now()) }
+    LaunchedEffect(isForeground) {
+        if (isForeground) {
+            while (true) {
+                homeClock = java.time.LocalDateTime.now()
+                delay(30_000L)
+            }
+        }
+    }
     CompositionLocalProvider(LocalBackdropLayer provides composeBackdrop) {
     Box(modifier = Modifier.fillMaxSize()) {
         // 可被全站弹窗虚化的主舞台（包含主画布+NavHost 以及 浮动液态玻璃底栏）
@@ -669,7 +692,7 @@ fun CampusChargeApp() {
                 CompositionLocalProvider(LocalInsideBackdropSource provides (composeBackdrop != null)) {
                     NavHost(
                         navController = nav,
-                        startDestination = initialTab,
+                        startDestination = Routes.HOME,
                         enterTransition = {
                             if (reducedMotion) {
                                 EnterTransition.None
@@ -774,6 +797,8 @@ fun CampusChargeApp() {
                         study = displayedStudy,
                         notices = demo?.notices ?: noticesState,
                         prefs = displayedPrefs,
+                        today = homeClock.toLocalDate(),
+                        now = homeClock.toLocalTime(),
                         card = demo?.card ?: cardState.info,
                     ).copy(
                         refreshingSchedule = displayedStudy.eamsBusy,
@@ -889,7 +914,7 @@ fun CampusChargeApp() {
                         StudyScreen(
                             repository = studyRepo,
                             demoState = demo?.study,
-                            onDemoLogin = { globalAuthTarget = it },
+                            onRequestAuth = { globalAuthTarget = it },
                             cookieJar = application.campusCookies,
                             prefs = prefs,
                             initialTab = studyInitialTab,
@@ -909,12 +934,9 @@ fun CampusChargeApp() {
                             },
                             // C4：教室行 → 回首页 3D 地图定位楼栋（`App.tsx:2611-2617`）
                             onLocateBuilding = { roomOrBuilding ->
-                                classroomInitBuilding = ""
-                                classroomInitCampus = ""
-                                mapFocusRoom = roomOrBuilding
                                 studyInitialTab = StudyTab.CHAOXING
                                 studyTabRequestKey += 1
-                                switchTab(Routes.HOME)
+                                navigateToHomeAndFocus(roomOrBuilding)
                             },
                         )
                     }
@@ -929,11 +951,8 @@ fun CampusChargeApp() {
                         initialTab = StudyTab.SCHEDULE,
                         onBack = { nav.popBackStack() },
                         demoState = demo?.study,
-                        onDemoLogin = { globalAuthTarget = it },
-                        onLocateBuilding = { room ->
-                            mapFocusRoom = room
-                            switchTab(Routes.HOME)
-                        },
+                        onRequestAuth = { globalAuthTarget = it },
+                        onLocateBuilding = ::navigateToHomeAndFocus,
                     )
                 }
             }
@@ -946,7 +965,7 @@ fun CampusChargeApp() {
                         initialTab = StudyTab.EXAMS,
                         onBack = { nav.popBackStack() },
                         demoState = demo?.study,
-                        onDemoLogin = { globalAuthTarget = it },
+                        onRequestAuth = { globalAuthTarget = it },
                     )
                 }
             }
@@ -955,11 +974,8 @@ fun CampusChargeApp() {
                     StudyScreen(studyRepo, application.campusCookies, prefs,
                         initialTab = StudyTab.CLASSROOMS, initialCampus = classroomInitCampus,
                         initialBuilding = classroomInitBuilding, onBack = { nav.popBackStack() },
-                        demoState = demo?.study, onDemoLogin = { globalAuthTarget = it },
-                        onLocateBuilding = { room ->
-                            mapFocusRoom = room
-                            switchTab(Routes.HOME)
-                        })
+                        demoState = demo?.study, onRequestAuth = { globalAuthTarget = it },
+                        onLocateBuilding = ::navigateToHomeAndFocus)
                 }
             }
             composable(Routes.NOTICES) {
@@ -1183,6 +1199,7 @@ fun CampusChargeApp() {
                 if (demo != null) null else noticeRepo.fetchNoticeImage(imgUrl, referer)
             },
             onRequestSchoolLogin = {
+                returnToHomeNotice = item
                 homeDetailNotice = null
                 globalAuthTarget = CampusAuthTarget.EAMS
             },
@@ -1199,7 +1216,11 @@ fun CampusChargeApp() {
             onSchoolSessionReady = application::acceptSchoolSession,
             initialChaoxingAccount = userPrefs.chaoxingLastAccount,
             onRememberChaoxingAccount = { acct -> scope.launch { prefs.setChaoxingLastAccount(acct) } },
-            onDismiss = { globalAuthTarget = null },
+            onDismiss = {
+                globalAuthTarget = null
+                homeDetailNotice = returnToHomeNotice ?: homeDetailNotice
+                returnToHomeNotice = null
+            },
             onAuthenticated = { classroomToken ->
                 globalAuthTarget = null
                 scope.launch {
@@ -1210,6 +1231,10 @@ fun CampusChargeApp() {
                         CampusAuthTarget.EAMS -> {
                             application.resetElectricitySession()
                             powerLoginEpoch += 1
+                            if (returnToHomeNotice != null) {
+                                homeDetailNotice = returnToHomeNotice
+                                returnToHomeNotice = null
+                            }
                             launch { studyRepo.refreshEams(bypassCooldown = true) }
                             launch {
                                 warmUpSchoolPortal(application)

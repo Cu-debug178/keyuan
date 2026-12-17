@@ -194,6 +194,7 @@ fun StudyScreen(
     onOpenSection: ((StudyTab) -> Unit)? = null,
     demoState: StudyUiState? = null,
     onDemoLogin: ((CampusAuthTarget) -> Unit)? = null,
+    onRequestAuth: ((CampusAuthTarget) -> Unit)? = null,
 ) {
     val liveState by repository.state.collectAsState()
     val state = demoState ?: liveState
@@ -209,7 +210,8 @@ fun StudyScreen(
     var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var authDialog by remember { mutableStateOf<CampusAuthTarget?>(null) }
     fun login(target: CampusAuthTarget) {
-        if (demo) onDemoLogin?.invoke(target) else authDialog = target
+        val callback = onRequestAuth ?: onDemoLogin.takeIf { demo }
+        if (callback != null) callback(target) else authDialog = target
     }
     fun refresh() {
         if (demo) android.widget.Toast.makeText(appContext, "当前为演示模式，登录校园账号后可同步实时数据", android.widget.Toast.LENGTH_SHORT).show()

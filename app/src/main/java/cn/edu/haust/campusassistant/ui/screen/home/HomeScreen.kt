@@ -1,9 +1,11 @@
 package cn.edu.haust.campusassistant.ui.screen.home
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -250,21 +252,19 @@ fun HomeScreen(
     var mapLoadFailed by remember { mutableStateOf(false) }
     var roadLabels by remember { mutableStateOf<List<RoadLabelAnchor>>(emptyList()) }
     LaunchedEffect(dark, campusId) {
-        mapStyleJson = null
-        mapLoadFailed = false
-        withContext(Dispatchers.IO) {
-            val source = JsonCampusSource.loadSource(context, campusId)
-            if (source == null) {
-                mapLoadFailed = true
-                return@withContext
-            }
+        val data = withContext(Dispatchers.IO) {
+            val source = JsonCampusSource.loadSource(context, campusId) ?: return@withContext null
             val details = CampusMapDetailBuilder.build(campusId, source.rawGeo())
-            roadLabels = details.roadLabels
-            mapStyleJson = CampusMapStyle.build(
+            CampusMapStyle.build(
                 dark = dark,
                 layers = source.rawLayers(),
                 details = details,
-            )
+            ) to details.roadLabels
+        }
+        mapLoadFailed = data == null
+        if (data != null) {
+            mapStyleJson = data.first
+            roadLabels = data.second
         }
     }
 
@@ -325,16 +325,22 @@ fun HomeScreen(
     LaunchedEffect(sheetOpen) { onSheetExpandedChange(sheetOpen) }
     var containerHeightPx by remember { mutableFloatStateOf(0f) }
     val sheetY = remember { Animatable(0f) }
+    var sheetLaidOut by remember { mutableStateOf(false) }
     var isSheetDragging by remember { mutableStateOf(false) }
 
     LaunchedEffect(sheetOpen, containerHeightPx, isSheetDragging, reduced) {
         if (isSheetDragging || containerHeightPx <= 1f) return@LaunchedEffect
         val target = if (sheetOpen) 0f else containerHeightPx
+        if (!sheetLaidOut) {
+            sheetY.snapTo(target)
+            sheetLaidOut = true
+            return@LaunchedEffect
+        }
         val animMs = CCMotion.duration(HomeSheetGeometry.SHEET_ANIM_MS, reduced)
         if (animMs <= 0) sheetY.snapTo(target)
         else sheetY.animateTo(target, tween(durationMillis = animMs, easing = CCMotion.SpringEasing))
     }
-    val sheetProgress = if (containerHeightPx > 1f) {
+    val sheetProgress = if (sheetLaidOut && containerHeightPx > 1f) {
         (1f - sheetY.value / containerHeightPx).coerceIn(0f, 1f)
     } else if (sheetOpen) 1f else 0f
 
@@ -348,9 +354,13 @@ fun HomeScreen(
     /** MAP-01：课程胶囊点选楼栋后显示在选中卡上的焦点提示（`Home.tsx:514`）。 */
     var focusHint by remember { mutableStateOf("") }
     var powerTab by remember { mutableStateOf(state.powerTab) }
-    LaunchedEffect(prefs.powerTab, prefsFlow) {
+    var powerTabPicked by remember { mutableStateOf(false) }
+    LaunchedEffect(prefs.powerTab, prefsFlow, dormRoomLabel, airconRoomLabel) {
         if (prefsFlow != null) {
-            powerTab = if (prefs.powerTab == "dorm") HomePowerTab.DORM else HomePowerTab.AIRCON
+            val onlyDormIsBound = dormRoomLabel != null && airconRoomLabel == null
+            powerTab = if (prefs.powerTab == "dorm" || (onlyDormIsBound && !powerTabPicked)) {
+                HomePowerTab.DORM
+            } else HomePowerTab.AIRCON
         }
     }
     // v0.3.5：取件快码弹窗（`Home.tsx:307` 的 fastCodeOpen）
@@ -470,10 +480,14 @@ fun HomeScreen(
                 switchCampus(matched.campusId, savePref = false)
             }
             selectedPlace = CampusMapPois.toHomeMapPlace(matched.place)
+            focusHint = "已定位到 " + matched.place.name
             expandedPoi = null
             searchOpen = false
             mapQuery = ""
             sheetOpen = false
+        } else {
+            focusHint = "未匹配到「$room」，请在地图中搜索"
+            notifyToast(focusHint)
         }
         onConsumeFocus()
     }
@@ -481,6 +495,18 @@ fun HomeScreen(
     // 地图只在「用户位置落在当前校区内」时显示定位点（`Home.tsx:300-303` 的 mapUserLocation）
     val mapUserLocation = remember(userLocation, campusId) {
         if (userLocation != null && CampusMapPois.isCoordInCampus(userLocation, campusId)) userLocation else null
+    }
+    var lastHandledLocateSeq by remember { mutableIntStateOf(0) }
+    LaunchedEffect(effectiveLocateSeq, userLocation) {
+        if (effectiveLocateSeq <= lastHandledLocateSeq) return@LaunchedEffect
+        lastHandledLocateSeq = effectiveLocateSeq
+        val coord = userLocation ?: return@LaunchedEffect
+        val target = CampusMapPois.detectCampusAtLocation(coord)
+        if (target == null) {
+            resetSeq += 1
+        } else if (target != campusId) {
+            switchCampus(target, savePref = false)
+        }
     }
     // 定位权限申请：与 `MapScreen` 同款 `RequestMultiplePermissions`（`MapFavoritesScreens.kt:160-189`）
     val locator = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -544,9 +570,61 @@ fun HomeScreen(
     fun locate() {
         if (onLocateUser != null) onLocateUser() else locateTrigger += 1
     }
-    // 抽屉「滚到顶仍下拉」的累计位移（单位 px），用于判定是否收起。
-    // 对应参考站 `Home.tsx:508-515` 的 `scrollTop <= 1` 分支。
-    var dragAccum by remember { mutableFloatStateOf(0f) }
+    BackHandler(enabled = searchOpen || selectedPlace != null || expandedPoi != null || sheetOpen) {
+        when {
+            searchOpen -> {
+                searchOpen = false
+                mapQuery = ""
+            }
+            selectedPlace != null -> {
+                selectedPlace = null
+                focusHint = ""
+            }
+            expandedPoi != null -> expandedPoi = null
+            sheetOpen -> closeSheet()
+        }
+    }
+    val captureMapTouches = sheetOpen || isSheetDragging || sheetProgress > 0.01f
+    val openSheetGestures = Modifier.pointerInput(expandedPoi, sheetOpen, containerHeightPx, density.density) {
+        if (sheetOpen || expandedPoi != null || containerHeightPx < 2f) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val velocity = VelocityTracker()
+            velocity.addPosition(down.uptimeMillis, Offset.Zero)
+            val height = containerHeightPx
+            var captured = false
+            var y = height
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed || event.changes.count { it.pressed } > 1) break
+                    val displacement = change.position - down.position
+                    if (!change.pressed) {
+                        if (captured) {
+                            change.consume()
+                            val vy = velocity.calculateVelocity().y
+                            if (HomeSheetGeometry.snapDecision(y, vy, height, density.density, wasOpen = false)) openSheet()
+                        }
+                        break
+                    }
+                    if (!captured) {
+                        if (displacement.getDistance() < viewConfiguration.touchSlop) continue
+                        if (!HomeSheetGeometry.startsOpening(displacement.x, displacement.y)) break
+                        captured = true
+                        isSheetDragging = true
+                    }
+                    change.consume()
+                    y = (height + displacement.y).coerceIn(0f, height)
+                    val aim = y
+                    velocity.addPosition(change.uptimeMillis, Offset(0f, displacement.y))
+                    scope.launch { sheetY.snapTo(aim) }
+                }
+            } finally {
+                if (captured) isSheetDragging = false
+            }
+        }
+    }
 
     // 从课表定位教室（`focusRoom`）：跨校区自动切换。
     // 当前 App 的课表页尚未向首页回传 focusRoom，这里保留统一入口：
@@ -584,11 +662,7 @@ fun HomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { sz ->
-                val vh = sz.height.toFloat()
-                if (containerHeightPx <= 1f && !sheetOpen && vh > 1f) {
-                    scope.launch { sheetY.snapTo(vh) }
-                }
-                containerHeightPx = vh
+                containerHeightPx = sz.height.toFloat()
             }
             .then(
                 if (showDemoTip) {
@@ -607,7 +681,7 @@ fun HomeScreen(
             ),
     ) {
         // ══ 1. 地图背景层（Home.tsx:631-659）═══════════════════════════
-        if (mapStyleJson != null) {
+        if (mapStyleJson != null && !mapLoadFailed) {
             MapLibreCampusView(
                 styleJson = mapStyleJson,
                 viewMode = viewMode,
@@ -620,7 +694,7 @@ fun HomeScreen(
                 bottomInsetDp = bottomInsetDp,
                 userLocation = mapUserLocation,
                 locateSeq = effectiveLocateSeq,
-                paused = sheetOpen,
+                paused = captureMapTouches,
                 campusId = campusId,
                 bounds = campusBounds,
                 roadLabels = roadLabels,
@@ -637,7 +711,7 @@ fun HomeScreen(
                     // 不是 7 类枚举的粗分类（校园 / 教学楼 …）。两处口径必须一致，
                     // 否则标签是「图书馆」、浮卡却显示「校园」。
                     selectedPlace = CampusMapPois.toHomeMapPlace(place)
-                    expandedPoi = null
+                    haptics.light()
                     focusHint = ""
                     searchOpen = false
                     mapQuery = ""
@@ -669,7 +743,7 @@ fun HomeScreen(
                             center = b.center,
                             categoryLabel = CampusMapData.categoryLabel(b.category),
                         )
-                    expandedPoi = null
+                    haptics.light()
                     focusHint = ""
                     searchOpen = false
                     mapQuery = ""
@@ -797,45 +871,6 @@ fun HomeScreen(
                 // 会和玻璃底栏叠在一起（实测出现过「充电桩 4/10」压在底栏上）。
                 // --nav-h=60 + 14 = 74dp（safe 已由上面的 navigationBarsPadding 承担）。
                 .padding(bottom = HomeSheetGeometry.DOCK_BOTTOM_INSET_DP.dp)
-                .pointerInput(expandedPoi, containerHeightPx) {
-                    if (expandedPoi != null) return@pointerInput
-                    val velocityTracker = VelocityTracker()
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            velocityTracker.resetTracking()
-                            isSheetDragging = true
-                        },
-                        onVerticalDrag = { change, dy ->
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
-                            change.consume()
-                            val vh = containerHeightPx.coerceAtLeast(1f)
-                            val next = (sheetY.value + dy).coerceIn(0f, vh)
-                            scope.launch { sheetY.snapTo(next) }
-                        },
-                        onDragEnd = {
-                            val vy = velocityTracker.calculateVelocity().y
-                            val vh = containerHeightPx.coerceAtLeast(1f)
-                            val shouldOpen = HomeSheetGeometry.snapDecision(
-                                currentY = sheetY.value,
-                                velocityPxPerSec = vy,
-                                viewportHeightPx = vh,
-                                density = density.density,
-                                wasOpen = false,
-                            )
-                            isSheetDragging = false
-                            if (shouldOpen) {
-                                openSheet()
-                            } else {
-                                scope.launch {
-                                    val animMs = CCMotion.duration(HomeSheetGeometry.SHEET_ANIM_MS, reduced)
-                                    if (animMs <= 0) sheetY.snapTo(vh)
-                                    else sheetY.animateTo(vh, tween(animMs, easing = CCMotion.SpringEasing))
-                                }
-                            }
-                        },
-                        onDragCancel = { isSheetDragging = false },
-                    )
-                }
                 .graphicsLayer {
                     alpha = HomeSheetGeometry.dockAlpha(sheetProgress)
                     translationY = HomeSheetGeometry.dockTranslationPx(sheetProgress, density.density)
@@ -942,7 +977,16 @@ fun HomeScreen(
                 onOpenFastCode = { fastCodeOpen = true },
                 onOpenChargers = onOpenChargers,
                 onRequestFullSheet = { openSheet() },
+                openSheetGestures = openSheetGestures,
             )
+        }
+
+        if (captureMapTouches) {
+            Box(Modifier.matchParentSize().pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                }
+            })
         }
 
         // ══ 4. 抽屉（Home.tsx:1070-1160）════════════════════════════════
@@ -985,7 +1029,7 @@ fun HomeScreen(
                 .fillMaxSize()
                 .clipToBounds()
                 .graphicsLayer {
-                    translationY = if (containerHeightPx > 1f) {
+                    translationY = if (sheetLaidOut) {
                         sheetY.value
                     } else if (sheetOpen) 0f else size.height
                 },
@@ -993,20 +1037,22 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .navigationBarsPadding()
-                    .padding(
-                        start = 14.dp,
-                        end = 14.dp,
-                        top = 2.dp,
-                        bottom = HomeSheetGeometry.SHEET_SCROLL_BOTTOM_DP.dp,
-                    ),
+                    .padding(horizontal = 14.dp).padding(top = 2.dp),
             ) {
                 val closeSheetState = rememberUpdatedState(newValue = { closeSheet() })
                 val isSheetOpenState = rememberUpdatedState(sheetOpen)
                 val vhState = rememberUpdatedState(containerHeightPx)
+                val scrollState = rememberScrollState()
+                var startedAtTop by remember { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
+                        .pointerInput(scrollState) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                startedAtTop = scrollState.value <= 1
+                            }
+                        }
                         .nestedScroll(
                             remember {
                                 object : NestedScrollConnection {
@@ -1035,6 +1081,7 @@ fun HomeScreen(
                                     ): Offset {
                                         if (source == NestedScrollSource.UserInput &&
                                             available.y > 0f &&
+                                            startedAtTop &&
                                             isSheetOpenState.value
                                         ) {
                                             isSheetDragging = true
@@ -1072,7 +1119,9 @@ fun HomeScreen(
                                 }
                             },
                         )
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(scrollState)
+                        .navigationBarsPadding()
+                        .padding(bottom = HomeSheetGeometry.SHEET_SCROLL_BOTTOM_DP.dp),
                     verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
                 ) {
                 // 5. 焦点卡 + 标题行（Home.tsx:1092-1236）
@@ -1120,6 +1169,7 @@ fun HomeScreen(
                 HomeServices(
                     powerTab = powerTab,
                     onSelectPowerTab = { next ->
+                        powerTabPicked = true
                         powerTab = next
                         scope.launch {
                             (context.applicationContext as? cn.edu.haust.campusassistant.Campus)?.prefs

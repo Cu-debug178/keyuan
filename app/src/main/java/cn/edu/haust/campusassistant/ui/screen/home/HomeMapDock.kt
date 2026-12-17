@@ -134,6 +134,7 @@ fun HomeMapDock(
     /** v0.3.5：底栏最前「取件」胶囊（`Home.tsx:1165-1180`），点开 [FastCodeModal]。null = 不渲染。 */
     onOpenFastCode: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    openSheetGestures: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
     val haptics = LocalHaptics.current
@@ -177,6 +178,7 @@ fun HomeMapDock(
                     onOpenClassrooms = onOpenClassrooms,
                     onOpenChargers = onOpenChargers,
                     onOpenChargerDetail = onOpenChargerDetail,
+                    openSheetGestures = openSheetGestures,
                 )
             }
         }
@@ -309,7 +311,7 @@ fun HomeMapDock(
                 )
                 val irisShadowColor = if (dark) CCShadow.IrisFloatColor else CCShadow.IrisColor
                 Row(
-                    modifier = Modifier
+                    modifier = Modifier.then(openSheetGestures)
                         .height(38.dp)
                         .shadow(
                             elevation = 8.dp,
@@ -493,6 +495,7 @@ private fun SelectedPlaceCard(
     onOpenClassrooms: (String) -> Unit,
     onOpenChargers: () -> Unit,
     onOpenChargerDetail: ((String) -> Unit)?,
+    openSheetGestures: Modifier = Modifier,
 ) {
     val dark = LocalIsDark.current
     val haptics = LocalHaptics.current
@@ -511,7 +514,7 @@ private fun SelectedPlaceCard(
     val showLocatePill = shouldShowLocatePill(userLocation, place)
 
     Box(
-        modifier = Modifier
+        modifier = Modifier.then(openSheetGestures)
             .fillMaxWidth()
             .then(
                 if (dark) {

@@ -405,34 +405,22 @@ fun CCGlassButton(
                 }
             }
         }
-        // 位于 clickable 内侧：拖动超过 touchSlop 后消费事件，clickable 自动取消（点击与拖动互不误触发）；
-        // 轻点不消费，交给 clickable 正常触发 onClick 与无障碍语义。
+        // 最终阶段读取位置，滚动父级接管手势后让玻璃回弹。
         .onSizeChanged { pull.size = it; pull.density = density.density }
         .pointerInput(enablePull) {
             if (!enablePull) return@pointerInput
             awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
                 pull.downLocal = down.position
                 pull.nowLocal = down.position
                 pull.holding = true
                 pull.pulling = true
-                var dragging = false
-                val slop = viewConfiguration.touchSlop
                 try {
                     while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val event = awaitPointerEvent(PointerEventPass.Final)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (!change.pressed) {
-                            if (dragging) change.consume()
-                            break
-                        }
+                        if (!change.pressed || change.isConsumed || event.changes.count { it.pressed } > 1) break
                         pull.nowLocal = change.position
-                        if (!dragging) {
-                            val dx = change.position.x - down.position.x
-                            val dy = change.position.y - down.position.y
-                            if (dx * dx + dy * dy > slop * slop) dragging = true
-                        }
-                        if (dragging) change.consume()
                     }
                 } finally {
                     pull.holding = false

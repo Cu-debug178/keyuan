@@ -47,13 +47,10 @@ class CampusMapOverlayView(context: Context) : View(context) {
     private var paused: Boolean = false
     private var dark: Boolean = false
     private var userLocation: LatLng? = null
-    private var onSelect: (MapPlace) -> Unit = {}
-    private var onTapEmpty: () -> Unit = {}
 
     // 充电站点图钉（「地图找桩」页面用，首页为空）
     private var pins: List<StationPin> = emptyList()
     private var selectedPinKey: String? = null
-    private var onPin: (String) -> Unit = {}
     private var activePinKey: String? = null
 
     /** 离线中文路名（`cm-road-label`）：放大到 15.1 / 16.0 后显示，不拦截点击。 */
@@ -192,21 +189,15 @@ class CampusMapOverlayView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setCallbacks(onSelect: (MapPlace) -> Unit, onTapEmpty: () -> Unit) {
-        this.onSelect = onSelect
-        this.onTapEmpty = onTapEmpty
-    }
-
     /**
      * 充电站点图钉（`MapFavoritesScreens` 的「地图找桩」页）。
      *
      * @param pins WGS84 坐标的站点（`StationPin.point = (lng, lat)`）
      * @param selectedKey 当前选中的站点 key（`Station.key`）
      */
-    fun setPins(pins: List<StationPin>, selectedKey: String?, onPin: (String) -> Unit) {
+    fun setPins(pins: List<StationPin>, selectedKey: String?) {
         this.pins = pins
         this.selectedPinKey = selectedKey
-        this.onPin = onPin
         invalidate()
     }
 
@@ -249,75 +240,16 @@ class CampusMapOverlayView(context: Context) : View(context) {
 
     // ── 触摸：先命中标签，未命中放行给 MapView ───────────────────────────
 
-    private var downX = 0f
-    private var downY = 0f
-    private var touchClaimed = false
+    override fun onTouchEvent(event: MotionEvent): Boolean = false
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (map == null || paused) return false
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-                // 图钉命中直接消费（它没有 MapPlace 对应）
-                if (hitPinAt(event.x, event.y) != null) {
-                    touchClaimed = true
-                    pinTouched = true
-                    return true
-                }
-                pinTouched = false
-                touchClaimed = hitAt(event.x, event.y) != null
-                return touchClaimed
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val slop = 12f * d
-                val dx = event.x - downX
-                val dy = event.y - downY
-                if (touchClaimed && dx * dx + dy * dy > slop * slop) {
-                    // 手指滑开 = 取消点击（与浏览器 click 判定一致）
-                    touchClaimed = false
-                    pinTouched = false
-                }
-                return touchClaimed
-            }
-            MotionEvent.ACTION_UP -> {
-                if (touchClaimed) {
-                    if (pinTouched) {
-                        hitPinAt(event.x, event.y)?.let(onPin)
-                    } else {
-                        hitAt(event.x, event.y)?.let(onSelect)
-                    }
-                    touchClaimed = false
-                    pinTouched = false
-                    performClick()
-                    return true
-                }
-                return false
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                touchClaimed = false
-                pinTouched = false
-                return false
-            }
-        }
-        return false
-    }
-
-    private var pinTouched = false
-
-    override fun performClick(): Boolean {
-        super.performClick()
-        return true
-    }
-
-    private fun hitAt(x: Float, y: Float): MapPlace? {
+    fun hitAt(x: Float, y: Float): MapPlace? {
         val placements = computePlacements() ?: return null
         val hit = CampusMapLabels.hitTest(placements, x, y) ?: return null
         return byId[hit.label.id]
     }
 
     /** 桩点命中（半径 24dp，与参考站 `CampusMapView` 的 `24.dp.toPx()` 一致）。 */
-    private fun hitPinAt(x: Float, y: Float): String? {
+    fun hitPinAt(x: Float, y: Float): String? {
         if (pins.isEmpty()) return null
         val m = map ?: return null
         val projection = runCatching { m.projection }.getOrNull() ?: return null

@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -78,6 +79,7 @@ import cn.edu.haust.campusassistant.core.design.component.clickableNoRipple
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
 import cn.edu.haust.campusassistant.core.design.icon.CCIcons
 import cn.edu.haust.campusassistant.core.design.theme.LocalIsDark
+import cn.edu.haust.campusassistant.core.design.theme.LocalHaptics
 import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
@@ -440,6 +442,7 @@ private fun HomeMorphSearch(
                 textStyle = TextStyle(color = ink, fontSize = 14.sp),
                 cursorBrush = SolidColor(if (dark) CCDarkColor.Iris else CCColor.Iris),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) {
@@ -959,6 +962,7 @@ private fun HomeMapActions(
     onOpenNotices: (() -> Unit)? = null,
 ) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(MapActionsGap),
@@ -1035,7 +1039,10 @@ private fun HomeMapActions(
                         val next = if (campusLabel == "开元") "西苑" else "开元"
                         contentDescription = "当前" + campusLabel + "校区，点击切换至" + next + "校区"
                     }
-                    .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE, onClick = onCycleCampus),
+                    .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE) {
+                        haptics.light()
+                        onCycleCampus()
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1079,6 +1086,7 @@ private fun HomeMapActions(
 @Composable
 private fun HomeViewModeButton(label: String, onClick: () -> Unit) {
     val dark = LocalIsDark.current
+    val haptics = LocalHaptics.current
     Box(
         modifier = Modifier
             .size(IconBtnSize)
@@ -1096,7 +1104,10 @@ private fun HomeViewModeButton(label: String, onClick: () -> Unit) {
             .background(if (dark) CCDarkColor.Card else CCColor.Card)
             .ccGlassTouchFeedback(shape = CircleShape, dark = dark, strength = 0.75f)
             // `.iconbtn:active { scale(.93) }`
-            .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE, onClick = onClick),
+            .clickablePressable(targetScale = CCMotion.CONTROL_PRESS_SCALE) {
+                haptics.light()
+                onClick()
+            },
         contentAlignment = Alignment.Center,
     ) {
         Text(

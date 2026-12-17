@@ -26,6 +26,7 @@ package cn.edu.haust.campusassistant.ui.screen.home
  * 首屏默认 `progress = 1`（负责人要求，参考站源码是 0）。
  */
 object HomeSheetGeometry {
+    internal fun startsOpening(dx: Float, dy: Float): Boolean = dy < 0f && -dy > kotlin.math.abs(dx)
 
     /** 抽屉纵向位移（px）。`progress=1` → 0（贴合屏幕顶部）；`progress=0` → 一屏高度。 */
     fun sheetTranslationY(progress: Float, viewportHeightPx: Float): Float =

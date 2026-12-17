@@ -94,6 +94,7 @@ fun CCPullToRefresh(
     var rawAccumulatedPx by remember { mutableStateOf(0f) }
     var crossed by remember { mutableStateOf(false) }
     var isHoldingRefresh by remember { mutableStateOf(false) }
+    var sawRefreshing by remember { mutableStateOf(false) }
 
     val latestRefreshing by rememberUpdatedState(refreshing)
     val latestDisabled by rememberUpdatedState(disabled)
@@ -102,17 +103,16 @@ fun CCPullToRefresh(
     val reboundEasing = androidx.compose.animation.core.CubicBezierEasing(0.22f, 0.8f, 0.24f, 1f)
 
     LaunchedEffect(refreshing, isHoldingRefresh) {
-        if (!refreshing && isHoldingRefresh) {
-            delay(260)
-            if (!latestRefreshing) {
-                haptics.success()
-                isHoldingRefresh = false
-                pullPx.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(if (reduced) 0 else 260, easing = reboundEasing),
-                )
-            }
+        if (!isHoldingRefresh) return@LaunchedEffect
+        if (refreshing) {
+            sawRefreshing = true
+            return@LaunchedEffect
         }
+        if (!sawRefreshing) delay(750L)
+        if (latestRefreshing) return@LaunchedEffect
+        haptics.success()
+        pullPx.animateTo(0f, tween(if (reduced) 0 else 260, easing = reboundEasing))
+        isHoldingRefresh = false
     }
 
     fun dampPullPx(rawPx: Float): Float {
@@ -122,7 +122,7 @@ fun CCPullToRefresh(
         return dampedDp * densityVal
     }
 
-    val nestedConnection = remember(thresholdPx, maxPullPx, holdPullPx, densityVal) {
+    val nestedConnection = remember(thresholdPx, maxPullPx, holdPullPx, densityVal, reduced) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (latestDisabled || isHoldingRefresh || source != NestedScrollSource.UserInput) {
@@ -172,31 +172,22 @@ fun CCPullToRefresh(
 
             override suspend fun onPreFling(available: Velocity): Velocity {
                 if (rawAccumulatedPx <= 0f) return Velocity.Zero
-                val triggered = pullPx.value >= thresholdPx && !latestDisabled && !isHoldingRefresh
+                val triggered = dampPullPx(rawAccumulatedPx) >= thresholdPx &&
+                    !latestDisabled && !isHoldingRefresh && !latestRefreshing
                 rawAccumulatedPx = 0f
                 crossed = false
                 if (triggered) {
                     isHoldingRefresh = true
-                    pullPx.animateTo(
-                        targetValue = holdPullPx,
-                        animationSpec = tween(if (reduced) 0 else 260, easing = reboundEasing),
-                    )
+                    sawRefreshing = false
                     latestOnRefresh()
-                    // 若调用方刷新瞬间完成（refreshing 未变 true），延迟回弹兜底
-                    delay(750)
-                    if (!latestRefreshing && isHoldingRefresh) {
-                        haptics.success()
-                        isHoldingRefresh = false
+                    scope.launch {
                         pullPx.animateTo(
-                            targetValue = 0f,
+                            targetValue = holdPullPx,
                             animationSpec = tween(if (reduced) 0 else 260, easing = reboundEasing),
                         )
                     }
                 } else if (!isHoldingRefresh) {
-                    pullPx.animateTo(
-                        targetValue = 0f,
-                        animationSpec = tween(if (reduced) 0 else 260, easing = reboundEasing),
-                    )
+                    scope.launch { pullPx.animateTo(0f, tween(if (reduced) 0 else 260, easing = reboundEasing)) }
                 }
                 return if (triggered) available else Velocity.Zero
             }

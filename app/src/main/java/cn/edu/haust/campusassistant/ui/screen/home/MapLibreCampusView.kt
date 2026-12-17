@@ -2,8 +2,9 @@ package cn.edu.haust.campusassistant.ui.screen.home
 
 import android.content.Context
 import android.os.Bundle
+import android.graphics.PointF
+import android.view.MotionEvent
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -47,12 +48,8 @@ import kotlin.math.min
  * （Surface 不在 View 层级里，动画时跟不上父容器）。TextureView 是普通 View，
  * 支持 transform，才能和抽屉、玻璃底栏正确叠加。
  *
- * ## 为什么地图与标签放在同一个 FrameLayout 里
- * [CampusMapOverlayView] 是盖在 `MapView` 上的自定义 View，靠触摸命中标签实现
- * 「点标签选中」。如果两者是两个并列的 Compose `AndroidView`，
- * 顶层 View 返回 false 时 Compose **不会**自动把事件转发给下层兄弟；
- * 而 `FrameLayout.dispatchTouchEvent` 会依次尝试子 View —— 这才是 Android 原生
- * 的「穿透」语义。所以这里用一个宿主 [CampusMapHost] 同时装两者。
+ * [CampusMapOverlayView] 绘制在地图上方。MapView 收到一次完整的点击手势后，使用
+ * 投影坐标依序命中站点、标签和 3D 建筑。
  *
  * ## 生命周期
  * `MapView` 必须手动转发 `onCreate/onStart/onResume/onPause/onStop/onDestroy`，
@@ -122,9 +119,8 @@ fun MapLibreCampusView(
     val latestSelect by rememberUpdatedState(onSelect)
     val latestTapEmpty by rememberUpdatedState(onTapEmpty)
     val latestPin by rememberUpdatedState(onPin)
-    val latestPlaces by rememberUpdatedState(places)
-    val latestAllPlaces by rememberUpdatedState(allPlaces)
     val latestSelectedId by rememberUpdatedState(selectedId)
+    val latestPaused by rememberUpdatedState(paused)
 
     AndroidView(
         modifier = modifier,
@@ -132,14 +128,6 @@ fun MapLibreCampusView(
             CampusMapHost(ctx).also { h ->
                 hostHolder.value = h
                 host = h
-                h.overlay.setCallbacks(
-                    onSelect = { place ->
-                        // 标签点击 = 选中；参考站标签 click 里先 stopPropagation 再 onSelect
-                        h.overlay.setSelected(place.id)
-                        latestSelect(place)
-                    },
-                    onTapEmpty = { latestTapEmpty() },
-                )
                 h.getMapAsync { m ->
                     map = m
                     m.uiSettings.apply {
@@ -161,7 +149,15 @@ fun MapLibreCampusView(
                     m.addOnCameraMoveListener { h.overlay.onCameraChanged() }
                     m.addOnCameraIdleListener { h.overlay.onCameraChanged() }
                     m.addOnMapClickListener { latLng ->
-                        val place = hitPlace(m, latLng, h.overlay)
+                        if (latestPaused) return@addOnMapClickListener true
+                        val point = runCatching { m.projection.toScreenLocation(latLng) }.getOrNull()
+                            ?: return@addOnMapClickListener false
+                        val pin = h.overlay.hitPinAt(point.x, point.y)
+                        if (pin != null) {
+                            latestPin(pin)
+                            return@addOnMapClickListener true
+                        }
+                        val place = h.overlay.hitAt(point.x, point.y) ?: hitPlace(m, point, h.overlay)
                         if (place != null) {
                             latestSelect(place)
                             true
@@ -175,7 +171,7 @@ fun MapLibreCampusView(
                 }
             }
         },
-        update = { /* style / 相机 / 数据由下面的 effect 驱动 */ },
+        update = { it.inputPaused = paused },
     )
 
     // 生命周期转发（Compose 没有内置的 MapView 生命周期绑定）
@@ -240,7 +236,7 @@ fun MapLibreCampusView(
         host?.overlay?.setUserLocation(userLocation?.let { LatLng(it.second, it.first) })
     }
     LaunchedEffect(pins, selectedPinKey, host) {
-        host?.overlay?.setPins(pins, selectedPinKey) { latestPin(it) }
+        host?.overlay?.setPins(pins, selectedPinKey)
     }
     // 离线中文路名（`KaiyuanMap.tsx:783-820` 的 `cm-road-label` marker）
     LaunchedEffect(roadLabels, dark, host) {
@@ -305,10 +301,11 @@ fun MapLibreCampusView(
     }
 
     // 选中 → flyTo（`KaiyuanMap.tsx:528-542`）
-    LaunchedEffect(styleLoaded, selectedId, readySeq) {
+    val focusPlace = allPlaces.firstOrNull { it.id == selectedId }
+    LaunchedEffect(styleLoaded, selectedId, focusPlace, allPlaces.size, readySeq) {
         if (!styleLoaded) return@LaunchedEffect
         val m = map ?: return@LaunchedEffect
-        val place = latestAllPlaces.firstOrNull { it.id == selectedId } ?: return@LaunchedEffect
+        val place = focusPlace ?: return@LaunchedEffect
         val h = m.height.toFloat().takeIf { it > 0f } ?: 720f * density
         val safe = min(max(0f, bottomInsetDp * density), floor(h * 0.65f))
         val mode = currentMode
@@ -330,10 +327,12 @@ fun MapLibreCampusView(
     }
 
     // 定位 → flyTo（`KaiyuanMap.tsx:492-502`）
-    LaunchedEffect(styleLoaded, locateSeq, readySeq) {
-        if (!styleLoaded || locateSeq == 0) return@LaunchedEffect
+    var lastLocateSeq by remember { mutableIntStateOf(locateSeq) }
+    LaunchedEffect(styleLoaded, locateSeq, userLocation, readySeq) {
+        if (!styleLoaded || locateSeq <= lastLocateSeq) return@LaunchedEffect
         val m = map ?: return@LaunchedEffect
         val loc = userLocation ?: return@LaunchedEffect
+        lastLocateSeq = locateSeq
         val h = m.height.toFloat().takeIf { it > 0f } ?: 720f * density
         val safe = min(max(0f, bottomInsetDp * density), floor(h * 0.55f))
         val mode = currentMode
@@ -362,8 +361,7 @@ fun MapLibreCampusView(
  * - `building-roofs` 的 `id` 是子构件（`xxx-cap`/`xxx-parapet`），但 `parentId` 指向建筑
  * 两种都尝试解析，能落到一个非空白名的 [MapPlace] 就返回；否则 null（视为点空白）。
  */
-private fun hitPlace(map: MapLibreMap, latLng: LatLng, overlay: CampusMapOverlayView): MapPlace? {
-    val point = runCatching { map.projection.toScreenLocation(latLng) }.getOrNull() ?: return null
+private fun hitPlace(map: MapLibreMap, point: PointF, overlay: CampusMapOverlayView): MapPlace? {
     val features = runCatching {
         map.queryRenderedFeatures(point, *BUILDING_LAYERS)
     }.getOrNull().orEmpty()
@@ -508,12 +506,15 @@ private fun setFeatureState(style: Style, id: String, selected: Boolean) {
  * `AndroidView` 的 factory 多一层嵌套，没有收益。直接用 `MapView` 作为
  * `AndroidView` 的根，与已跑通的版本保持一致。
  *
- * 覆盖层加在 `MapView` 的**最后**（index 末尾），因此 `MapView.dispatchTouchEvent`
- * 会先问覆盖层：命中标签就由它消费，否则返回 false 落到 `MapView` 自己的拖拽/点击。
+ * 覆盖层作为 MapView 的最后一个子 View 绘制。MapView 处理地图手势和点击。
  */
 class CampusMapHost(context: Context) : MapView(context, buildOptions(context)) {
 
     val overlay: CampusMapOverlayView
+    var inputPaused = false
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+        if (inputPaused) true else super.dispatchTouchEvent(event)
 
     init {
         overlay = CampusMapOverlayView(context)

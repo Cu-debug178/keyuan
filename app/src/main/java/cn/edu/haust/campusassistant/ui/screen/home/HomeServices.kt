@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -262,20 +263,24 @@ private fun PowerCard(
                     Modifier.pointerInput(isDorm) {
                         val minDx = 44.dp.toPx()
                         awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            var totalX = 0f
-                            var totalY = 0f
+                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            var horizontal = false
                             while (true) {
-                                val event = awaitPointerEvent()
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                val delta = change.position - change.previousPosition
-                                totalX += delta.x
-                                totalY += delta.y
-                                if (change.changedToUpIgnoreConsumed() || !change.pressed) break
-                            }
-                            if (abs(totalX) >= minDx && abs(totalX) >= abs(totalY) * 1.3f) {
-                                haptics.light()
-                                onSelectPowerTab(if (isDorm) HomePowerTab.AIRCON else HomePowerTab.DORM)
+                                if (change.isConsumed || event.changes.count { it.pressed } > 1) break
+                                val delta = change.position - down.position
+                                if (!horizontal && abs(delta.x) > viewConfiguration.touchSlop && abs(delta.x) >= abs(delta.y) * 1.3f) {
+                                    horizontal = true
+                                }
+                                if (horizontal) change.consume()
+                                if (change.changedToUpIgnoreConsumed() || !change.pressed) {
+                                    if (horizontal && abs(delta.x) >= minDx && abs(delta.x) >= abs(delta.y) * 1.3f) {
+                                        haptics.light()
+                                        onSelectPowerTab(if (isDorm) HomePowerTab.AIRCON else HomePowerTab.DORM)
+                                    }
+                                    break
+                                }
                             }
                         }
                     }

@@ -138,13 +138,16 @@ fun HomeSheet(
                 .pointerInput(expanded) {
                     if (!expanded) return@pointerInput
                     val velocityTracker = VelocityTracker()
+                    var totalDragY = 0f
                     detectVerticalDragGestures(
                         onDragStart = {
                             velocityTracker.resetTracking()
+                            totalDragY = 0f
                             onHandleDragStart()
                         },
                         onVerticalDrag = { change, dragAmount ->
-                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            totalDragY += dragAmount
+                            velocityTracker.addPosition(change.uptimeMillis, androidx.compose.ui.geometry.Offset(0f, totalDragY))
                             change.consume()
                             onHandleDragDelta(dragAmount)
                         },
