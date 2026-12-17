@@ -132,6 +132,7 @@ import cn.edu.haust.campusassistant.feature.study.CampusAuthTarget
 import cn.edu.haust.campusassistant.feature.study.ChaoxingParser
 import cn.edu.haust.campusassistant.feature.study.BellSchedule
 import cn.edu.haust.campusassistant.ui.screen.home.CampusMapPois
+import cn.edu.haust.campusassistant.widget.CampusGlanceWidget
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -265,7 +266,6 @@ fun MineScreen(
 
     val prefs by app.prefs.preferences.collectAsState(initial = UserPreferences())
     val studyState by app.study.state.collectAsState()
-    val chargeState by app.chargeStore.state.collectAsState()
     val liveStatus by app.chargeLive.statusFlow.collectAsState()
 
     var page by remember { mutableStateOf(ProfileSubPage.ROOT) }
@@ -289,6 +289,8 @@ fun MineScreen(
     var statusNote by remember { mutableStateOf("") }
     var deviceBusy by remember { mutableStateOf(false) }
     var dataSyncing by remember { mutableStateOf(false) }
+    var clearingCache by remember { mutableStateOf(false) }
+    var pushScheduledCount by remember { mutableStateOf(0) }
 
     // 设备状态 / 收藏与提醒计数（`App.tsx:1245-1270` 的 refreshChargeDevice）
     var deviceActive by remember { mutableStateOf(false) }
@@ -311,6 +313,7 @@ fun MineScreen(
         scope.launch {
             try {
                 app.homeRefresh.refresh(prefs, force = true)
+                statusNote = "数据同步完成"
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -375,17 +378,30 @@ fun MineScreen(
     val returnSlidePx = with(density) { 18.dp.roundToPx() }
 
     val userPrefs = prefs
-    val loggedIn = studyState.courses.courses.isNotEmpty()
+    val loggedIn = !userPrefs.demoMode && !studyState.eamsAuthRequired && studyState.courses.hasTable
     val studentName = studyState.courses.studentName
-    val accountValue = if (loggedIn) listOf("已登录", studentName).filter { it.isNotBlank() }.joinToString(" · ") else "未登录"
-    val currentWeek = remember(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday) {
-        BellSchedule.computeCurrentWeek(userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday, LocalDate.now())
+    val accountValue = when {
+        userPrefs.demoMode -> "演示模式"
+        loggedIn -> listOf("已登录", studentName).filter(String::isNotBlank).joinToString(" · ")
+        else -> "未登录"
     }
     val term = studyState.courses.term
     val updateValue = if (hasUpdate) "发现新版本" else "v${BuildConfig.VERSION_NAME}"
     val pushPrefs = userPrefs.pushPrefs
     val pushEnabled = pushPrefs.enabled
-    val pushValue = if (pushEnabled) "已开启" else if (studyState.courses.courses.isNotEmpty()) "可开启" else "未开启"
+    LaunchedEffect(page, pushPrefs, studyState.courses.fetchedAt) {
+        if (page == ProfileSubPage.ROOT) {
+            pushScheduledCount = withContext(Dispatchers.IO) {
+                cn.edu.haust.campusassistant.PushRuntime.scheduledCount(context)
+            }
+        }
+    }
+    val pushValue = when {
+        pushEnabled && pushScheduledCount > 0 -> "已开启 · $pushScheduledCount 项"
+        pushEnabled -> "已开启"
+        studyState.courses.courses.isNotEmpty() -> "可开启"
+        else -> "未开启"
+    }
     val lastSync = remember(studyState.courses.fetchedAt) {
         if (studyState.courses.fetchedAt > 0) {
             val t = java.time.Instant.ofEpochMilli(studyState.courses.fetchedAt)
@@ -425,6 +441,72 @@ fun MineScreen(
         }
     }
 
+    fun clearBusinessCaches() {
+        if (clearingCache) return
+        clearingCache = true
+        scope.launch {
+            try {
+                app.homeRefresh.clearBusinessCaches()
+                CampusGlanceWidget.refreshAll(context)
+                statusNote = "已清除本地业务缓存"
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                statusNote = "清理缓存失败，请稍后重试"
+            } finally {
+                clearingCache = false
+            }
+        }
+    }
+
+    fun toggleChargePolling() = toggleBackgroundPoll(!liveStatus.backgroundPollEnabled)
+
+    fun showChargeLive() {
+        if (deviceBusy) return
+        deviceBusy = true
+        scope.launch {
+            try {
+                if (liveStatus.liveActive) {
+                    withContext(Dispatchers.IO) { app.chargeLive.stop() }
+                    app.chargeLive.refreshStatus()
+                    statusNote = "已关闭充电灵动岛实况"
+                } else {
+                    liveStatusSnapshot = app.chargeLive.refreshStatus()
+                    showLiveGuide = true
+                }
+                refreshChargeDevice()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                statusNote = "无法更新充电实况，请稍后再试"
+            } finally {
+                deviceBusy = false
+            }
+        }
+    }
+
+    fun rotateChargeDevice() {
+        if (deviceBusy || !deviceActive) return
+        deviceBusy = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { app.chargeStore.rotateDeviceToken() }
+                statusNote = "设备凭证已轮换"
+                refreshChargeDevice()
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                statusNote = "轮换失败，请稍后再试"
+            } finally {
+                deviceBusy = false
+            }
+        }
+    }
+
+    fun confirmResetChargeDevice() {
+        if (!deviceBusy && deviceActive) showResetDeviceConfirm = true
+    }
+
     val favoritesKnown = favCount != null
     val subsKnown = subCount != null
     val countsValue = "${favCount ?: "—"} 收藏 · ${subCount ?: "—"} 提醒"
@@ -434,6 +516,11 @@ fun MineScreen(
         deviceActive -> "已激活"
         deviceStateLoaded -> "未激活"
         else -> "未激活"
+    }
+
+    fun updateChargeDeviceInfo() {
+        refreshChargeDevice()
+        statusNote = "充电设备 · $deviceStatusText"
     }
 
     val searchTerms = query.trim().lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -503,6 +590,7 @@ fun MineScreen(
                     pal = pal,
                     prefs = prefs,
                     versionName = BuildConfig.VERSION_NAME,
+                    term = term,
                     hasUpdate = hasUpdate,
                     onBack = { page = ProfileSubPage.ROOT },
                     onOpenPrivacy = { page = ProfileSubPage.PRIVACY },
@@ -716,15 +804,9 @@ fun MineScreen(
                                 description = "清除本地业务缓存，保留凭据与宿舍绑定",
                                 icon = CCIcons.Storage,
                                 iosTone = CCIosIconTone.Sky,
-                                onClick = {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) {
-                                            app.notices.clearAllCache()
-                                            app.study.clearTransientCache()
-                                        }
-                                        statusNote = "已清除本地业务缓存"
-                                    }
-                                },
+                                syncing = clearingCache,
+                                enabled = !clearingCache,
+                                onClick = ::clearBusinessCaches,
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
@@ -756,6 +838,7 @@ fun MineScreen(
                                 icon = CCIcons.Bolt,
                                 iosTone = CCIosIconTone.Teal,
                                 dot = deviceActive && !deviceRevoked,
+                                onClick = ::updateChargeDeviceInfo,
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
@@ -764,6 +847,7 @@ fun MineScreen(
                                 value = countsValue,
                                 icon = CCIcons.Heart,
                                 iosTone = CCIosIconTone.Pink,
+                                onClick = onOpenChargers,
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
@@ -775,7 +859,7 @@ fun MineScreen(
                                 dot = liveStatus.backgroundPollEnabled,
                                 syncing = deviceBusy,
                                 enabled = !deviceBusy && !deviceRevoked,
-                                onClick = { toggleBackgroundPoll(!liveStatus.backgroundPollEnabled) },
+                                onClick = ::toggleChargePolling,
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
@@ -790,24 +874,8 @@ fun MineScreen(
                                 iosTone = CCIosIconTone.Amber,
                                 dot = liveStatus.liveActive,
                                 syncing = deviceBusy,
-                                onClick = {
-                                    scope.launch {
-                                        deviceBusy = true
-                                        try {
-                                            if (liveStatus.liveActive) {
-                                                withContext(Dispatchers.IO) { app.chargeLive.stop() }
-                                                app.chargeLive.refreshStatus()
-                                                statusNote = "已关闭充电灵动岛实况"
-                                            } else {
-                                                liveStatusSnapshot = app.chargeLive.refreshStatus()
-                                                showLiveGuide = true
-                                            }
-                                            refreshChargeDevice()
-                                        } finally {
-                                            deviceBusy = false
-                                        }
-                                    }
-                                },
+                                enabled = !deviceBusy,
+                                onClick = ::showChargeLive,
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
@@ -817,21 +885,7 @@ fun MineScreen(
                                 iosTone = CCIosIconTone.Blue,
                                 syncing = deviceBusy,
                                 enabled = !deviceBusy && deviceActive,
-                                onClick = {
-                                    if (deviceBusy || !deviceActive) return@CCSettingRow
-                                    scope.launch {
-                                        deviceBusy = true
-                                        try {
-                                            val ok = withContext(Dispatchers.IO) {
-                                                runCatching { app.chargeStore.rotateDeviceToken() }.isSuccess
-                                            }
-                                            statusNote = if (ok) "设备凭证已轮换" else "轮换失败，请稍后再试"
-                                            refreshChargeDevice()
-                                        } finally {
-                                            deviceBusy = false
-                                        }
-                                    }
-                                },
+                                onClick = ::rotateChargeDevice,
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
@@ -842,10 +896,7 @@ fun MineScreen(
                                 tone = CCSettingTone.Red,
                                 syncing = deviceBusy,
                                 enabled = !deviceBusy && deviceActive,
-                                onClick = {
-                                    if (deviceBusy || !deviceActive) return@CCSettingRow
-                                    showResetDeviceConfirm = true
-                                },
+                                onClick = ::confirmResetChargeDevice,
                             )
                         }
 
@@ -890,12 +941,7 @@ fun MineScreen(
                                 add(SearchHit("重新查看新手引导", null, null, false, false, "book", CCIosIconTone.Blue, onClick = onReplayOnboarding))
                             }
                             if (rowMatches("存储与账号安全 缓存管理", "清除本地业务缓存，保留凭据与宿舍绑定", null, "存储与账号安全")) {
-                                add(SearchHit("缓存管理", "清除本地业务缓存，保留凭据与宿舍绑定", null, false, false, "storage", CCIosIconTone.Sky) {
-                                    scope.launch {
-                                        withContext(Dispatchers.IO) { app.notices.clearAllCache() }
-                                        statusNote = "已清除本地业务缓存"
-                                    }
-                                })
+                                add(SearchHit("缓存管理", "清除本地业务缓存，保留凭据与宿舍绑定", null, false, false, "storage", CCIosIconTone.Sky, enabled = !clearingCache, onClick = ::clearBusinessCaches))
                             }
                             if (rowMatches("退出学习通", "仅清除学习通会话与缓存，保留教务与电费", null, "存储与账号安全")) {
                                 add(SearchHit("退出学习通", null, if (studyState.chaoxing.loggedIn) "已登录" else "未登录", false, false, "logout", CCIosIconTone.Amber) { showLogoutChaoxingConfirm = true })
@@ -904,22 +950,22 @@ fun MineScreen(
                                 add(SearchHit("清除登录凭据", null, null, false, false, "warning", CCIosIconTone.Red, CCSettingTone.Red) { showClearCampusConfirm = true })
                             }
                             if (rowMatches("充电匿名设备 设备状态", "仅用于充电后端，不含任何教务信息", deviceStatusText, "充电匿名设备")) {
-                                add(SearchHit("设备状态", "仅用于充电后端，不含任何教务信息", deviceStatusText, deviceActive && !deviceRevoked, false, "bolt", CCIosIconTone.Teal, onClick = {}))
+                                add(SearchHit("设备状态", "仅用于充电后端，不含任何教务信息", deviceStatusText, deviceActive && !deviceRevoked, false, "bolt", CCIosIconTone.Teal, onClick = ::updateChargeDeviceInfo))
                             }
                             if (rowMatches("收藏与提醒", countsDesc, countsValue, "充电匿名设备")) {
-                                add(SearchHit("收藏与提醒", countsDesc, countsValue, false, false, "heart", CCIosIconTone.Pink, onClick = {}))
+                                add(SearchHit("收藏与提醒", countsDesc, countsValue, false, false, "heart", CCIosIconTone.Pink, onClick = onOpenChargers))
                             }
                             if (rowMatches("后台空闲轮询（15 分钟）", null, null, "充电匿名设备")) {
-                                add(SearchHit("后台空闲轮询（15 分钟）", null, if (liveStatus.backgroundPollEnabled) "已开启" else "未开启", liveStatus.backgroundPollEnabled, false, "bell", CCIosIconTone.Green, onClick = {}))
+                                add(SearchHit("后台空闲轮询（15 分钟）", null, if (liveStatus.backgroundPollEnabled) "已开启" else "未开启", liveStatus.backgroundPollEnabled, false, "bell", CCIosIconTone.Green, enabled = !deviceBusy && !deviceRevoked, onClick = ::toggleChargePolling))
                             }
                             if (rowMatches("充电灵动岛实况", null, null, "充电匿名设备")) {
-                                add(SearchHit("充电灵动岛实况", null, if (liveStatus.liveActive) "监控中" else "去开启", liveStatus.liveActive, false, "bolt", CCIosIconTone.Amber, onClick = {}))
+                                add(SearchHit("充电灵动岛实况", null, if (liveStatus.liveActive) "监控中" else "去开启", liveStatus.liveActive, false, "bolt", CCIosIconTone.Amber, enabled = !deviceBusy, onClick = ::showChargeLive))
                             }
                             if (rowMatches("轮换设备凭证", "换发新的匿名令牌，旧令牌立即失效", null, "充电匿名设备")) {
-                                add(SearchHit("轮换设备凭证", null, null, false, false, "refresh", CCIosIconTone.Blue, onClick = {}))
+                                add(SearchHit("轮换设备凭证", null, null, false, false, "refresh", CCIosIconTone.Blue, enabled = !deviceBusy && deviceActive, onClick = ::rotateChargeDevice))
                             }
                             if (rowMatches("注销并重置设备", "吊销匿名设备并清除本机密钥，需二次确认", null, "充电匿名设备")) {
-                                add(SearchHit("注销并重置设备", null, null, false, false, "logout", CCIosIconTone.Red, CCSettingTone.Red, onClick = {}))
+                                add(SearchHit("注销并重置设备", null, null, false, false, "logout", CCIosIconTone.Red, CCSettingTone.Red, enabled = !deviceBusy && deviceActive, onClick = ::confirmResetChargeDevice))
                             }
                         }
                         AnimatedContent(
@@ -952,6 +998,7 @@ fun MineScreen(
                                             tone = hit.tone,
                                             dot = hit.dot,
                                             badge = hit.badge,
+                                            enabled = hit.enabled,
                                             onClick = hit.onClick,
                                         )
                                         if (idx < results.lastIndex) CCSettingDivider(iosIcon = true)
@@ -1227,6 +1274,7 @@ fun MineScreen(
                                 app.prefs.clearBusinessPrefs()
                                 cn.edu.haust.campusassistant.PushRuntime.cancelAllStored(context, clearNotifications = true)
                             }
+                            CampusGlanceWidget.refreshAll(context)
                             statusNote = "已清除登录凭据与账号缓存"
                         }
                     },
@@ -1303,6 +1351,7 @@ private fun AboutSubPage(
     pal: PfPalette,
     prefs: UserPreferences,
     versionName: String,
+    term: String,
     hasUpdate: Boolean,
     onBack: () -> Unit,
     onOpenPrivacy: () -> Unit,
@@ -1316,7 +1365,6 @@ private fun AboutSubPage(
         BellSchedule.computeCurrentWeek(prefs.weekAnchorWeek, prefs.weekAnchorMonday, LocalDate.now())
     }
     val week = if (prefs.weekAnchorWeek > 0) currentWeek else 1
-    val term = ""
     val credits = listOf(
         Triple("Kotlin + Jetpack Compose", "原生 Android 界面与状态架构", CCIcons.Grid to CCIosIconTone.Blue.iconTint(dark)),
         Triple("MapLibre + Material 3", "原生 3D 校园地图与系统组件", CCIcons.Bolt to CCIosIconTone.Teal.iconTint(dark)),
@@ -1763,11 +1811,10 @@ private fun SupportSubPage(
     val app = campus()
     val scope = rememberCoroutineScope()
     val storage = remember(app) { SponsorsStore.snapshotsStorage(app.db) }
-    val initialCached = remember(storage) { SponsorsStore.readCached(storage) }
     val reqIdCounter = remember { AtomicInteger(0) }
 
-    var manifest by remember { mutableStateOf(initialCached ?: SponsorsStore.BUNDLED_MANIFEST) }
-    var hasCache by remember { mutableStateOf(initialCached != null) }
+    var manifest by remember { mutableStateOf(SponsorsStore.BUNDLED_MANIFEST) }
+    var hasCache by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var sponsorGuideOpen by remember { mutableStateOf(false) }
 
@@ -1794,7 +1841,14 @@ private fun SupportSubPage(
     }
 
     LaunchedEffect(Unit) {
-        refreshSponsors(manual = false)
+        val cached = withContext(Dispatchers.IO) { SponsorsStore.readCached(storage) }
+        if (reqIdCounter.get() == 0) {
+            if (cached != null) {
+                manifest = cached
+                hasCache = true
+            }
+            refreshSponsors(manual = false)
+        }
     }
     DisposableEffect(Unit) {
         onDispose { reqIdCounter.incrementAndGet() }
@@ -2504,6 +2558,7 @@ private data class SearchHit(
     val icon: String,
     val iosTone: CCIosIconTone = CCIosIconTone.Blue,
     val tone: CCSettingTone = CCSettingTone.Neutral,
+    val enabled: Boolean = true,
     val onClick: () -> Unit,
 )
 

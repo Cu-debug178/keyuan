@@ -37,7 +37,7 @@ fun HekehuiResourcesScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    var docUrl by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var docUrl by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var refreshTrigger by remember { mutableIntStateOf(0) }
     var syncing by remember { mutableStateOf(false) }
 
@@ -55,17 +55,18 @@ fun HekehuiResourcesScreen(
                 onToast = onToast,
                 onOpenExternal = { url -> ExternalLinks.open(context, url) },
                 onTrack = onTrack,
-                onOpenInApp = { url, title -> docUrl = url to title },
+                onOpenInApp = { url, title, type -> docUrl = Triple(url, title, type) },
                 refreshTrigger = refreshTrigger,
                 onSyncingChange = { syncing = it },
             )
         }
     }
 
-    docUrl?.let { (url, title) ->
+    docUrl?.let { (url, title, type) ->
         HekehuiDocWebDialog(
             url = url,
             title = title,
+            fileType = type,
             onDismiss = { docUrl = null },
             onToast = onToast,
         )

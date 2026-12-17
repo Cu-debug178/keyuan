@@ -1,6 +1,12 @@
 package cn.edu.haust.campusassistant.feature.hekehui
 
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -14,6 +20,38 @@ import java.util.zip.ZipOutputStream
  * 只增不减；每个断言对应一个已经核对过的参考实现细节。
  */
 class HekehuiPureTest {
+
+    @Test
+    fun documentRedirectsOnlyRequestAllowedHttpsHost() {
+        val requested = mutableListOf<String>()
+        val client = OkHttpClient.Builder().followRedirects(false).addInterceptor { chain ->
+            val request = chain.request()
+            requested += request.url.toString()
+            val builder = Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .message("fixture").body("document".toResponseBody())
+            when (request.url.encodedPath) {
+                "/source" -> builder.code(302).header("Location", "/files/lecture.pdf").build()
+                "/blocked" -> builder.code(301).header("Location", "http://files.luoyangcampus.cn/out.pdf").build()
+                else -> builder.code(200).build()
+            }
+        }.build()
+        val base = "https://files.luoyangcampus.cn"
+        executeHekehuiDocument(client, Request.Builder().url("$base/source").build()).use {
+            assertEquals("$base/files/lecture.pdf", it.request.url.toString())
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            executeHekehuiDocument(client, Request.Builder().url("$base/blocked").build())
+        }
+        assertEquals(listOf("$base/source", "$base/files/lecture.pdf", "$base/blocked"), requested)
+    }
+
+    @Test
+    fun documentFormatUsesPdfAndDocxContentTypesWithResourceFallback() {
+        val docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        assertEquals("讲义.docx" to docx, hekehuiDocumentFormat("docx", "application/octet-stream", "讲义.pdf"))
+        assertEquals("讲义.pdf" to "application/pdf", hekehuiDocumentFormat("docx", "application/pdf", "讲义.docx"))
+        assertEquals("河科汇资料.docx" to docx, hekehuiDocumentFormat("", docx, ".bin"))
+    }
 
     // ── formatBytes ───────────────────────────────────────────────────
     @Test

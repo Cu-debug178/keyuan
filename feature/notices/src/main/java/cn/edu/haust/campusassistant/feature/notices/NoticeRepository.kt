@@ -258,13 +258,7 @@ class NoticeRepository(
                 publicCollege -> ""
                 else -> NoticeParser.PORTAL_URL
             }
-            val headers = buildMap {
-                if (referer.isNotBlank()) put("Referer", referer)
-                if (viaVpn) {
-                    val cookie = http.cookieJar.cookieHeaderFor(target)
-                    if (cookie.isNotBlank()) put("Cookie", cookie)
-                }
-            }
+            val headers = if (referer.isNotBlank()) mapOf("Referer" to referer) else emptyMap()
             val timeout = if (viaVpn) 6_000L else 4_500L
             val resp = runCatching { http.get(target, headers = headers, timeoutMs = timeout) }.getOrNull()
             if (resp == null) {
@@ -288,7 +282,7 @@ class NoticeRepository(
                     landedHost != reqHost && !NoticeParser.isWebVpnHost(landedHost) &&
                     NoticeParser.canonicalHost(landed) != NoticeParser.canonicalHost(target)
                 ) {
-                    parseHit = parseHit ?: NoticeBodyResult.Failure("parse", "未能识别正文。可在应用内打开原文查看。", sourceUrl = target, pageType = "content-unmatched")
+                    parseHit = parseHit ?: NoticeBodyResult.Failure("parse", "未能识别正文。可打开原文查看。", sourceUrl = target, pageType = "content-unmatched")
                     continue
                 }
             }
@@ -318,22 +312,30 @@ class NoticeRepository(
                 store.saveBody(finalBody.toEntity(item))
                 return@withContext NoticeBodyResult.Success(finalBody)
             }
-            // HTTP + Jsoup 没匹配到正文：若页面是纯前端渲染（如 i 科大 portal），尝试 WebView 兜底
-            val webview = webviewBodyLoader
-            if (webview != null && !mirrored) {
-                val loaded = runCatching { webview(target, item.title) }.getOrNull()
+            parseHit = parseHit ?: NoticeBodyResult.Failure("parse", "未能识别正文。可打开原文查看。", sourceUrl = target, pageType = body.pageType)
+        }
+
+        val webview = webviewBodyLoader
+        if (webview != null) {
+            for (target in candidates) {
+                if (target == mirrorVpn) continue
+                val loaded = try {
+                    webview(target, item.title)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
                 if (loaded != null && loaded.articleOk() && NoticeParser.noticeTitleMatches(item.title, loaded.title)) {
-                    val finalBody = loaded.copy(
-                        title = loaded.title.ifBlank { item.title },
+                    val body = loaded.copy(
                         date = loaded.date.ifBlank { item.date },
                         dept = loaded.dept.ifBlank { item.dept.ifBlank { item.sourceName } },
                         sourceUrl = target,
                     )
-                    store.saveBody(finalBody.toEntity(item))
-                    return@withContext NoticeBodyResult.Success(finalBody)
+                    store.saveBody(body.toEntity(item))
+                    return@withContext NoticeBodyResult.Success(body)
                 }
             }
-            parseHit = parseHit ?: NoticeBodyResult.Failure("parse", "未能识别正文。可在应用内打开原文查看。", sourceUrl = target, pageType = body.pageType)
         }
 
         val result: NoticeBodyResult = authHit ?: parseHit ?: networkHit

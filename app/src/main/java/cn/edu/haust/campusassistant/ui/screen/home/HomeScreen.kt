@@ -1049,8 +1049,20 @@ fun HomeScreen(
                         .fillMaxSize()
                         .pointerInput(scrollState) {
                             awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                                 startedAtTop = scrollState.value <= 1
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Final)
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    val movement = change.position - down.position
+                                    val horizontal = kotlin.math.abs(movement.x)
+                                    if (!change.isConsumed && horizontal > viewConfiguration.touchSlop &&
+                                        horizontal > kotlin.math.abs(movement.y)
+                                    ) {
+                                        change.consume()
+                                    }
+                                }
                             }
                         }
                         .nestedScroll(

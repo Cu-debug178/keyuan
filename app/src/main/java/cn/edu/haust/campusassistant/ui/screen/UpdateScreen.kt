@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -157,10 +158,10 @@ fun UpdateScreen(
     var speedBytesPerSec by remember { mutableLongStateOf(0L) }
     var statusHint by remember { mutableStateOf("") }
     var errMsg by remember { mutableStateOf("") }
-    var available by remember { mutableStateOf<RemoteRelease?>(null) }
-    var history by remember { mutableStateOf(BUNDLED_CHANGELOG) }
-    var historyLoading by remember { mutableStateOf(false) }
-    var historyFromCloud by remember { mutableStateOf(false) }
+    var available by remember(settings.includeBeta) { mutableStateOf<RemoteRelease?>(null) }
+    var history by remember(settings.includeBeta) { mutableStateOf(BUNDLED_CHANGELOG) }
+    var historyLoading by remember(settings.includeBeta) { mutableStateOf(false) }
+    var historyFromCloud by remember(settings.includeBeta) { mutableStateOf(false) }
     var notesExpanded by remember { mutableStateOf(true) }
 
     fun openExternal(url: String) {
@@ -184,7 +185,7 @@ fun UpdateScreen(
         scope.launch {
             try {
                 val manifest = app.updates.check(settings.includeBeta)
-                val best = manifest.best
+                val best = manifest.best?.takeUnless { it.versionName == settings.ignoredVersion }
                 if (best != null) {
                     available = best
                     if (!silent) statusHint = "发现新版本 v${best.versionName}"
@@ -211,8 +212,8 @@ fun UpdateScreen(
     }
 
     val lastManifest by app.updates.manifest.collectAsState()
-    LaunchedEffect(lastManifest) {
-        val manifest = lastManifest ?: return@LaunchedEffect
+    LaunchedEffect(lastManifest, settings.includeBeta, settings.ignoredVersion) {
+        val manifest = lastManifest?.takeIf { it.includeBeta == settings.includeBeta } ?: return@LaunchedEffect
         available = manifest.best?.takeUnless { it.versionName == settings.ignoredVersion }
         if (manifest.changelog.isNotEmpty()) {
             history = manifest.changelog
@@ -220,7 +221,7 @@ fun UpdateScreen(
         }
     }
 
-    LaunchedEffect(step) {
+    LaunchedEffect(step, settings.includeBeta) {
         if (step == "history" && !historyFromCloud && !historyLoading) {
             historyLoading = true
             try {
@@ -258,7 +259,7 @@ fun UpdateScreen(
             var lastAt = System.currentTimeMillis()
             var lastBytes = 0L
             try {
-                val apk = savedApk ?: app.updates.download(release) { received, total ->
+                val apk = savedApk?.takeIf { it.name == release.sha256.trim().lowercase() + ".apk" } ?: app.updates.download(release) { received, total ->
                     val now = System.currentTimeMillis()
                     val dt = (now - lastAt).coerceAtLeast(1L)
                     val rate = if (dt >= 350L || (total > 0L && received >= total)) {
@@ -311,11 +312,15 @@ fun UpdateScreen(
         val apk = savedApk ?: return
         scope.launch {
             try {
-                val ok = app.updates.install(context, apk, release)
+                val ok = app.updates.install(context, apk, release, promptForPermission = false)
                 if (ok) {
                     phase = "idle"
                     statusHint = "已打开系统安装器"
+                } else {
+                    onToast("仍未允许安装未知应用，请先在系统设置中开启权限")
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (failure: Exception) {
                 errMsg = failure.message ?: "调起安装失败"
                 phase = "error"
@@ -1047,8 +1052,17 @@ fun UpdateScreen(
                                         onChange = { next ->
                                             haptics.light()
                                             scope.launch {
-                                                app.prefs.setUpdateSettings(settings.copy(includeBeta = next, ignoredVersion = ""))
-                                                available = null
+                                                app.updates.setChannel(next)
+                                                savedApk = null
+                                                phase = "idle"
+                                                statusHint = ""
+                                                try {
+                                                    app.updates.check(next)
+                                                } catch (cancelled: CancellationException) {
+                                                    throw cancelled
+                                                } catch (failure: Exception) {
+                                                    onToast(failure.message ?: "检查更新失败，请检查网络后重试")
+                                                }
                                             }
                                         },
                                         label = "接收 Beta 版更新",
@@ -1350,7 +1364,7 @@ internal fun UpdateAvailableModal(
             var lastAt = System.currentTimeMillis()
             var lastBytes = 0L
             try {
-                val apk = savedApk ?: app.updates.download(release) { received, total ->
+                val apk = savedApk?.takeIf { it.name == release.sha256.trim().lowercase() + ".apk" } ?: app.updates.download(release) { received, total ->
                     val now = System.currentTimeMillis()
                     val dt = (now - lastAt).coerceAtLeast(1L)
                     val rate = if (dt >= 350L || (total > 0L && received >= total)) {
@@ -1519,7 +1533,13 @@ internal fun UpdateAvailableModal(
                         onClick = {
                             val apk = savedApk ?: return@CCGlassButton
                             try {
-                                if (app.updates.install(context, apk, release)) requestDismiss()
+                                if (app.updates.install(context, apk, release, promptForPermission = false)) {
+                                    requestDismiss()
+                                } else {
+                                    Toast.makeText(context, "仍未允许安装未知应用，请先在系统设置中开启权限", Toast.LENGTH_SHORT).show()
+                                }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
                             } catch (failure: Exception) {
                                 errMsg = failure.message ?: "调起安装失败"
                                 phase = "error"
@@ -1608,6 +1628,7 @@ internal data class RemoteRelease(
 internal data class RemoteManifest(
     val best: RemoteRelease?,
     val changelog: List<ChangelogEntry>,
+    val includeBeta: Boolean,
 )
 
 internal data class ChangelogEntry(val versionName: String, val notes: String, val channel: String = "stable")
@@ -1732,5 +1753,5 @@ internal fun parseManifest(
     val chosen = if (best != null && covered.size > 1) best.copy(notes = covered.joinToString("\n") {
         "【v" + it.versionName + "】\n" + it.notes
     }) else best
-    return RemoteManifest(best = chosen, changelog = changelog)
+    return RemoteManifest(best = chosen, changelog = changelog, includeBeta = includeBeta)
 }

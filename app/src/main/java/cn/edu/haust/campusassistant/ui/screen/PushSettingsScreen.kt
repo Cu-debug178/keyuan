@@ -36,6 +36,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,8 +99,7 @@ import cn.edu.haust.campusassistant.ui.screen.campus
  * 底部悬浮 CTA「测试实时活动」+ 统一选择抽屉。
  *
  * ## 未接通项（如实标注，不伪造成功）
- * - 「测试实时活动」：P3 接入 `LiveCourseController` 后展示真实课前倒计时 / 上课进度条；
- *   当前能力不支持时提示「请在支持实况通知的设备上测试」。
+ * - 「测试实时活动」：显示课前倒计时和上课进度，按通知能力选择实况胶囊或通知栏进度。
  * - 「测试通知午报」：只汇总本机已缓存的真实校园通知；缓存为空时如实提示未发送。
  * - 低电量预警：首页空调/宿舍电费尚无数据源，开关可保存偏好，但不会触发假通知。
  */
@@ -132,7 +132,7 @@ fun PushSettingsScreen(
         status = PushCenter.currentStatus(context)
     }
 
-    fun refreshNext() {
+    fun refreshNext(currentPrefs: PushPrefs) {
         val now = System.currentTimeMillis()
         val table = studyState.courses.takeIf { it.courses.isNotEmpty() }
         val week = if (table != null) {
@@ -140,9 +140,9 @@ fun PushSettingsScreen(
                 prefsState.weekAnchorWeek, prefsState.weekAnchorMonday,
             )
         } else 1
-        val items = PushSchedule.build(table, week, studyState.exams.exams, studyState.chaoxing, prefs, now)
-        val live = PushSchedule.buildLiveSessions(table, week, prefs, now)
-        val next = PushSchedule.earliest(items, live, prefs, now)
+        val items = PushSchedule.build(table, week, studyState.exams.exams, studyState.chaoxing, currentPrefs, now)
+        val live = PushSchedule.buildLiveSessions(table, week, currentPrefs, now)
+        val next = PushSchedule.earliest(items, live, currentPrefs, now)
         nextText = next?.let { "${PushSchedule.formatNextTrigger(it.triggerAt, now)} · ${it.title}" }
     }
 
@@ -158,21 +158,22 @@ fun PushSettingsScreen(
         }
         scheduledCount = res.scheduled
         refresh()
-        refreshNext()
+        refreshNext(next)
     }
 
-    LaunchedEffect(Unit) {
-        refresh()
-        refreshNext()
+    LaunchedEffect(prefs, studyState.courses, studyState.exams, studyState.chaoxing, prefsState.weekAnchorMonday) {
+        refreshNext(prefs)
     }
+    val onResume by rememberUpdatedState(newValue = {
+        refresh()
+        scheduledCount = status.scheduledCount
+        refreshNext(prefs)
+    })
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                refresh()
-                refreshNext()
-            }
+            if (event == Lifecycle.Event.ON_RESUME) onResume()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -229,10 +230,6 @@ fun PushSettingsScreen(
             if (!ensureNotificationPermission()) {
                 onToast("通知权限未开启，请先授权")
                 PushRuntime.openNotificationSettings(context)
-                return@launch
-            }
-            if (!PushCenter.livePreviewSupported(context)) {
-                onToast("当前设备不支持实况胶囊，请在支持 Android 16 实况通知的设备上测试")
                 return@launch
             }
             cn.edu.haust.campusassistant.CoursePushRuntime.startPreview(context)

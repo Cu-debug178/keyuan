@@ -53,8 +53,19 @@ internal class HomeRefresh(private val app: Campus) {
     private val restored = AtomicBoolean(false)
     private val dormPrewarmed = AtomicBoolean(false)
 
-    suspend fun clearCache() = withContext(Dispatchers.IO) {
-        app.db.remove(KEY)
+    suspend fun clearCache() = run.run("clear") {
+        withContext(Dispatchers.IO) { app.db.remove(KEY) }
+    }
+
+    suspend fun clearBusinessCaches() = run.run("clear-business") {
+        withContext(Dispatchers.IO) {
+            app.notices.clearAllCache()
+            app.study.clearTransientCache()
+            app.card.clearCache()
+            app.dormPower.clearReadingCache()
+            app.aircon.clearReadingCache()
+            app.db.remove(KEY)
+        }
     }
 
     suspend fun restore() = run.run("restore") { restoreSources() }
@@ -92,7 +103,7 @@ internal class HomeRefresh(private val app: Campus) {
                         launch { app.notices.refreshAll(settings.subscribedColleges) }
                     }
                     if (school && (force || state.stale(state.academicAt, now, slow = true))) {
-                        launch { app.study.refreshEams() }
+                        launch { app.study.refreshEams(bypassCooldown = force) }
                     }
                     if (school && (force || state.stale(state.cardAt, now))) launch { app.card.refresh() }
                     if (force || state.stale(state.dormAt, now)) launch { app.dormPower.refresh() }

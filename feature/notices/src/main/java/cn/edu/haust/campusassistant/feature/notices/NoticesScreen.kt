@@ -58,12 +58,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +74,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -119,6 +123,7 @@ fun NoticesScreen(
     /** N-09：从首页单条通知直达时的目标 key（`NoticeItem.key`）。消费后回调 [onConsumedOpenKey]。 */
     openNoticeKey: String? = null,
     onConsumedOpenKey: () -> Unit = {},
+    loginEpoch: Int = 0,
     /** v0.3.5：通知从底栏移为首页子页后，页头需要返回按钮（`App.tsx:2514` 的 `onBack={() => setSub(null)}`）。 */
     onBack: (() -> Unit)? = null,
 ) {
@@ -132,6 +137,7 @@ fun NoticesScreen(
         openNoticeKey = openNoticeKey,
         onConsumedOpenKey = onConsumedOpenKey,
         onRequestSchoolLogin = onRequestSchoolLogin,
+        loginEpoch = loginEpoch,
         onBack = onBack,
         onRefresh = { scope.launch { repository.refreshAll(userPrefs.subscribedColleges) } },
         onMarkRead = { key -> scope.launch { prefs.markNoticeRead(key) } },
@@ -164,6 +170,7 @@ fun NoticesContent(
     onSaveColleges: (List<String>) -> Unit,
     loadBody: suspend (NoticeItem) -> NoticeBodyResult,
     loadImage: suspend (String, String?) -> ByteArray?,
+    loginEpoch: Int = 0,
     /** 仅 debug 预览：进入即打开学院选择器。 */
     initialShowCollegePicker: Boolean = false,
     /** v0.3.5：页头返回按钮（通知子页）。null = 不显示（旧版作为一级 tab 时）。 */
@@ -172,6 +179,7 @@ fun NoticesContent(
     val dark = LocalIsDark.current
     val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
+    val context = LocalContext.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
 
@@ -211,10 +219,6 @@ fun NoticesContent(
     val unreadCount = remember(visibleItems, userPrefs.readNoticeKeys) {
         visibleItems.count { it.key !in userPrefs.readNoticeKeys }
     }
-    LaunchedEffect(unreadCount) {
-        if (unreadCount == 0 && filter == "unread") filter = "all"
-    }
-
     val filtered = remember(visibleItems, filter, search, userPrefs.readNoticeKeys) {
         val q = search.trim()
         visibleItems.filter { item ->
@@ -381,7 +385,7 @@ fun NoticesContent(
         // 单行 36dp 频道筛选胶囊条（未读=0 隐藏「未读」；已订阅学院带 5dp 紫点）
         val channels = buildList {
             add(Triple("all", "全部", false))
-            if (unreadCount > 0) add(Triple("unread", "未读 $unreadCount", false))
+            if (unreadCount > 0 || filter == "unread") add(Triple("unread", "未读 $unreadCount", false))
             add(Triple("jwc", "教务处", false))
             add(Triple("school", "全校", false))
             add(Triple("news", "新闻", false))
@@ -497,7 +501,24 @@ fun NoticesContent(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
-                if (filtered.isEmpty() && !state.busy) {
+                if (filtered.isEmpty() && state.busy) {
+                    item(key = "syncing") {
+                        SolidCard(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier.padding(20.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                val college = NoticeRegistry.getById(filter)
+                                Text(
+                                    if (college != null) "正在同步${college.shortName}通知…" else "正在同步校园通知…",
+                                    color = ink,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text("首次拉取新订阅学院通常需要 1–3 秒，请稍候。", color = grey, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                } else if (filtered.isEmpty()) {
                     item {
                         SolidCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
@@ -506,6 +527,7 @@ fun NoticesContent(
                             ) {
                                 Text(
                                     text = when {
+                                        filter == "unread" && search.isBlank() -> "没有未读通知"
                                         state.items.isEmpty() -> "没有取到通知"
                                         hasFilter -> "没有匹配的通知"
                                         else -> "当前筛选下没有通知"
@@ -566,6 +588,9 @@ fun NoticesContent(
                                 onMarkAll = {
                                     haptics.light()
                                     onMarkAllRead(visibleItems.map { it.key })
+                                    android.widget.Toast.makeText(
+                                        context, "已将全部通知标为已读", android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
                                 },
                             )
                         }
@@ -651,6 +676,7 @@ fun NoticesContent(
             loadImage = loadImage,
             onRequestSchoolLogin = onRequestSchoolLogin,
             onDismiss = { openedNotice = null },
+            loginEpoch = loginEpoch,
         )
     }
 }
@@ -1113,6 +1139,7 @@ fun NoticeDetailDialog(
     loadImage: suspend (String, String?) -> ByteArray?,
     onRequestSchoolLogin: () -> Unit,
     onDismiss: () -> Unit,
+    loginEpoch: Int = 0,
 ) {
     val context = LocalContext.current
     val haptics = LocalHaptics.current
@@ -1127,7 +1154,7 @@ fun NoticeDetailDialog(
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val (sourceName, badgeBg, badgeFg) = noticeSourceStyle(item)
 
-    LaunchedEffect(item.key, reloadKey) {
+    LaunchedEffect(item.key, reloadKey, loginEpoch) {
         loading = true
         failure = null
         when (val result = loadBody(item)) {
@@ -1140,7 +1167,10 @@ fun NoticeDetailDialog(
         loading = false
     }
 
-    val targetUrl = body?.sourceUrl?.takeIf { it.isNotBlank() } ?: item.url
+    val targetUrl = failure?.sourceUrl?.takeIf(String::isNotBlank)
+        ?: body?.sourceUrl?.takeIf(String::isNotBlank)
+        ?: item.url
+    val openOriginalLabel = if (shouldOpenNoticeInApp(item, targetUrl)) "在应用内打开原文" else "打开原文"
 
     CCModal(
         title = "通知正文",
@@ -1190,7 +1220,7 @@ fun NoticeDetailDialog(
             when {
                 currentFailure != null -> NoticeFailureBlock(
                     failure = currentFailure,
-                    item = item,
+                    openOriginalLabel = openOriginalLabel.takeIf { targetUrl.isNotBlank() },
                     onLogin = onRequestSchoolLogin,
                     onRetry = { reloadKey += 1 },
                     onOpenOriginal = {
@@ -1272,7 +1302,7 @@ fun NoticeDetailDialog(
         if (failure == null && targetUrl.isNotBlank()) {
             Spacer(Modifier.height(12.dp))
             CCPrimaryButton(
-                text = if (shouldOpenNoticeInApp(item, targetUrl)) "在应用内打开原文" else "打开原文",
+                text = openOriginalLabel,
                 onClick = {
                     haptics.light()
                     openNoticeOriginal(context, item, targetUrl)
@@ -1286,7 +1316,7 @@ fun NoticeDetailDialog(
 @Composable
 private fun NoticeFailureBlock(
     failure: NoticeBodyResult.Failure,
-    item: NoticeItem,
+    openOriginalLabel: String?,
     onLogin: () -> Unit,
     onRetry: () -> Unit,
     onOpenOriginal: () -> Unit,
@@ -1317,9 +1347,9 @@ private fun NoticeFailureBlock(
                             onRetry()
                         },
                     )
-                } else if (failure.failure == "parse") {
+                } else if (failure.failure == "parse" && openOriginalLabel != null) {
                     CCPrimaryButton(
-                        text = "在应用内打开原文",
+                        text = openOriginalLabel,
                         fullWidth = false,
                         onClick = {
                             haptics.light()
@@ -1327,7 +1357,7 @@ private fun NoticeFailureBlock(
                         },
                     )
                 } else {
-                    CCSecondaryButton(
+                    CCPrimaryButton(
                         text = "重新加载",
                         fullWidth = false,
                         onClick = {
@@ -1481,6 +1511,25 @@ private fun ZoomableNoticeImageDialog(
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
+    var imageSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun imageBounds(viewport: IntSize): Rect {
+        if (imageSize == IntSize.Zero) return Rect.Zero
+        val fit = minOf(imageSize.width.toFloat() / bitmap.width, imageSize.height.toFloat() / bitmap.height)
+        val width = bitmap.width * fit * scale
+        val height = bitmap.height * fit * scale
+        val left = (viewport.width - width) / 2 + offsetX
+        val top = (viewport.height - height) / 2 + offsetY
+        return Rect(left, top, left + width, top + height)
+    }
+
+    fun panWithin(viewport: IntSize, position: Offset) {
+        val bounds = imageBounds(viewport)
+        val limitX = ((bounds.width - viewport.width) / 2).coerceAtLeast(0f)
+        val limitY = ((bounds.height - viewport.height) / 2).coerceAtLeast(0f)
+        offsetX = position.x.coerceIn(-limitX, limitX)
+        offsetY = position.y.coerceIn(-limitY, limitY)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1490,8 +1539,32 @@ private fun ZoomableNoticeImageDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xEB07080D))
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = { onDismiss() })
+                .pointerInput(bitmap) {
+                    detectTransformGestures { centroid, pan, zoom, _ ->
+                        val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val offset = Offset(offsetX, offsetY)
+                        val adjusted = offset + pan + (offset + center - centroid) * (nextScale / scale - 1f)
+                        scale = nextScale
+                        panWithin(size, adjusted)
+                    }
+                }
+                .pointerInput(bitmap, onDismiss) {
+                    detectTapGestures(
+                        onTap = { point ->
+                            if (scale <= 1.01f && !imageBounds(size).contains(point)) onDismiss()
+                        },
+                        onDoubleTap = { point ->
+                            if (scale > 1.1f) {
+                                scale = 1f
+                                panWithin(size, Offset.Zero)
+                            } else if (imageBounds(size).contains(point)) {
+                                scale = 2.2f
+                                val center = Offset(size.width / 2f, size.height / 2f)
+                                panWithin(size, (center - point) * 1.2f)
+                            }
+                        },
+                    )
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -1501,33 +1574,7 @@ private fun ZoomableNoticeImageDialog(
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val nextScale = (scale * zoom).coerceIn(1f, 4f)
-                            scale = nextScale
-                            if (nextScale > 1f) {
-                                offsetX += pan.x
-                                offsetY += pan.y
-                            } else {
-                                offsetX = 0f
-                                offsetY = 0f
-                            }
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                if (scale > 1.1f) {
-                                    scale = 1f
-                                    offsetX = 0f
-                                    offsetY = 0f
-                                } else {
-                                    scale = 2.2f
-                                }
-                            },
-                            onTap = { /* 点击图片本体不关闭灯箱，仅点背景空白处关闭（App.tsx:293-296,397） */ },
-                        )
-                    }
+                    .onSizeChanged { imageSize = it }
                     .graphicsLayer {
                         scaleX = scale
                         scaleY = scale

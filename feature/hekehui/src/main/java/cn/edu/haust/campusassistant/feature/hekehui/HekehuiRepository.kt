@@ -2,6 +2,8 @@ package cn.edu.haust.campusassistant.feature.hekehui
 
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** 目录同步结果（对应 `lib/hekehui.ts:196-203` 的 `HekehuiSyncResult`）。 */
@@ -79,11 +81,27 @@ class HekehuiCatalogClient(
             throw IllegalArgumentException("不支持的文档来源地址")
         }
         val request = Request.Builder().url(url).get().build()
-        documentHttp.newCall(request).execute().use { res ->
+        executeHekehuiDocument(documentHttp, request).use { res ->
             if (!res.isSuccessful) throw IllegalStateException("文件拉取失败（HTTP ${res.code}）")
             return res.body?.bytes() ?: throw IllegalStateException("文档数据格式异常")
         }
     }
+}
+
+/** 河科汇的文档跳转逐次校验，同域才发起下一次请求。 */
+internal fun executeHekehuiDocument(client: OkHttpClient, initial: Request): Response {
+    require(!client.followRedirects)
+    var request = initial
+    repeat(6) {
+        require(HekehuiPure.isAllowedDocumentUrl(request.url.toString()))
+        val response = client.newCall(request).execute()
+        if (response.code !in setOf(301, 302, 303, 307, 308)) return response
+        val location = response.use { it.header("Location") }
+        val destination = location?.let(request.url::resolve)
+            ?: throw IOException("文档跳转地址不可用")
+        request = request.newBuilder().url(destination).build()
+    }
+    throw IOException("文档跳转次数过多")
 }
 
 /** 端点常量抽一层，避免单测拼字符串（`HekehuiCatalogClient` 可注入）。 */

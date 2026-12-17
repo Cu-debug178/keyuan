@@ -97,9 +97,4 @@ object PushCenter {
     /** Fetch and show a one-off digest without consuming the scheduled deduplication state. */
     suspend fun testNoticeDigest(context: Context): Int = CampusDailyPush.sendDigest(context, manual = true)
 
-    /** 「测试实时活动」是否可用：复用能力层，不做假动画。 */
-    fun livePreviewSupported(context: Context): Boolean {
-        val app = context.applicationContext as? Campus ?: return false
-        return app.capabilities.liveUpdates().available
-    }
 }

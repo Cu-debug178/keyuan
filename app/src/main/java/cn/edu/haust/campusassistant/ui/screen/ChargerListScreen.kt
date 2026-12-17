@@ -48,12 +48,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +74,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import cn.edu.haust.campusassistant.Campus
@@ -159,6 +166,7 @@ fun ChargerListScreen(
     var busyKey by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<ChargeBackendDetail?>(null) }
     var detailLoading by remember { mutableStateOf(false) }
+    var detailRequest by remember { mutableIntStateOf(0) }
     var detailError by remember { mutableStateOf("") }
     var selectedPort by remember { mutableStateOf<Pair<String, String>?>(null) }
     var toast by remember { mutableStateOf("") }
@@ -168,7 +176,14 @@ fun ChargerListScreen(
     LaunchedEffect(Unit) {
         if (storeState.rows.isEmpty()) app.chargeStore.refresh()
         app.chargeStore.syncActions()
-        app.chargeLive.refreshStatus()
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, app) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) app.chargeLive.refreshStatus()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(toast) {
         if (toast.isNotEmpty()) {
@@ -304,6 +319,40 @@ fun ChargerListScreen(
         if (selectedPort != null) selectedPort = null else onOpenKey(null)
     }
     val openedRow = openKey?.let { key -> resolvedRows.firstOrNull { it.key == key } }
+    val currentOpenKey by rememberUpdatedState(openKey)
+
+    suspend fun refreshDetail(row: ChargeRows.Row, showErrorToast: Boolean = false) {
+        val request = ++detailRequest
+        detailLoading = true
+        detailError = ""
+        fun isCurrent() = request == detailRequest && currentOpenKey == row.key
+        try {
+            val site = app.chargeStore.fetchSiteDetail(row.rawName, row.provider)
+            if (!isCurrent()) return
+            val devices = ChargeJson.devices(site.devices)
+            app.chargeStore.mergeDevices(devices)
+            if (!isCurrent()) return
+            detail = ChargeBackendDetail(
+                row = row,
+                devices = devices,
+                totalPorts = site.totalPorts,
+                freePorts = site.freePorts,
+                chargingPorts = site.chargingPorts,
+                generatedAt = site.generatedAt,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (isCurrent()) {
+                detailError = (error as? cn.edu.haust.campusassistant.core.network.ChargeApiError)?.userMessage()
+                    ?: error.message ?: "实时插口数据加载失败"
+                if (showErrorToast) toast = detailError
+            }
+        } finally {
+            if (request == detailRequest) detailLoading = false
+        }
+    }
+
     val activePort = selectedPort?.let { (deviceId, cid) ->
         detail?.devices?.firstOrNull { it.stationId == deviceId }
             ?.connectors?.firstOrNull { it.connectorId == cid }
@@ -333,6 +382,8 @@ fun ChargerListScreen(
     LaunchedEffect(openedRow?.key) {
         val row = openedRow
         if (row == null) {
+            detailRequest += 1
+            detailLoading = false
             detail = null
             detailError = ""
             selectedPort = null
@@ -352,24 +403,7 @@ fun ChargerListScreen(
             "station_view",
             ChargeTrack.Opts(page = "app/station", campus = campus, provider = row.provider, stationId = sid),
         )
-        detailLoading = true
-        detailError = ""
-        runCatching { app.chargeStore.fetchSiteDetail(row.rawName, row.provider) }
-            .onSuccess { site ->
-                detail = ChargeBackendDetail(
-                    row = row,
-                    devices = ChargeJson.devices(site.devices),
-                    totalPorts = site.totalPorts,
-                    freePorts = site.freePorts,
-                    chargingPorts = site.chargingPorts,
-                    generatedAt = site.generatedAt,
-                )
-            }
-            .onFailure { e ->
-                detailError = (e as? cn.edu.haust.campusassistant.core.network.ChargeApiError)?.userMessage()
-                    ?: e.message ?: "实时插口数据加载失败"
-            }
-        detailLoading = false
+        refreshDetail(row)
     }
 
     // 单口详情浏览上报（仅切换具体插口时上报一次，对齐 ChargersPage.tsx:329-347）
@@ -460,28 +494,7 @@ fun ChargerListScreen(
                             liveBusy = liveBusy,
                             onBack = { selectedPort = null },
                             onRefresh = {
-                                scope.launch {
-                                    detailLoading = true
-                                    detailError = ""
-                                    runCatching { app.chargeStore.fetchSiteDetail(row.rawName, row.provider) }
-                                        .onSuccess { site ->
-                                            detail = ChargeBackendDetail(
-                                                row = row,
-                                                devices = ChargeJson.devices(site.devices),
-                                                totalPorts = site.totalPorts,
-                                                freePorts = site.freePorts,
-                                                chargingPorts = site.chargingPorts,
-                                                generatedAt = site.generatedAt,
-                                            )
-                                        }
-                                        .onFailure { e ->
-                                            val msg = (e as? cn.edu.haust.campusassistant.core.network.ChargeApiError)?.userMessage()
-                                                ?: e.message ?: "实时插口数据加载失败"
-                                            detailError = msg
-                                            toast = msg
-                                        }
-                                    detailLoading = false
-                                }
+                                scope.launch { refreshDetail(row, showErrorToast = true) }
                             },
                             onTogglePortNotify = {
                                 scope.launch {
@@ -547,26 +560,7 @@ fun ChargerListScreen(
                             busy = busyKey == row.key,
                             onBack = { onOpenKey(null); selectedPort = null },
                             onRefresh = {
-                                scope.launch {
-                                    detailLoading = true
-                                    detailError = ""
-                                    runCatching { app.chargeStore.fetchSiteDetail(row.rawName, row.provider) }
-                                        .onSuccess { site ->
-                                            detail = ChargeBackendDetail(
-                                                row = row,
-                                                devices = ChargeJson.devices(site.devices),
-                                                totalPorts = site.totalPorts,
-                                                freePorts = site.freePorts,
-                                                chargingPorts = site.chargingPorts,
-                                                generatedAt = site.generatedAt,
-                                            )
-                                        }
-                                        .onFailure { e ->
-                                            detailError = (e as? cn.edu.haust.campusassistant.core.network.ChargeApiError)?.userMessage()
-                                                ?: e.message ?: "实时插口数据加载失败"
-                                        }
-                                    detailLoading = false
-                                }
+                                scope.launch { refreshDetail(row) }
                             },
                             onToggleFavorite = {
                                 scope.launch {
@@ -2350,7 +2344,11 @@ private fun GuideDialog(
                         color = grey,
                     )
                     GuideActions {
-                        GuidePrimary("立即开启后台轮询", enabled = !liveBusy, onClick = onEnableBackgroundPoll)
+                        GuidePrimary(
+                            if (liveBusy) "正在开启…" else "立即开启后台轮询",
+                            enabled = !liveBusy,
+                            onClick = onEnableBackgroundPoll,
+                        )
                         GuideSecondary("暂不开启", onClick = requestDismiss)
                     }
                 }
@@ -2376,7 +2374,7 @@ private fun GuideDialog(
                         )
                         if (bgOff) {
                             GuideSecondary(
-                                "仅开启 15 分钟后台轮询",
+                                if (liveBusy) "正在开启…" else "仅开启 15 分钟后台轮询",
                                 enabled = !liveBusy,
                                 onClick = onEnableBackgroundPoll,
                             )

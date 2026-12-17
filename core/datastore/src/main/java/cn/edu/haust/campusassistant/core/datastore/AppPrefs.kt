@@ -11,8 +11,12 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
 
 private val Context.appPrefsStore by preferencesDataStore("campus_prefs")
+
+internal fun mergeReadNoticeHistory(previous: List<String>, next: Collection<String>): List<String> =
+    (previous + next).filter(String::isNotBlank).distinct().takeLast(600)
 
 enum class ThemeMode(val wire: String, val label: String) {
     SYSTEM("system", "跟随系统"),
@@ -120,7 +124,7 @@ class AppPrefs internal constructor(
             preferAmap = p[K_PREFER_AMAP] ?: false,
             amapPrivacyAccepted = p[K_AMAP_PRIVACY] ?: false,
             subscribedColleges = colleges,
-            readNoticeKeys = p[K_READ_NOTICES].orEmpty(),
+            readNoticeKeys = readNoticeHistory(p).toSet(),
             ignoredChaoxingCourses = p[K_IGNORED_CX].orEmpty(),
             manualDoneTodos = manualDone,
             chaoxingAutoLoadActivities = p[K_CX_AUTO_ACTIVITIES] ?: true,
@@ -176,20 +180,18 @@ class AppPrefs internal constructor(
     private fun normalizeColleges(ids: Collection<String>) =
         ids.map(String::trim).filter { it in validCollegeIds }.distinct().take(5)
 
-    suspend fun markNoticeRead(key: String) {
-        store.edit { prefs ->
-            val next = prefs[K_READ_NOTICES].orEmpty().toMutableSet()
-            next.add(key)
-            // 仅保留最近 600 条已读键，防止无限膨胀
-            prefs[K_READ_NOTICES] = if (next.size > 600) next.drop(next.size - 600).toSet() else next
-        }
-    }
+    private fun readNoticeHistory(prefs: Preferences): List<String> =
+        prefs[K_READ_NOTICES_ORDERED]?.let { raw ->
+            runCatching { Json.decodeFromString<List<String>>(raw) }.getOrNull()
+        } ?: prefs[K_READ_NOTICES].orEmpty().toList()
+
+    suspend fun markNoticeRead(key: String) = markAllNoticesRead(listOf(key))
 
     suspend fun markAllNoticesRead(keys: Collection<String>) {
         store.edit { prefs ->
-            val next = prefs[K_READ_NOTICES].orEmpty().toMutableSet()
-            next.addAll(keys)
-            prefs[K_READ_NOTICES] = if (next.size > 600) next.drop(next.size - 600).toSet() else next
+            val next = mergeReadNoticeHistory(readNoticeHistory(prefs), keys)
+            prefs[K_READ_NOTICES_ORDERED] = Json.encodeToString(next)
+            prefs.remove(K_READ_NOTICES)
         }
     }
 
@@ -361,6 +363,10 @@ class AppPrefs internal constructor(
     suspend fun clearBusinessPrefs() {
         store.edit {
             it.remove(K_READ_NOTICES)
+            it.remove(K_READ_NOTICES_ORDERED)
+            it.remove(K_CX_LAST_ACCOUNT)
+            it.remove(K_ANCHOR_WEEK)
+            it.remove(K_ANCHOR_MONDAY)
             it.remove(K_DONE_TODOS_JSON)
             it.remove(K_DONE_TODOS_LEGACY)
             it.remove(K_IGNORED_CX)
@@ -380,6 +386,7 @@ class AppPrefs internal constructor(
         val K_COLLEGES = stringSetPreferencesKey("subscribed_colleges")
         val K_COLLEGES_ORDERED = stringPreferencesKey("subscribed_colleges_ordered")
         val K_READ_NOTICES = stringSetPreferencesKey("read_notice_keys")
+        val K_READ_NOTICES_ORDERED = stringPreferencesKey("read_notice_keys_ordered")
         val K_IGNORED_CX = stringSetPreferencesKey("ignored_chaoxing_courses")
         /** 新格式：`{key: timestamp}` JSON（D14） */
         val K_DONE_TODOS_JSON = stringPreferencesKey("manual_done_todos_v2")

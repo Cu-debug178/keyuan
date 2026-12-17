@@ -13,6 +13,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl
@@ -38,6 +39,15 @@ internal class UpdateCenter(private val context: Context, private val prefs: App
         catch (_: IOException) { /* Manual checks show the connection error. */ }
     }
 
+    suspend fun setChannel(includeBeta: Boolean) {
+        checkLock.withLock {
+            val current = prefs.preferences.first().updateSettings
+            if (current.includeBeta == includeBeta) return@withLock
+            prefs.setUpdateSettings(current.copy(includeBeta = includeBeta, ignoredVersion = ""))
+            _manifest.value = null
+        }
+    }
+
     suspend fun check(includeBeta: Boolean): RemoteManifest = withContext(Dispatchers.IO) {
         checkLock.withLock {
             val endpoints = if (configured != null) listOf(configured.toString()) else listOf(RAW_MANIFEST) +
@@ -55,7 +65,7 @@ internal class UpdateCenter(private val context: Context, private val prefs: App
                     }
                 }.getOrNull()
                 if (parsed != null) {
-                    _manifest.value = parsed
+                    if (prefs.preferences.first().updateSettings.includeBeta == includeBeta) _manifest.value = parsed
                     return@withLock parsed
                 }
             }
@@ -131,14 +141,18 @@ internal class UpdateCenter(private val context: Context, private val prefs: App
         throw IOException("下载失败，或所有镜像的 SHA-256 校验未通过")
     }
 
-    suspend fun install(activity: Context, apk: File, release: RemoteRelease): Boolean {
+    suspend fun install(
+        activity: Context, apk: File, release: RemoteRelease, promptForPermission: Boolean = true,
+    ): Boolean {
         val verified = withContext(Dispatchers.IO) {
             apk.parentFile?.canonicalFile == File(context.cacheDir, "updates").canonicalFile &&
                 apkSha256(apk) == release.sha256.trim().lowercase() && UpdatePackageIdentity.verify(context, apk)
         }
         if (!verified) throw IOException("APK 校验失败，请重新下载")
         if (!activity.packageManager.canRequestPackageInstalls()) {
-            activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.packageName)))
+            if (promptForPermission) {
+                activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.packageName)))
+            }
             return false
         }
         val uri = FileProvider.getUriForFile(context, context.packageName + ".fileprovider", apk)

@@ -156,6 +156,7 @@ fun CampusChargeApp() {
     val airconState by aircon.state.collectAsState()
     var powerPanel by remember { mutableStateOf<cn.edu.haust.campusassistant.ui.screen.home.HomePowerTab?>(null) }
     var powerLoginEpoch by remember { mutableIntStateOf(0) }
+    var noticeLoginEpoch by remember { mutableIntStateOf(0) }
     val prefs = application.prefs
     val scope = rememberCoroutineScope()
 
@@ -419,6 +420,7 @@ fun CampusChargeApp() {
                     CampusAuthTarget.EAMS -> {
                         application.resetElectricitySession()
                         powerLoginEpoch += 1
+                        noticeLoginEpoch += 1
                         launch { studyRepo.refreshEams() }
                         launch {
                             warmUpSchoolPortal(application)
@@ -485,14 +487,6 @@ fun CampusChargeApp() {
                 if (!onboardingOpen) {
                     Box(Modifier.fillMaxSize())
                 } else {
-                    BackHandler(enabled = onboardingStep > 0 || onboardingReplay) {
-                        if (onboardingStep > 0) {
-                            onboardingStep -= 1
-                        } else if (onboardingReplay) {
-                            onboardingOpen = false
-                            onboardingReplay = false
-                        }
-                    }
                     fun finishOnboarding(exit: OnboardingExit) {
                         scope.launch {
                             when (exit) {
@@ -508,6 +502,13 @@ fun CampusChargeApp() {
                             onboardingOpen = false
                             onboardingReplay = false
                             if (exit == OnboardingExit.ACCOUNT) globalAuthTarget = CampusAuthTarget.EAMS
+                        }
+                    }
+                    BackHandler(enabled = onboardingStep > 0 || onboardingReplay) {
+                        if (onboardingStep > 0) {
+                            onboardingStep -= 1
+                        } else if (onboardingReplay) {
+                            finishOnboarding(OnboardingExit.CONTINUE)
                         }
                     }
                     Box(Modifier.fillMaxSize().graphicsLayer { renderEffect = hostBlurEffect }) {
@@ -1023,6 +1024,7 @@ fun CampusChargeApp() {
                         onRequestSchoolLogin = { globalAuthTarget = CampusAuthTarget.EAMS },
                         openNoticeKey = noticeOpenKey,
                         onConsumedOpenKey = { noticeOpenKey = null },
+                        loginEpoch = noticeLoginEpoch,
                         onBack = { closeNoticesSub() },
                     )
                 }
@@ -1043,7 +1045,8 @@ fun CampusChargeApp() {
                 Box(subContentPadding) {
                     MineScreen(
                         onInSubChange = { mineInSub = it },
-                        hasUpdate = releaseManifest?.best?.versionName?.let { it != userPrefs.updateSettings.ignoredVersion } == true,
+                        hasUpdate = releaseManifest?.takeIf { it.includeBeta == userPrefs.updateSettings.includeBeta }
+                            ?.best?.versionName?.let { it != userPrefs.updateSettings.ignoredVersion } == true,
                         feedbackRequest = welcomeFeedback,
                         onFeedbackRequestConsumed = { welcomeFeedback = 0 },
                         onReplayOnboarding = {
@@ -1182,7 +1185,7 @@ fun CampusChargeApp() {
         }
     }
 
-    val bestAvailable = releaseManifest?.best?.takeIf {
+    val bestAvailable = releaseManifest?.takeIf { it.includeBeta == userPrefs.updateSettings.includeBeta }?.best?.takeIf {
         it.versionName != userPrefs.updateSettings.ignoredVersion &&
             it.versionName != dismissedUpdateVersion
     }
@@ -1230,6 +1233,7 @@ fun CampusChargeApp() {
                 globalAuthTarget = CampusAuthTarget.EAMS
             },
             onDismiss = { homeDetailNotice = null },
+            loginEpoch = noticeLoginEpoch,
         )
     }
 
@@ -1257,6 +1261,7 @@ fun CampusChargeApp() {
                         CampusAuthTarget.EAMS -> {
                             application.resetElectricitySession()
                             powerLoginEpoch += 1
+                            noticeLoginEpoch += 1
                             if (returnToHomeNotice != null) {
                                 homeDetailNotice = returnToHomeNotice
                                 returnToHomeNotice = null

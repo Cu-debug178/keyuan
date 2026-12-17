@@ -48,9 +48,9 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -91,6 +91,7 @@ import cn.edu.haust.campusassistant.core.design.component.CCEmpty
 import cn.edu.haust.campusassistant.core.design.component.CCGlassIconButton
 import cn.edu.haust.campusassistant.core.design.component.CCIconButton
 import cn.edu.haust.campusassistant.core.design.component.CCModal
+import cn.edu.haust.campusassistant.core.design.component.CCPullToRefresh
 import cn.edu.haust.campusassistant.core.design.component.CCSegmentSize
 import cn.edu.haust.campusassistant.core.design.component.CCSegmented
 import cn.edu.haust.campusassistant.core.design.component.clickablePressable
@@ -104,7 +105,10 @@ import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
@@ -135,7 +139,7 @@ fun HekehuiHub(
     onToast: (String) -> Unit = {},
     onOpenExternal: (String) -> Boolean = { false },
     onTrack: (String) -> Unit = {},
-    onOpenInApp: (String, String) -> Unit = { _, _ -> },
+    onOpenInApp: (String, String, String) -> Unit = { _, _, _ -> },
     /** 外层 PageHeader 刷新圆钮触发的强制刷新计数（每次 +1 触发一次 force 同步）。 */
     refreshTrigger: Int = 0,
     onSyncingChange: (Boolean) -> Unit = {},
@@ -237,6 +241,9 @@ fun HekehuiHub(
         if (aiCategory == "全部") catalog.aiNews else catalog.aiNews.filter { it.category == aiCategory }
     }
     val hasCampusExtras = catalog.announcements.isNotEmpty() || catalog.jobs.isNotEmpty()
+    LaunchedEffect(hasCampusExtras) {
+        if (!hasCampusExtras && hubTab == "campus") hubTab = "resources"
+    }
     val gpaSummary = remember(gpaCourses) { HekehuiPure.summarizeGpa(gpaCourses) }
 
     val hubOptions = buildList {
@@ -310,7 +317,11 @@ fun HekehuiHub(
             )
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        CCPullToRefresh(
+            refreshing = syncing,
+            onRefresh = { refreshCatalog(true) },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
             AnimatedContent(
                 targetState = hubTab,
                 transitionSpec = {
@@ -422,7 +433,7 @@ fun HekehuiHub(
             onClose = { previewItem = null },
             onToast = onToast,
             onOpenExternal = onOpenExternal,
-            onOpenInApp = { url, title -> onOpenInApp(url, title) },
+            onOpenInApp = { url, title -> onOpenInApp(url, title, item.fileType) },
         )
     }
 
@@ -1339,9 +1350,9 @@ private fun HekehuiPreviewDialog(
     var cachedBytes by remember(resource.id) { mutableStateOf<ByteArray?>(null) }
     var downloading by remember(resource.id) { mutableStateOf(false) }
 
-    fun loadBytes(): ByteArray {
+    suspend fun loadBytes(): ByteArray {
         cachedBytes?.let { return it }
-        val bytes = repository.downloadDocument(resource.r2Url)
+        val bytes = withContext(Dispatchers.IO) { repository.downloadDocument(resource.r2Url) }
         cachedBytes = bytes
         return bytes
     }
@@ -1352,50 +1363,52 @@ private fun HekehuiPreviewDialog(
         pdfPageLoading = true
         val scale = 1.5f * density.density
         scope.launch {
-            val bmp = withContext(Dispatchers.IO) {
-                renderer.renderPage(index - 1, scale)
+            try {
+                val bitmap = renderer.renderPage(index - 1, scale)
+                if (bitmap != null) {
+                    pdfBitmap = bitmap
+                    pdfPage = index
+                } else {
+                    onToast("无法预览这一页，可直接下载查看")
+                }
+            } finally {
+                pdfPageLoading = false
             }
-            if (bmp != null) {
-                pdfBitmap = bmp
-                pdfPage = index
-            }
-            pdfPageLoading = false
         }
     }
 
     LaunchedEffect(resource.id) {
-        loading = true
-        errorMsg = ""
-        docxBlocks = emptyList()
-        pdfBitmap = null
-        pdfPage = 1
-        pdfTotal = 0
-        pdfPageLoading = false
-        runCatching {
-            withContext(Dispatchers.IO) {
-                val bytes = loadBytes()
-                if (resource.fileType.equals("docx", ignoreCase = true)) {
-                    docxBlocks = DocxPreviewParser.extractBlocks(bytes)
-                } else {
-                    val file = File(context.cacheDir, "hekehui_${resource.id}.pdf")
+        var temporaryFile: File? = null
+        var openedRenderer: PdfPreviewRenderer? = null
+        try {
+            val bytes = loadBytes()
+            if (resource.fileType.equals("docx", ignoreCase = true)) {
+                docxBlocks = withContext(Dispatchers.IO) { DocxPreviewParser.extractBlocks(bytes) }
+                loading = false
+            } else {
+                val renderer = withContext(Dispatchers.IO) {
+                    val file = File.createTempFile("hekehui_", ".pdf", context.cacheDir)
+                    temporaryFile = file
                     file.writeBytes(bytes)
-                    val renderer = PdfPreviewRenderer(file)
-                    pdfRenderer?.close()
-                    pdfRenderer = renderer
-                    pdfTotal = renderer.pageCount
-                    pdfBitmap = renderer.renderPage(0, 1.5f * density.density)
-                    pdfPage = 1
+                    PdfPreviewRenderer(file).also { openedRenderer = it }
                 }
+                pdfTotal = renderer.pageCount
+                pdfBitmap = renderer.renderPage(0, 1.5f * density.density)
+                    ?: error("PDF 首页无法预览，可直接下载查看")
+                pdfRenderer = renderer
+                loading = false
+                awaitCancellation()
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            errorMsg = error.message ?: "在线预览加载失败，可直接下载查看"
             loading = false
-        }.onFailure { err ->
-            errorMsg = err.message ?: "在线预览加载失败，可直接下载查看"
-            loading = false
+        } finally {
+            val renderer = openedRenderer
+            if (renderer != null) renderer.close()
+            else withContext(NonCancellable + Dispatchers.IO) { temporaryFile?.delete() }
         }
-    }
-
-    DisposableEffect(resource.id) {
-        onDispose { pdfRenderer?.close() }
     }
 
     CCModal(
@@ -1483,7 +1496,7 @@ private fun HekehuiPreviewDialog(
 
                     resource.fileType.equals("docx", ignoreCase = true) -> {
                         Column(
-                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (docxBlocks.isEmpty()) {
@@ -1502,12 +1515,16 @@ private fun HekehuiPreviewDialog(
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
                             Box(modifier = Modifier.fillMaxWidth()) {
-                                Image(
-                                    bitmap = pdfBitmap!!.asImageBitmap(),
-                                    contentDescription = "${resource.title} 第 $pdfPage 页",
-                                    contentScale = ContentScale.FillWidth,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
+                                key(pdfPage) {
+                                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                                        Image(
+                                            bitmap = pdfBitmap!!.asImageBitmap(),
+                                            contentDescription = "${resource.title} 第 $pdfPage 页",
+                                            contentScale = ContentScale.FillWidth,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
                                 if (pdfPageLoading) {
                                     Box(
                                         modifier = Modifier
@@ -1523,47 +1540,48 @@ private fun HekehuiPreviewDialog(
                                     }
                                 }
                             }
-                            if (pdfTotal > 1) {
-                                val pagerShape = RoundedCornerShape(12.dp)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(10.dp)
-                                        .clip(pagerShape)
-                                        .background(if (dark) CCDarkColor.Card else CCColor.Card, pagerShape)
-                                        .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, pagerShape)
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    HkSoftButton(
-                                        text = "上一页",
-                                        enabled = pdfPage > 1 && !loading && !pdfPageLoading,
-                                        onClick = {
-                                            haptics.light()
-                                            renderPdfPage(pdfPage - 1)
-                                        },
-                                    )
-                                    Text(
-                                        "第 $pdfPage / $pdfTotal 页",
-                                        color = if (dark) CCDarkColor.Grey else CCColor.Grey,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                    )
-                                    HkSoftButton(
-                                        text = "下一页",
-                                        enabled = pdfPage < pdfTotal && !loading && !pdfPageLoading,
-                                        onClick = {
-                                            haptics.light()
-                                            renderPdfPage(pdfPage + 1)
-                                        },
-                                    )
-                                }
-                            }
                         }
                     }
                 }
+            }
+        }
+
+        if (pdfBitmap != null && pdfTotal > 1) {
+            val pagerShape = RoundedCornerShape(12.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .clip(pagerShape)
+                    .background(if (dark) CCDarkColor.Card else CCColor.Card, pagerShape)
+                    .border(1.dp, if (dark) CCDarkColor.Hairline else CCColor.Hairline, pagerShape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                HkSoftButton(
+                    text = "上一页",
+                    enabled = pdfPage > 1 && !loading && !pdfPageLoading,
+                    onClick = {
+                        haptics.light()
+                        renderPdfPage(pdfPage - 1)
+                    },
+                )
+                Text(
+                    "第 $pdfPage / $pdfTotal 页",
+                    color = if (dark) CCDarkColor.Grey else CCColor.Grey,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                HkSoftButton(
+                    text = "下一页",
+                    enabled = pdfPage < pdfTotal && !loading && !pdfPageLoading,
+                    onClick = {
+                        haptics.light()
+                        renderPdfPage(pdfPage + 1)
+                    },
+                )
             }
         }
 
@@ -1610,8 +1628,8 @@ private fun HekehuiPreviewDialog(
                     downloading = true
                     scope.launch {
                         val ok = runCatching {
+                            val bytes = loadBytes()
                             withContext(Dispatchers.IO) {
-                                val bytes = loadBytes()
                                 val mime = if (resource.fileType.equals("docx", ignoreCase = true)) {
                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                                 } else {
