@@ -204,6 +204,29 @@ object BellSchedule {
         return if (hit != null) hit.start to hit.end else "--:--" to "--:--"
     }
 
+    /** 第 p 节所属时段（上午/下午/晚上），对应 adapters.ts periodSection。 */
+    fun periodSection(period: Int, date: LocalDate = LocalDate.now()): String {
+        val slots = forDate(date).periods.filterNot { it.isBreak }
+        return slots.getOrNull((period - 1).coerceIn(0, slots.lastIndex))?.section.orEmpty()
+    }
+
+    /** 星期简称（一..日），对应 adapters.ts weekdayName。 */
+    fun weekdayName(weekday: Int): String = when (weekday) {
+        1 -> "一"; 2 -> "二"; 3 -> "三"; 4 -> "四"; 5 -> "五"; 6 -> "六"; 7 -> "日"; else -> ""
+    }
+
+    /** 考试日期展示：YYYY-MM-DD 转为 M月D日，其余原样返回（adapters.ts openAtLabel）。 */
+    fun openAtLabel(examDate: String): String {
+        val m = Regex("^([0-9]{4})-([0-9]{2})-([0-9]{2})$").find(examDate.trim()) ?: return examDate
+        val month = m.groupValues[2].toIntOrNull() ?: return examDate
+        val day = m.groupValues[3].toIntOrNull() ?: return examDate
+        return month.toString() + "月" + day + "日"
+    }
+
+    /** 考试按日期时间文本升序（adapters.ts examsSorted 的 localeCompare 语义；ISO 日期/常规时刻字符串序等价）。 */
+    fun examsSorted(exams: List<ExamItem>): List<ExamItem> =
+        exams.sortedWith(compareBy({ it.date }, { it.time }))
+
     fun mondayOf(date: LocalDate = LocalDate.now()): LocalDate =
         date.with(DayOfWeek.MONDAY)
 

@@ -354,4 +354,21 @@ class ScheduleTest {
         val prefixWeekHtml = """<html><body><div>本周为第 14 周</div></body></html>"""
         assertEquals(14, EamsParser.extractPageInfo(prefixWeekHtml).currentWeek)
     }
+
+    @Test
+    fun `adapter helpers periodSection weekdayName openAtLabel and examsSorted`() {
+        assertTrue(BellSchedule.periodSection(1, java.time.LocalDate.of(2026, 12, 1)) == "上午")
+        assertTrue(BellSchedule.periodSection(10, java.time.LocalDate.of(2026, 12, 1)) == "晚上")
+        // 原仓 periodSection 先 Math.round(p)-1 再夹到列表范围，越界返回末节时段。
+        assertEquals("晚上", BellSchedule.periodSection(99))
+        assertEquals("一", BellSchedule.weekdayName(1))
+        assertEquals("日", BellSchedule.weekdayName(7))
+        assertEquals("12月17日", BellSchedule.openAtLabel("2026-12-17"))
+        assertEquals("bad", BellSchedule.openAtLabel("bad"))
+        val early = ExamItem(name = "B", date = "2026-12-18", time = "09:00")
+        val late = ExamItem(name = "A", date = "2026-12-18", time = "14:00")
+        val next = ExamItem(name = "C", date = "2026-12-19", time = "08:00")
+        assertEquals(listOf("B", "A", "C"), BellSchedule.examsSorted(listOf(next, late, early)).map { it.name })
+    }
+
 }
