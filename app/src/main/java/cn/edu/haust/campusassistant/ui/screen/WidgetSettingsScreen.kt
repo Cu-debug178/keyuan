@@ -138,6 +138,8 @@ internal fun WidgetSettingsScreen(onBack: () -> Unit, onToast: (String) -> Unit)
                             }
                             CCPrimaryButton(
                                 text = "添加到桌面",
+                                // 行内按钮：上游是紧凑胶囊；默认 fullWidth 会在 Row 中抢占整行把左侧文案压成竖排。
+                                fullWidth = false,
                                 onClick = {
                                     if (AcademicWidgets.requestPin(context, kind)) {
                                         onToast("已请求添加「${kind.title}」，若桌面未弹出请查看「添加说明」")
