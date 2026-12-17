@@ -85,6 +85,53 @@ internal object GlassPressLight {
     }
 }
 
+/** LIGHT（engine.ts:475-490）：按压在玻璃内部白光的强度/尺寸/弹簧参数。 */
+internal data class GlassLight(
+    val strength: Float = 0.3f,
+    val strengthDark: Float = 0.16f,
+    val press: Float = 1f,
+    val size: Float = 0.9f,
+    val sizeMin: Float = 36f,
+    val sizeMax: Float = 180f,
+    val rise: Float = 0.24f,
+    val riseBounce: Float = 0.2f,
+    val fade: Float = 0.42f,
+) {
+    /** 白光半径：glass 长边 × size，夹在 sizeMin..sizeMax（engine.ts:482-485）。 */
+    fun radiusFor(longerSidePx: Float): Float = (longerSidePx * size).coerceIn(sizeMin, sizeMax)
+    companion object { val Default = GlassLight() }
+}
+
+/** MIRROR（engine.ts:402-443）：边缘环境镜像的颜色混合与视差参数。 */
+internal data class GlassMirror(
+    val line: Float = 1f,
+    val band: Float = 0.7f,
+    val depth: Float = 0.58f,
+    val fall: Float = 1f,
+    val soft: Float = 1f,
+    val gain: Float = 1.8f,
+    val dim: Float = 0.65f,
+    val under: Float = 0.08f,
+    val underFull: Float = 0.24f,
+    val reach: Float = 0.55f,
+    val reachMin: Float = 24f,
+    val reachMax: Float = 96f,
+    val near: Float = 0.25f,
+    val mid: Float = 0.35f,
+    val far: Float = 0.4f,
+    val bounce: Float = 0.6f,
+    val tint: Float = 1f,
+) {
+    /** 周边图像取景距离：glass 高度 × reach，夹在 reachMin..reachMax。 */
+    fun reachFor(heightPx: Float): Float = (heightPx * reach).coerceIn(reachMin, reachMax)
+    /** 三个采样半径份额归一化（engine.ts:2627-2628）。 */
+    fun seenShares(): Triple<Float, Float, Float> {
+        val shares = maxOf(near + mid + far, 1e-3f)
+        return Triple(near / shares, mid / shares, far / shares)
+    }
+    companion object { val Default = GlassMirror() }
+}
+
 /** GLOW and GLOW_SMALL from upstream liquid-glass/engine.ts (MIT). */
 internal class GlassButtonFlash {
     data class Sample(val position: Offset = Offset.Unspecified, val radius: Float = 0f, val amount: Float = 0f)

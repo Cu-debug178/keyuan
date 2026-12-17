@@ -302,4 +302,30 @@ class GlassMotionTest {
         assertEquals(0, GlassVisuals.backSkipOf(500f, 250f, 0f, 1f, 1f, 1f))
     }
 
+
+    @Test
+    fun glassLightAndMirrorConstantsMatchEnginePresets() {
+        val l = GlassLight.Default
+        assertEquals(0.3f, l.strength, 0f)
+        assertEquals(0.16f, l.strengthDark, 0f)
+        assertEquals(0.9f, l.size, 0f)
+        assertEquals(36f, l.radiusFor(10f), 0f)
+        assertEquals(90f, l.radiusFor(100f), 0f)
+        assertEquals(180f, l.radiusFor(500f), 0f)
+        assertEquals(0.24f, l.rise, 0f)
+        assertEquals(0.2f, l.riseBounce, 0f)
+        assertEquals(0.42f, l.fade, 0f)
+        val m = GlassMirror.Default
+        assertEquals(24f, m.reachFor(10f), 0f)
+        assertEquals(55f, m.reachFor(100f), 0f)
+        assertEquals(96f, m.reachFor(500f), 0f)
+        val (near, mid, far) = m.seenShares()
+        assertEquals(1f, near + mid + far, 1e-5f)
+        assertEquals(0.25f, near, 1e-4f)
+        assertEquals(0.35f, mid, 1e-4f)
+        assertEquals(0.4f, far, 1e-4f)
+        assertEquals(1.8f, m.gain, 0f)
+        assertEquals(0.65f, m.dim, 0f)
+    }
+
 }
