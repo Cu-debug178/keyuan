@@ -465,3 +465,33 @@ widget/src/main/res/xml/widget_status.xml,56f4e7baa1919db4679807702ab05427b2932a
 widget/src/main/res/xml/widget_today.xml,f12d01d9defb3181337845b69d2735370f1e869a,mobile/android/app/src/main/res/xml/widget_info_today.xml,有原仓入口
 widget/src/main/res/xml/widget_week.xml,bf4ad3b00fb7e24456baa560ce65408095610391,mobile/android/app/src/main/res/xml/widget_info_week.xml,有原仓入口
 widget/src/test/kotlin/cn/edu/haust/campusassistant/widget/CampusWidgetStateTest.kt,d5dc021529783d87903ec6c81b038efb13cf0805,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/DiagnosticReport.kt,6b44165c51f906b2e3519ddc94b01ea33697f5d3,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/KaiyuanGlRenderer.kt,b711f22fb6ff68c6fc656e7728371aa868d2db29,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/KaiyuanGlb.kt,df2a63decd6aece5bfbad79b349cf75053b18193,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/KaiyuanModelsLayer.kt,722e6dccbecab3a3f8543fac2d14a9d926b57386,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/DiagnosticReportTest.kt,f3277dbdd22c39f5f3d3be3aa282e3c6e1419d72,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/KaiyuanModelTest.kt,07c9453d9f8d167453cd54c0a4f79e3c1f6feec2,,原生实现或测试，待补来源
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/theme/GlassPressLight.kt,5fbf39649439e5b3332646b71f373e06e46a549c,,原生实现或测试，待补来源
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/ChaoxingProgressLoader.kt,22a11b8a084f9c90bd184c12ee180ec18b10ac3f,,原生实现或测试，待补来源
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/ChaoxingSignIn.kt,407d893e98cc6fe5361fc2df8a97e46aab5c12f2,,原生实现或测试，待补来源
+feature/study/src/test/kotlin/cn/edu/haust/campusassistant/feature/study/ChaoxingSessionParityTest.kt,ab408e2be4ad6ba37787ad979d725fa3fb5ec17f,,原生实现或测试，待补来源
+app/src/main/cpp/Android.mk,313694e58deb4b9cfab239da1247c32049a57614,apps/web/src/components/kaiyuan-3d-models.ts,原生实现或测试，待补来源
+app/src/main/cpp/kaiyuan_layer.cpp,f35efcf367680ea492e14273735b64d950cc95d5,apps/web/src/components/kaiyuan-3d-models.ts,原生实现或测试，待补来源
+app/src/main/cpp/mln/LICENSE.md,3b7caec7e91d1f93f18a072dc7f418c768b8f5e6,apps/web/src/components/kaiyuan-3d-models.ts,MapLibre Native 自定义层头文件（上游接口副本）
+app/src/main/cpp/mln/style/layers/custom_layer_host.hpp,03baa76a41c88907850060660f8538c8d9b3e4dd,apps/web/src/components/kaiyuan-3d-models.ts,MapLibre Native 自定义层头文件（上游接口副本）
+app/src/main/cpp/mln/style/layers/custom_layer_init_parameters.hpp,53e7c24dd9c9287717b9feb0f0f2393fb007a0f1,apps/web/src/components/kaiyuan-3d-models.ts,MapLibre Native 自定义层头文件（上游接口副本）
+app/src/main/cpp/mln/style/layers/custom_layer_render_parameters.hpp,b78065ac02c4b1befba16271db4d304510c2875c,apps/web/src/components/kaiyuan-3d-models.ts,MapLibre Native 自定义层头文件（上游接口副本）
+app/src/main/assets/models/kaiyuan-v12/buildings.glb,6fbadf497f85170e4e8b39799de393970e8632a6,apps/web/public/models/kaiyuan-v12/buildings.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/closeup.glb,4f0d635ffb17f53e86e28e4a9edc723145c8e5a9,apps/web/public/models/kaiyuan-v12/closeup.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/evening.glb,0a2a521c10bdeed512719d572528450d08eca386,apps/web/public/models/kaiyuan-v12/evening.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/facades.glb,3a538be654a5949f97ae3b3fef3a3453d5076e63,apps/web/public/models/kaiyuan-v12/facades.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/jia.glb,e4769d1183b2e2cef4f7053fdcb6e74a2a7214c6,apps/web/public/models/kaiyuan-v12/jia.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/jing.glb,ad3da0a3fa0514f258c65f08b8d320940f396b90,apps/web/public/models/kaiyuan-v12/jing.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/landmarks.glb,42acf9cef0cbb998c5621f5636c1ade2061a5174,apps/web/public/models/kaiyuan-v12/landmarks.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/landscape.glb,26052180765a3d0959202a4e44a063ff98d180f4,apps/web/public/models/kaiyuan-v12/landscape.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/outdoor.glb,93d6166611f1a51a847a36a9c62982d9ee2db041,apps/web/public/models/kaiyuan-v12/outdoor.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/qian.glb,a6f32e0a828c821b0ad72958d5c19aa7cb0f2b5d,apps/web/public/models/kaiyuan-v12/qian.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/sports.glb,aeac0539bdc4d784648985aa3c5f24e625dfd384,apps/web/public/models/kaiyuan-v12/sports.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/square.glb,22c38e4816c323585f767da27fcdbd7c8290f2a0,apps/web/public/models/kaiyuan-v12/square.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/water.glb,2fae6b847608ed474f0770557b63b390d7aa873a,apps/web/public/models/kaiyuan-v12/water.glb,已核对一致（字节相同）
+app/src/main/assets/models/kaiyuan-v12/LICENSE,6ea2d535de77330d0112dde14f20c03d0e9c6440,LICENSE,原生资源（模型许可声明）
