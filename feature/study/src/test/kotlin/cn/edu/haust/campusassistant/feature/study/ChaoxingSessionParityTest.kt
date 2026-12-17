@@ -93,4 +93,41 @@ class ChaoxingSessionParityTest {
         }
         assertEquals(listOf(oldJob, index, newJob), calls)
     }
+
+    @Test
+    fun pencCacheHydratesFromPersistenceAndSkipsIndexAcrossInstances() = runBlocking {
+        val saved = mutableMapOf<String, Pair<String, Long>>()
+        var clock = 1_000_000L
+        fun loader() = ChaoxingProgressLoader(
+            now = { clock },
+            loadPersisted = { saved.toMap() },
+            savePersisted = { courseId, clazzId, pEnc, at -> saved["$courseId:$clazzId"] = pEnc to at },
+            removePersisted = { courseId, clazzId -> saved.remove("$courseId:$clazzId") },
+        )
+        var calls = 0
+        loader().load(course) { url, _ ->
+            calls++
+            if (url == ChaoxingParser.progressIndexUrl(course)) "<input name=pEnc value=persisted>" else jobResult
+        }
+        assertEquals("persisted", saved["100:200"]?.first)
+        val callsAfterFirst = calls
+        val progress = loader().load(course) { url, _ ->
+            if (url == ChaoxingParser.progressJobUrl(course, "persisted")) jobResult
+            else throw AssertionError("hydrated cache must skip index, got $url")
+        }
+        assertEquals(60, progress.percent)
+        assertTrue(callsAfterFirst >= 1)
+        assertTrue(callsAfterFirst == 2)
+        // 超过 6 小时 TTL 后持久化值不再使用，重新读 index。
+        clock += 6 * 60 * 60 * 1_000L + 1
+        var rereadIndex = false
+        loader().load(course) { url, _ ->
+            if (url == ChaoxingParser.progressIndexUrl(course)) {
+                rereadIndex = true
+                "<input name=pEnc value=fresh2>"
+            } else if (url == ChaoxingParser.progressJobUrl(course, "fresh2")) jobResult
+            else throw AssertionError("unexpected $url")
+        }
+        assertTrue(rereadIndex)
+    }
 }

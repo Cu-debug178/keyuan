@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 private val Context.appPrefsStore by preferencesDataStore("campus_prefs")
 
@@ -364,6 +367,50 @@ class AppPrefs internal constructor(
         store.edit { it.remove(K_CX_LAST_ACCOUNT) }
     }
 
+    /** 学习通任务点 pEnc 缓存（原仓 chaoxing.ts:963-1011 localStorage，6 小时 TTL）。 */
+    suspend fun chaoxingPencEntries(): Map<String, Pair<String, Long>> {
+        val raw = store.data.first()[K_CX_PENC] ?: return emptyMap()
+        return runCatching {
+            kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject.mapValues { (_, v) ->
+                val o = v.jsonObject
+                (o["p"]?.jsonPrimitive?.contentOrNull ?: "") to
+                    (o["t"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L)
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    suspend fun putChaoxingPenc(courseId: String, clazzId: String, pEnc: String, now: Long = System.currentTimeMillis()) {
+        val key = "$courseId:$clazzId"
+        store.edit { prefs ->
+            val current = prefs[K_CX_PENC]?.let { raw ->
+                runCatching {
+                    kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject
+                        .mapValues { (_, v) -> v.jsonObject }
+                        .toMutableMap()
+                }.getOrDefault(mutableMapOf())
+            } ?: mutableMapOf()
+            current[key] = kotlinx.serialization.json.buildJsonObject {
+                put("p", kotlinx.serialization.json.JsonPrimitive(pEnc))
+                put("t", kotlinx.serialization.json.JsonPrimitive(now.toString()))
+            }
+            prefs[K_CX_PENC] = kotlinx.serialization.json.JsonObject(current).toString()
+        }
+    }
+
+    suspend fun removeChaoxingPenc(courseId: String, clazzId: String) {
+        val key = "$courseId:$clazzId"
+        store.edit { prefs ->
+            val raw = prefs[K_CX_PENC] ?: return@edit
+            val obj = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(raw).jsonObject }.getOrNull() ?: return@edit
+            val next = obj - key
+            if (next.isEmpty()) prefs.remove(K_CX_PENC) else prefs[K_CX_PENC] = kotlinx.serialization.json.JsonObject(next).toString()
+        }
+    }
+
+    suspend fun clearChaoxingPenc() {
+        store.edit { it.remove(K_CX_PENC) }
+    }
+
     /** 清空本机业务偏好（「清除登录凭据」会调用；保留引导完成标记与主题）。 */
     suspend fun clearBusinessPrefs() {
         store.edit {
@@ -376,6 +423,7 @@ class AppPrefs internal constructor(
             it.remove(K_DONE_TODOS_LEGACY)
             it.remove(K_IGNORED_CX)
             it.remove(K_CX_DOWNLOAD_HISTORY)
+            it.remove(K_CX_PENC)
         }
     }
 
@@ -403,6 +451,7 @@ class AppPrefs internal constructor(
         val K_CX_EXAM_SAFE = booleanPreferencesKey("chaoxing_exam_safe_mode")
         val K_CX_DOWNLOAD_HISTORY = stringPreferencesKey("chaoxing_download_history")
         val K_CX_LAST_ACCOUNT = stringPreferencesKey("haust:chaoxing_last_account_v1")
+        val K_CX_PENC = stringPreferencesKey("haust:chaoxing_penc_cache_v1")
         val K_ANCHOR_WEEK = stringPreferencesKey("week_anchor_week")
         val K_ANCHOR_MONDAY = stringPreferencesKey("week_anchor_monday")
         val K_SCHEDULE_WEEKEND = stringPreferencesKey("schedule_weekend_pref")

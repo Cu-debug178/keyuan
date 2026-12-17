@@ -409,7 +409,12 @@ class StudyRepository(
     /** 学习通课程列表 15 秒内存缓存（`chaoxing.ts:1037-1061` 的 `createChaoxingCourseLoader`）。 */
     private var coursesCache: List<ChaoxingCourse> = emptyList()
     private var coursesCachedAt: Long = 0L
-    private val progressLoader = ChaoxingProgressLoader()
+    private val progressLoader = ChaoxingProgressLoader(
+        loadPersisted = { prefs.chaoxingPencEntries() },
+        savePersisted = { c, cl, p, t -> prefs.putChaoxingPenc(c, cl, p, t) },
+        removePersisted = { c, cl -> prefs.removeChaoxingPenc(c, cl) },
+        clearPersisted = { prefs.clearChaoxingPenc() },
+    )
     private var activityExcludedCourses = emptySet<String>()
     private var progressExcludedCourses = emptySet<String>()
     private var chaoxingRiskCoolUntil = 0L
@@ -1315,6 +1320,7 @@ class StudyRepository(
         coursesCache = emptyList()
         coursesCachedAt = 0L
         progressLoader.clear()
+        prefs.clearChaoxingPenc()
         _state.update {
             it.copy(
                 courses = CourseTableData(),
@@ -1374,6 +1380,7 @@ class StudyRepository(
         vault.write(Vault.KEY_CX_USER, null)
         vault.write(Vault.KEY_CX_PASS, null)
         prefs.clearChaoxingLastAccount()
+        prefs.clearChaoxingPenc()
         prefs.clearManualDoneTodos()
         prefs.clearChaoxingDownloadHistory()
         clearChaoxingResults()
@@ -1385,6 +1392,7 @@ class StudyRepository(
         coursesCache = emptyList()
         coursesCachedAt = 0L
         progressLoader.clear()
+        prefs.clearChaoxingPenc()
         chaoxingLastSuccessAt = 0L
         activityExcludedCourses = emptySet()
         progressExcludedCourses = emptySet()
@@ -1415,6 +1423,7 @@ class StudyRepository(
         coursesCache = emptyList()
         coursesCachedAt = 0L
         progressLoader.clear()
+        prefs.clearChaoxingPenc()
         chaoxingLastSuccessAt = 0L
         snapshots.removeCampus()
         prefs.clearManualDoneTodos()
