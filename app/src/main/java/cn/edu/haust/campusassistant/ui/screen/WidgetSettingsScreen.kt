@@ -201,7 +201,8 @@ private fun WidgetPreview(
         when (kind) {
             AcademicWidgetKind.TODAY -> {
                 WidgetPreviewLine("今日课表 · ${dayNames[weekday - 1]}", meta, ink, accent)
-                val rows = schedule?.courses.orEmpty().filter { it.weekday == weekday }.take(2)
+                // WidgetSettingsView.tsx:206：预览展示当天全部课程。
+                val rows = schedule?.courses.orEmpty().filter { it.weekday == weekday }
                 if (rows.isEmpty()) {
                     Text("今日无课 · 点击卡片查看整周课表", color = ink, fontSize = 12.sp)
                 }
