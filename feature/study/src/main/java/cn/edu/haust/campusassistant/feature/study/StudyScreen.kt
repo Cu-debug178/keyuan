@@ -2280,7 +2280,7 @@ fun ExamsTabContent(
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(exam.name, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = ink)
                             Text(
-                                text = listOf(exam.date, exam.time).filter(String::isNotBlank).joinToString(" · ")
+                                text = listOf(BellSchedule.openAtLabel(exam.date), exam.time).filter(String::isNotBlank).joinToString(" · ")
                                     .ifBlank { "时间待公布" },
                                 fontSize = 13.sp,
                                 color = grey,
