@@ -1,5 +1,6 @@
 package cn.edu.haust.campusassistant.core.design.component
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -25,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +120,10 @@ fun GlassTabBar(
     var holdLensPos by remember { mutableStateOf<Float?>(null) }
     var pressedSlot by remember { mutableStateOf<Int?>(null) }
     var holdClickLanded by remember { mutableStateOf(false) }
+    // glass-lens.tsx:494-505/308：apart 玻璃 leave 时按 bud 弹簧从 1 缩到 0 再移除，
+    // 原选中高亮 140ms 反向恢复；期间透镜仍停驻在原按点，不提前跳回选中项。
+    var leavingApartPos by remember { mutableStateOf<Float?>(null) }
+    var apartLeaving by remember { mutableStateOf(false) }
     val latestForDerived by rememberUpdatedState(
         Triple(selectedIndex, dragPos, holdLensPos),
     )
@@ -173,6 +179,36 @@ fun GlassTabBar(
     val swellScale = GlassLens.swell(if (animateLens) lensSwell else 0f)
     val lensScaleX = swellScale.first
     val lensScaleY = swellScale.second
+    val leaveBud = remember { Animatable(1f) }
+    LaunchedEffect(apartLeaving) {
+        if (apartLeaving) {
+            leaveBud.snapTo(1f)
+            try {
+                leaveBud.animateTo(
+                    0f,
+                    animationSpec = if (animateLens) {
+                        spring(
+                            dampingRatio = GlassLens.PRESS_ZETA,
+                            stiffness = GlassLens.PRESS_OMEGA * GlassLens.PRESS_OMEGA,
+                        )
+                    } else {
+                        snap()
+                    },
+                )
+            } finally {
+                leaveBud.snapTo(1f)
+                apartLeaving = false
+                leavingApartPos = null
+            }
+        } else {
+            leaveBud.snapTo(1f)
+        }
+    }
+    val apartHlAlpha by animateFloatAsState(
+        targetValue = if (holdLensPos != null) 0f else 1f,
+        animationSpec = if (animateLens) tween(durationMillis = 140) else snap(),
+        label = "nav-apart-highlight-alpha",
+    )
 
     val bg = GlassVisuals.tabBarBackground(glassMode, dark)
     val borderColor = GlassVisuals.tabBarBorder(glassMode, dark)
@@ -181,13 +217,6 @@ fun GlassTabBar(
     val dropPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val contactPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG) }
     val activeIndex = dragPos?.let { Math.round(it) } ?: selectedIndex
-    // glass-lens.tsx:494-505：按住另项张开 apart 玻璃时，原选中高亮 140ms ease-out 淡出，
-    // 松手无 click 的 leave 反向恢复。
-    val apartHlAlpha by animateFloatAsState(
-        targetValue = if (holdLensPos != null) 0f else 1f,
-        animationSpec = if (animateLens) tween(durationMillis = 140) else snap(),
-        label = "nav-apart-highlight-alpha",
-    )
     val topBarHighlight = if (dark) Color(0x33FFFFFF) else CCGlass.InnerHighlight
 
     Box(
@@ -248,6 +277,8 @@ fun GlassTabBar(
                         scope.launch {
                             delay(GlassLens.HOLD_MS)
                             if (pressedSlot == pointerSlot && dragPos == null) {
+                                apartLeaving = false
+                                leavingApartPos = null
                                 holdLensPos = pointerSlot * slotWidthPx
                             }
                         }
@@ -278,6 +309,8 @@ fun GlassTabBar(
                             // 按住另项后横向移动 ≥4px 立即在该项张开 apart 玻璃（glass-lens.tsx:507-518）。
                             if (holdLensPos == null && pointerSlot != startIndex && kotlin.math.abs(delta.x) >= 4f) {
                                 holdJob?.cancel()
+                                apartLeaving = false
+                                leavingApartPos = null
                                 holdLensPos = pointerSlot * slotWidthPx
                             }
                             if (lastPos == null && !GlassVisuals.dragStarted(delta.x, delta.y)) continue
@@ -299,10 +332,16 @@ fun GlassTabBar(
                         if (gracePending) {
                             scope.launch {
                                 delay(GlassLens.GRACE_MS)
-                                if (dragPos == null && pressedSlot == null) holdLensPos = null
+                                if (dragPos == null && pressedSlot == null) {
+                                    holdLensPos?.let { leavingApartPos = it }
+                                    holdLensPos = null
+                                    if (leavingApartPos != null) apartLeaving = true
+                                }
                             }
                         } else {
+                            holdLensPos?.let { leavingApartPos = it }
                             holdLensPos = null
+                            if (leavingApartPos != null) apartLeaving = true
                         }
                     }
                 }
@@ -345,9 +384,10 @@ fun GlassTabBar(
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    translationX = holdLensPos ?: indicatorX
-                    scaleX = lensScaleX
-                    scaleY = lensScaleY
+                    translationX = holdLensPos ?: leavingApartPos ?: indicatorX
+                    val bud = if (leavingApartPos != null) leaveBud.value else 1f
+                    scaleX = lensScaleX * bud
+                    scaleY = lensScaleY * bud
                 }
                 .width(slotWidth)
                 .height(CCGlass.ButtonHeight)
@@ -421,6 +461,9 @@ fun GlassTabBar(
                     dark = dark,
                     animateIcon = dragPos == null && !reduced,
                     onClick = {
+                        holdLensPos = null
+                        leavingApartPos = null
+                        apartLeaving = false
                         if (index != latestSelected) haptics.light()
                         onSelect(index)
                     },
