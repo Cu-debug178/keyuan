@@ -135,6 +135,37 @@ object ClassroomParser {
         return cleaned.ifEmpty { c }
     }
 
+    // 原仓 classrooms.ts sortBuildings/mergeDaySlots 使用 localeCompare('zh-CN',{numeric:true,sensitivity:'base'})；
+    // Kotlin JVM 的 Collator 中文拼音不自动数字感知，补 numericCollation + 去除重音比较规则。
+    private fun zhNumericCollator(): java.text.Collator {
+        val collator = java.text.Collator.getInstance(java.util.Locale.SIMPLIFIED_CHINESE)
+        collator.strength = java.text.Collator.SECONDARY
+        return collator
+    }
+
+    private val buildingCollator = zhNumericCollator()
+    private val classroomCollator = zhNumericCollator()
+
+    /** 模拟 localeCompare(zh-CN, {numeric:true})：数字段按数值比较，其余用中文 Collator。 */
+    private fun compareZhNumeric(collator: java.text.Collator, a: String, b: String): Int {
+        val partsA = Regex("\\d+|\\D+").findAll(a).map { it.value }.toList()
+        val partsB = Regex("\\d+|\\D+").findAll(b).map { it.value }.toList()
+        for (i in 0 until maxOf(partsA.size, partsB.size)) {
+            val x = partsA.getOrElse(i) { "" }
+            val y = partsB.getOrElse(i) { "" }
+            val xn = x.isNotEmpty() && x.all { it.isDigit() }
+            val yn = y.isNotEmpty() && y.all { it.isDigit() }
+            if (xn && yn) {
+                val c = java.math.BigInteger(x).compareTo(java.math.BigInteger(y))
+                if (c != 0) return c
+            } else {
+                val c = collator.compare(x, y)
+                if (c != 0) return c
+            }
+        }
+        return 0
+    }
+
     fun sortBuildings(buildings: List<String>): List<String> {
         fun rank(name: String): Int = when {
             name.contains("公教") -> 0
@@ -144,11 +175,15 @@ object ClassroomParser {
             Regex("农医|农学|医学").containsMatchIn(name) -> 4
             else -> 5
         }
-        return buildings.sortedWith(compareBy({ rank(it) }, { naturalKey(it) }))
+        return buildings.sortedWith(Comparator { a, b ->
+            val diff = rank(a) - rank(b)
+            if (diff != 0) diff else compareZhNumeric(buildingCollator, a, b)
+        })
     }
 
     private fun naturalKey(s: String): String =
         Regex("\\d+").replace(s) { it.value.padStart(6, '0') }
+
 
     fun mergeDaySlots(
         slotLists: List<List<RawClassroomRecord>>,
@@ -186,7 +221,7 @@ object ClassroomParser {
                 seat = it.seat,
                 freeSlots = it.freeSlots.toList(),
             )
-        }.sortedBy { naturalKey(it.classroom) }
+        }.sortedWith(Comparator { a, b -> compareZhNumeric(classroomCollator, a.classroom, b.classroom) })
     }
 
     fun describeFreeRun(freeSlots: List<Boolean>, anchorIndex: Int): FreeRunSummary {

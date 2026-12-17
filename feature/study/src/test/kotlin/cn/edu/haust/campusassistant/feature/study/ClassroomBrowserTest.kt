@@ -170,4 +170,24 @@ class ClassroomBrowserTest {
         assertEquals("2026-12-17", choices[2].date)
         assertEquals("周四", choices[2].weekdayLabel)
     }
+
+    @Test
+    fun `building and room sorts use zh numeric order like upstream localeCompare`() {
+        // 同 rank 的其它楼按中文 Collator；数字按数值而非字符串：2 栋排在 10 栋前。
+        assertEquals(
+            listOf("公教楼", "工科楼", "文科楼", "图书馆", "农医楼", "西苑2号楼", "西苑10号楼"),
+            ClassroomParser.sortBuildings(listOf("西苑10号楼", "农医楼", "西苑2号楼", "图书馆", "文科楼", "工科楼", "公教楼")),
+        )
+        val items = ClassroomParser.mergeDaySlots(
+            listOf(
+                listOf(
+                    RawClassroomRecord(building = "公教1号楼", classroom = "A102", campus = "开元校区", roomType = "", seat = 0),
+                    RawClassroomRecord(building = "公教1号楼", classroom = "A2", campus = "开元校区", roomType = "", seat = 0),
+                    RawClassroomRecord(building = "公教1号楼", classroom = "A9", campus = "开元校区", roomType = "", seat = 0),
+                ),
+            ),
+        )
+        assertEquals(listOf("A2", "A9", "A102"), items.map { it.classroom })
+    }
+
 }
