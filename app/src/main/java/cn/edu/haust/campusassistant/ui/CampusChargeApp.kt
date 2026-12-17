@@ -1340,6 +1340,8 @@ private suspend fun hasExistingUserData(app: cn.edu.haust.campusassistant.Campus
         // Partial setup choices do not count as an existing account.
         !app.db.load("school:courses").isNullOrBlank() ||
             !app.vault.read("dorm_power_room").isNullOrBlank() ||
+            !app.vault.read("aircon_room").isNullOrBlank() ||
+            !app.vault.read("school_session_account").isNullOrBlank() ||
             app.campusLogin.load(cn.edu.haust.campusassistant.core.datastore.CampusAccount.SCHOOL) != null
     }
 
