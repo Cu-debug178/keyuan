@@ -1,0 +1,467 @@
+﻿改写版路径,Git blob,原仓对应路径,核对状态
+.github/workflows/ci.yml,d7ef121a289d105d26589832116b3fe9957cd232,,原生工程、资源或配置
+.gitignore,ea373922846a68f2e72bf1ef938d3e2b58180c01,.gitignore | mobile/android/.gitignore | mobile/android/app/.gitignore,有原仓入口
+CLAUDE.md,4576602baa040c47d06f564f80532eec44041f55,,原生工程、资源或配置
+app/build.gradle.kts,55d2f2eb6d60fd1d79432b005ab32c8f5d353033,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+app/proguard-rules.pro,90692f6a20e0e52195ef6782577c3a6c25256b76,mobile/android/app/proguard-rules.pro,有原仓入口
+app/src/debug/AndroidManifest.xml,ad169ec5f3d297bd38ceeb43960858a5d848b867,mobile/android/app/src/main/AndroidManifest.xml,有原仓入口
+app/src/debug/kotlin/cn/edu/haust/campusassistant/debug/PreviewActivity.kt,59e7a4c5175263a504babb04f809d8612e67d6dd,apps/web/src/dev-preview.ts | apps/web/tests/chargers-page-harness.html | apps/web/tests/chargers-page-harness.tsx | apps/web/tests/chargers-page-playwright.py,有原仓入口
+app/src/debug/res/xml/debug_local.xml,33fedcb6474e7e603d7db55b71e3500855c67f9a,,原生工程、资源或配置
+app/src/main/AndroidManifest.xml,00fa5904bc192a140dae31ceae7c61862904c1ce,mobile/android/app/src/main/AndroidManifest.xml,有原仓入口
+app/src/main/assets/hekehui/catalog.json,203d9586d6ea9019c544f8ac88d50a8e1fa111ba,apps/hekehui/data/catalog.json,有原仓入口
+app/src/main/assets/kaiyuan-campus.json,cea4b2a1d636cc655841f029559f6c47d94be5d3,apps/web/src/data/kaiyuan-campus.json,有原仓入口
+app/src/main/assets/xiyuan-campus.json,d2571429e8fb61f33823f4814c05a266f57b9bf3,apps/web/src/data/xiyuan-campus.json,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/AirconElectricity.kt,89cb3db11e4a1ace2253af7b35450fb0761c9d65,apps/desktop/src/lib/aircon-browser.cjs | apps/desktop/src/lib/aircon-session.d.mts | apps/desktop/src/lib/aircon-session.mjs | apps/web/src/android/lib/aircon-electricity.ts | apps/web/src/types/aircon-electricity.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/Campus.kt,c33fd8f304f4f8054a16be112bc353b20b8d83b9,apps/web/src/android/api.ts | apps/web/src/api.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/CampusDailyPush.kt,49b2eea6d72f1846f3702e0d3bf98f2dcba806e6,mobile/android/app/src/main/java/cn/edu/haust/campusassistant/DailyNoticeDigestController.java,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/CasTokenAuth.kt,d0b7c17044f4cde5165f43f4d6cd9d87c48cd5b5,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ChargeLiveIslandService.kt,625c623062a1ec4b28a97ed3611537a98d2980c8,mobile/android/app/src/main/java/cn/edu/haust/campusassistant/ChargeLiveActionReceiver.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/ChargeLiveIslandService.java,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ChargeRuntime.kt,879e3b8e149e475b7a3ce6ff2384d6ad60361ff3,apps/web/src/android/lib/charge-live-island.ts | apps/web/src/android/lib/charge-notify-poller.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CampusLiveIslandPlugin.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/ChargeLiveActionReceiver.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/ChargeLiveIslandController.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/ChargeNotifyWorker.java,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ChargeStore.kt,ab7e8bfde47a5cd8d0d54fddcc14ee1976bf5652,apps/desktop/src/lib/chargers/zzsx.js | apps/web/src/android/api.ts | apps/web/src/android/lib/charge-backend.ts | apps/web/src/android/lib/chargers.ts | apps/web/src/api.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/Charging.kt,d71b7adab2a99a841de6d6815008a2609f8ebbbe,apps/web/src/android/lib/chargers.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/CoursePushRuntime.kt,e8e7a955ed6c407d42591adfc27808e51136a690,mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CampusLiveIslandPlugin.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/LiveCourseActionReceiver.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/LiveCourseController.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/LiveCourseForegroundService.java,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/DormPower.kt,7fefad839c1a5dd60405b0a83382401e6c066965,apps/web/src/android/lib/dorm-electricity.ts | apps/web/src/types/dorm-electricity.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/HapticsAdapter.kt,9f3fe94f0780af29b8edc31d393a1690a10b3e49,apps/web/src/haptics.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/HomeRefresh.kt,3588f85f1b7e8bd9bda6f13800c5cdeeba2e3f6e,apps/web/src/App.tsx | apps/web/src/android/api.ts | apps/web/src/api.ts | apps/web/src/snapshot.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/MainActivity.kt,8cc0359f24eb40aaa34dfd6f114f90cb4693cd08,apps/web/src/main.tsx | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/MainActivity.java,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/NotificationIcons.kt,4a60930c491d82333ccac5cc837ea00680fcf196,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/PushCenter.kt,d2604401e88f4f966ef5dd3e47e74ea2b4c098ca,apps/web/src/android/lib/native-push.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/NativePushBootReceiver.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/NativePushPlugin.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/NativePushReceiver.java,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/PushReceiver.kt,6ea8892589439f7f313b843fb0a932ba5351340c,mobile/android/app/src/main/java/cn/edu/haust/campusassistant/LiveCourseActionReceiver.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/NativePushBootReceiver.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/NativePushReceiver.java,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/PushRuntime.kt,d7d40ebbb651cf7b143dcd44a6a34d1770c56edb,apps/web/src/android/lib/native-push.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/NativePushPlugin.java,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/Reminders.kt,764bf289b5c2f0b4b088ec1472fb500b6abbb8e1,apps/web/src/hooks.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/Scheduler.kt,ea6146f7abbdf464c8a2e9707cd4196f5be61037,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/VaultDeviceStore.kt,61112261ee8dbec55ff5421f7ed366084cfd4b97,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/CampusChargeApp.kt,b59032d1d159a70ec3c566b09c86ad51974621ac,apps/web/src/App.tsx | apps/web/src/app.css | apps/web/src/hooks.ts | apps/web/src/main.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/CampusLocation.kt,bff249348e3319e1314b627e7d67325da3369ccc,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/AppLogo.kt,ea38ad1751182c8882bce3c4464b8e35edc28b9f,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/BackRow.kt,88a968de7cb030f98f1aabeb641d0750651ed2c3,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/CampusDemo.kt,0eb0c39a8d76e7a4d24355dd311f230f0f09bf71,apps/web/src/demoData.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/CampusInAppWebDialog.kt,e8434f8a9fa5c16dc99ea813791f74fd0aaf30c5,mobile/android/app/src/main/java/cn/edu/haust/campusassistant/SchoolBrowserPlugin.java,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/ChargePageStyle.kt,2795fc17cda571222516f416ba9b1790c45fd836,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/ChargerListScreen.kt,f88cdaba2a1990d8a4a978c19d9e4d79d6bda1e4,apps/web/src/pages/ChargersPage.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/DormBindingDialog.kt,1a819fecc0f064adc8d1ee26f3ca47a47389ea9d,apps/web/src/android/lib/dorm-electricity.ts | apps/web/src/components/DormBinding.tsx | apps/web/src/components/DormElecBinding.tsx | apps/web/src/types/dorm-electricity.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/HekehuiResourcesScreen.kt,01831ed79e256d037e406e543529db4e554268b6,apps/web/src/components/HekehuiHub.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/MineScreen.kt,6e73f5dc8085651f8408094b474a4edf84f8f92a,apps/web/src/components/InfoModals.tsx | apps/web/src/lib/diagnostics.ts | apps/web/src/pages/Profile.tsx | apps/web/src/pages/profile-system.css | apps/web/src/sponsors.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/OnboardingFlow.kt,907fc002d6b1e69ad47fd06dd77116dd358de2e7,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/OnboardingScreen.kt,05812d8c77119f7f45e75850b0b5678cc81dc2e7,apps/web/src/components/Onboarding.tsx | apps/web/src/components/onboarding-oobe.css,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/PushSettingsScreen.kt,6e2639e7c33857c1755adf8235133d2629bc6582,apps/web/src/components/PushSettingsView.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/ReleaseWelcome.kt,e13ac0f19b94019bd4b247bf7570a1c2cf1de6f7,apps/web/src/components/ReleaseWelcomeModal.tsx | apps/web/src/updater.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/Semver.kt,15854e704bf6cdc3d50f8a3e9455ca73d3d0a080,apps/web/src/updater.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/SponsorsStore.kt,ba21b95d67f9ffa6fbe3d27707c2642564b8b2ca,apps/web/src/sponsors-remote.ts | apps/web/src/sponsors.ts | sponsors.json,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/States.kt,4e002a08bb121f63fb56f198fd290acb0ce2c61b,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/UpdateCenter.kt,2ea68c1fb051f05d6c613275b8f1895b06f95204,apps/web/src/update-config.ts | apps/web/src/updater.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/AppUpdaterPlugin.java | update-manifest.json,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/UpdateScreen.kt,7874fa783ec322409f4bd8936a288c707446b5ed,apps/web/src/components/ImmersiveUpdateView.tsx | apps/web/src/components/UpdateModal.tsx | apps/web/src/data/changelog-snapshot.ts | apps/web/src/updater.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/AppUpdaterPlugin.java | update-manifest.json,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/WidgetSettingsScreen.kt,f2368265d818f1c186e9e9646aa0f9841bc2fb9e,apps/web/src/components/WidgetSettingsView.tsx | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CampusWidgetPlugin.java,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/CampusGeoBounds.kt,ec5084d969b796822bbf6d45b38e08979d514539,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/CampusLayers.kt,480c753b6d2f309f43c572574004ce05eb6d3960,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/CampusMapData.kt,fbac48b84c4014c5aeba41bfbbf9733520e0a4fe,apps/web/src/campus-map.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/CampusMapDetails.kt,6b24ea6f1bf16a65689093e3bb101b6c4ae8c1f8,apps/web/src/map-details.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/CampusMapLabels.kt,dbb4ecce125661050f5b56098898ef02848bf8d8,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/CampusMapOverlayView.kt,ee40315f2106d59f33e248fea02d0fdb294a74b5,apps/web/src/components/KaiyuanMap.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/CampusMapPois.kt,82f24636088f85ce1d3544e28733050dac4e6e68,apps/web/src/campus-map.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/CampusMapStyle.kt,08cf3c6becc212f0139551003a38ec8c7bdd363f,apps/web/src/components/campus-3d-style.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/CampusMapView.kt,6333dae72852c21a50803e776a687042968b1d1e,apps/web/src/components/KaiyuanMap.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/ChargerPoiBuilder.kt,3270262c2b9dc0e67cd057cfcc78a1c5f799b57a,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/FastCodeEntries.kt,79437f1ca33948bc3acf6f6f608ca6f99dbe18a4,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/FastCodeModal.kt,54f66ea7576dbcd8148bbaf30e805d4bb359b6e0,apps/web/src/components/FastCodeModal.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/FocusIdle.kt,6c9cefe698a248f1d9bf5bcdf688381dc2cd08f1,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/HomeCards.kt,3c8a7acbde8c0ae5723451db4a97c3b60345686b,apps/web/src/pages/Home.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/HomeDemoBanner.kt,9ca92dfe5bd414e9406033599ddeb54490a6f80b,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/HomeMapAdapter.kt,e3c21a70dddc58fa39345c5879ddb93fc5397962,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/HomeMapDock.kt,7a6c3cf65ea5445939ebc49f1968273a7430846f,apps/web/src/pages/Home.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/HomeModels.kt,e5fdeaa98d4882f0905083db057347c2816fd468,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/HomeScreen.kt,36f5cd4d57d81c6e162af39a4b3b2bb7fcbe0fc2,apps/web/src/pages/Home.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/HomeServices.kt,ecdaa43b7248c13f245e6056bbb0cce09697f064,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/HomeSheet.kt,6b2b4c1b0a69b6c4055de9ab71f35ed739366188,apps/web/src/pages/Home.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/HomeSheetGeometry.kt,c6bec3d009bb011e803f0b1de0f427f13d00ca93,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/HomeTopBar.kt,2cae685cf1ba1d48c1217df3d07b6cfce0eb1adb,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/JsonCampusSource.kt,38fb78b82d59d5176def46490ae3c48396f4a6ea,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/MapLibreCampusView.kt,1f367ec0dd2374f3f03f3d5fcd29ff6c6dcef707,apps/web/src/components/KaiyuanMap.tsx,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/ui/screen/home/ScheduleEmpty.kt,adff436e1111eab46a529907b2de8ed340189006,,原生实现或测试，待补来源
+app/src/main/java/cn/edu/haust/campusassistant/ui/state/UiState.kt,1e7dc4c6db9fd9e861c008e641e8c84acec0358b,apps/web/src/types.ts,有原仓入口
+app/src/main/java/cn/edu/haust/campusassistant/util/ExternalLinks.kt,9813ef95be6dc59cca1abfcf09aad2eee112a9b3,,原生实现或测试，待补来源
+app/src/main/res/drawable-land-hdpi/splash.png,e31573b4fc93e60d171f4046c0220e1463075d9e,mobile/android/app/src/main/res/drawable-land-hdpi/splash.png,有原仓入口
+app/src/main/res/drawable-land-mdpi/splash.png,f7a64923ea1a0565d25fa139c176d6bf42184e48,mobile/android/app/src/main/res/drawable-land-mdpi/splash.png | mobile/android/app/src/main/res/drawable/splash.png,有原仓入口
+app/src/main/res/drawable-land-xhdpi/splash.png,807725501bdd92e94e51e7b2b0006f69e0083a0b,mobile/android/app/src/main/res/drawable-land-xhdpi/splash.png,有原仓入口
+app/src/main/res/drawable-land-xxhdpi/splash.png,14c6c8fe39fcd51a0414866ad28cbe8ff3acb060,mobile/android/app/src/main/res/drawable-land-xxhdpi/splash.png,有原仓入口
+app/src/main/res/drawable-land-xxxhdpi/splash.png,244ca2506dbe0fd8f6a05520ac7d1a629ea81438,mobile/android/app/src/main/res/drawable-land-xxxhdpi/splash.png,有原仓入口
+app/src/main/res/drawable-night/splash_bg.xml,7491107e4dcdb4dc53c47097cc452ddebbdac3df,mobile/android/app/src/main/res/drawable-night/splash_bg.xml,有原仓入口
+app/src/main/res/drawable-nodpi/ic_kexiaomiao_logo.png,75eed066ecb162ec37a7835f1298ec153b52a1aa,apps/web/src/assets/app-icon.png | mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png,有原仓入口
+app/src/main/res/drawable-nodpi/qq_group_qr.jpg,6c75e4044c44a9709a2242a1fe80cbf0b720b896,apps/web/src/assets/qq-group-qr.jpg,有原仓入口
+app/src/main/res/drawable-nodpi/reward_qr.jpg,aa4911bfbcbb2d8fa04aac2d745265f8fbc14e95,apps/web/src/assets/reward-qr.jpg,有原仓入口
+app/src/main/res/drawable-port-hdpi/splash.png,74faaa583c8221c27a8cb822c3fbe218bafa3299,mobile/android/app/src/main/res/drawable-port-hdpi/splash.png,有原仓入口
+app/src/main/res/drawable-port-mdpi/splash.png,e944f4ad4e1ca1c8cf9a87b366acc01c4e5c1616,mobile/android/app/src/main/res/drawable-port-mdpi/splash.png,有原仓入口
+app/src/main/res/drawable-port-xhdpi/splash.png,564a82ff954aec267492467c0169a270c4e8fea9,mobile/android/app/src/main/res/drawable-port-xhdpi/splash.png,有原仓入口
+app/src/main/res/drawable-port-xxhdpi/splash.png,bfabe6871a17a5e95b78fb30d49b7d2b4d2fe4c0,mobile/android/app/src/main/res/drawable-port-xxhdpi/splash.png,有原仓入口
+app/src/main/res/drawable-port-xxxhdpi/splash.png,6929071268eb03ee0f088142b6523566b78550e2,mobile/android/app/src/main/res/drawable-port-xxxhdpi/splash.png,有原仓入口
+app/src/main/res/drawable-v24/ic_launcher_foreground.xml,c7bd21dbd86990cde81fea8abd3bf904b4546749,apps/hekehui/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml | mobile/android/app/src/main/res/drawable-v24/ic_launcher_foreground.xml,有原仓入口
+app/src/main/res/drawable/ic_launcher_background.xml,d5fccc538c179838bfdce779c26eebb4fa0b5ce9,apps/hekehui/android/app/src/main/res/drawable/ic_launcher_background.xml | mobile/android/app/src/main/res/drawable/ic_launcher_background.xml | mobile/android/app/src/main/res/values/ic_launcher_background.xml,有原仓入口
+app/src/main/res/drawable/ic_live_dot.xml,c8f548ab8cae25dc12f040392ea9d74e12928a12,mobile/android/app/src/main/res/drawable/ic_live_dot.xml,有原仓入口
+app/src/main/res/drawable/ic_stat_kexiaomiao.xml,fe9cc6a89f65b75a2edeb57ed64aafdfa87ae154,mobile/android/app/src/main/res/drawable/ic_stat_kexiaomiao.xml,有原仓入口
+app/src/main/res/drawable/splash.png,f7a64923ea1a0565d25fa139c176d6bf42184e48,mobile/android/app/src/main/res/drawable-land-mdpi/splash.png | mobile/android/app/src/main/res/drawable/splash.png,有原仓入口
+app/src/main/res/drawable/splash_bg.xml,d3fab2b99340e959a6c64ed4ec6d90bf177c8804,mobile/android/app/src/main/res/drawable/splash_bg.xml,有原仓入口
+app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml,c9ad5f98f16bea7e61c70df2f2b02dd5c9cbaa0f,mobile/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml | mobile/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml,有原仓入口
+app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml,c9ad5f98f16bea7e61c70df2f2b02dd5c9cbaa0f,mobile/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml | mobile/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml,有原仓入口
+app/src/main/res/mipmap-hdpi/ic_launcher.png,21e789c841e58dfc849ac3b2a7193e8fec13dbbc,mobile/android/app/src/main/res/mipmap-hdpi/ic_launcher.png,有原仓入口
+app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png,9e5433693d8676ffea9b09c57d6a28af28701ce0,mobile/android/app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png,有原仓入口
+app/src/main/res/mipmap-hdpi/ic_launcher_round.png,1a67fc284ea9aff318f55558df8064bb2df875a2,mobile/android/app/src/main/res/mipmap-hdpi/ic_launcher_round.png,有原仓入口
+app/src/main/res/mipmap-mdpi/ic_launcher.png,43c1e15dabda3ed65f7cfe91ee275dc975f90b3d,mobile/android/app/src/main/res/mipmap-mdpi/ic_launcher.png,有原仓入口
+app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png,8a3d2d146c988d1cd7d9e53a6053c21944857206,mobile/android/app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png,有原仓入口
+app/src/main/res/mipmap-mdpi/ic_launcher_round.png,739ea8ad6a970d9e9fc37626951c17541e335fcc,mobile/android/app/src/main/res/mipmap-mdpi/ic_launcher_round.png,有原仓入口
+app/src/main/res/mipmap-xhdpi/ic_launcher.png,ba56963c81a0eef2685bbe3eab65a1a87d78c1cc,mobile/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png,有原仓入口
+app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png,f68f22d34d1d02cf8ea301560efcaae583e7aab3,mobile/android/app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png,有原仓入口
+app/src/main/res/mipmap-xhdpi/ic_launcher_round.png,2c1f11cc5309caaf6ed9cc72b15b4f11bfd66002,mobile/android/app/src/main/res/mipmap-xhdpi/ic_launcher_round.png,有原仓入口
+app/src/main/res/mipmap-xxhdpi/ic_launcher.png,9dce5805f62617db996beb0751171fdc7d10f74e,mobile/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png,有原仓入口
+app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png,85022865319c418b548a850cf1d2093e069fb0d9,mobile/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png,有原仓入口
+app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png,2da2ecb7f78fac2b957b740df16876f8911608a1,mobile/android/app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png,有原仓入口
+app/src/main/res/mipmap-xxxhdpi/ic_launcher.png,75eed066ecb162ec37a7835f1298ec153b52a1aa,apps/web/src/assets/app-icon.png | mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png,有原仓入口
+app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png,576bd357dfe7ec0e1067f43b8743234392960169,mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png,有原仓入口
+app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png,fd2065b41e8dfa375a86c1a7f6d959fbeab82d78,mobile/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png,有原仓入口
+app/src/main/res/values-night/colors.xml,4e47a16cf095cd6f099c7567fb60bf9c80298ce0,,原生工程、资源或配置
+app/src/main/res/values-night/themes.xml,fe4a5af00738853de75fc219c70049b4cc6e13e1,mobile/android/app/src/main/res/values-night/styles.xml | mobile/android/app/src/main/res/values/styles.xml,有原仓入口
+app/src/main/res/values/colors.xml,8e0232675c7fdf376d2497df7b4247ed32de6151,,原生工程、资源或配置
+app/src/main/res/values/ic_launcher_background.xml,0058b4b3d0d6205aee9af2347514af06e5284271,mobile/android/app/src/main/res/values/ic_launcher_background.xml,有原仓入口
+app/src/main/res/values/strings.xml,affae5d2ec7af5a554342e7cf10210c4868468a9,mobile/android/app/src/main/res/values/strings.xml,有原仓入口
+app/src/main/res/values/themes.xml,6956269c74eb8a92c7704b6e70c8557ca7d404c5,mobile/android/app/src/main/res/values-night/styles.xml | mobile/android/app/src/main/res/values/styles.xml,有原仓入口
+app/src/main/res/xml/campus_file_paths.xml,0740155d0a75af708ca0abf2cf4fd517ac4427b7,mobile/android/app/src/main/res/xml/file_paths.xml,有原仓入口
+app/src/test/kotlin/cn/edu/haust/campusassistant/AirconElectricityTest.kt,215be26485ee9df09239a2958d699621b7d9d951,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/BannerMessagesTest.kt,c371b35b81e2d33718c6b1bc3a430caf400177f7,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/CampusDailyPushTest.kt,ed59b985c39619743ffee38d9cd945c9d5e4bc80,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ChargeSnapshotTest.kt,3640d8bb3232aaa17b37eb234438c656fd1c7696,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ChargeStoreTest.kt,2b14051d3fa6f2114978864141e5f48b9d6b3f70,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/DormPowerFormatTest.kt,fd74aae95c7230e0ae37d884725984a14016efa3,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/data/StationFixture.kt,b067448cf752d371e21014fb3c79aa4457076076,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/OnboardingFlowTest.kt,71c61fb54fd9fccb54c474c24403861ea13c3020,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/SemverTest.kt,569062ccc5c335e62c5c5a6834d61142d1e3a825,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/SponsorsStoreTest.kt,afeabfd6268afae1d111b04a32d5d9c01fe9fc83,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/UpdateManifestTest.kt,f41277fc33e68d27ca62b18cb980e08b8d2119c7,apps/web/tests/offline-unit-test.mjs,有原仓入口
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/CampusMapDataTest.kt,68e073f7e1ea7feadd0ae694e5e8edb23bc7950f,apps/web/tests/campus-3d-style.test.mjs,有原仓入口
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/CampusMapDetailsTest.kt,58f041c7807e206536e0f14074351801a61f999c,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/CampusMapLabelsTest.kt,79fb712f10d490c47338ed60181e61697f1c5095,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/CampusMapPoisTest.kt,01d98a8b8c7c2781b497c4d9a59fc422b0eb0a4a,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/CampusMapStyleTest.kt,31a11bd4d6d6fdc5a5ee6d0c21b64a7236160423,apps/web/tests/campus-3d-style.test.mjs,有原仓入口
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/ChargerPoiBuilderTest.kt,2158fabcbcaa388c98f97ace4a161a845ee6b223,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/FastCodeEntriesTest.kt,946180a11277ea1d159179910a45ca95b45c4ea4,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/FocusIdleCopyTest.kt,a78e35021b67de079cf7de94c18c88520c6f749b,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/HomeBatchMapTest.kt,36d592c5e89f545620decbed55bcd545e4d38afa,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/HomeFixture.kt,f063e6f85eae9ff2ad9798fdae446a585ef3d0ae,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/HomeFixtureTest.kt,73dc492f7b241e7f5bf9b50ad625f1780c89d0ee,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/HomeMapAdapterTest.kt,57dbc7de68e8199b867cd4afc519b096e16dc1ce,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/HomeP0ParityTest.kt,21fe56ce4dcf6d08034f5d286940e7fdf4a98ba9,,原生实现或测试，待补来源
+app/src/test/kotlin/cn/edu/haust/campusassistant/ui/screen/home/HomeSheetGeometryTest.kt,224edf4335a41bffcaa87b85fadb23f367a331e9,,原生实现或测试，待补来源
+build.gradle.kts,2d46e11937721c31777c5ea585fa20442589d9b4,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+core/capability/build.gradle.kts,bea4cfc934ed3203e8b0d73352ecf79737488ee1,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+core/capability/src/main/java/cn/edu/haust/campusassistant/core/capability/CampusMedia.kt,7c750e9e444573ccad083c74df624bb84aa2d1b9,,原生实现或测试，待补来源
+core/capability/src/main/java/cn/edu/haust/campusassistant/core/capability/CourseAudio.kt,1c65f406afa5bd2b363506c95ccbbac29a64ca59,mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CourseQuietController.java,有原仓入口
+core/capability/src/main/java/cn/edu/haust/campusassistant/core/capability/DeviceCapabilityManager.kt,7ddad8a52021a9dd3e47eab7a756fc20a7602e18,mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CampusLiveIslandPlugin.java,有原仓入口
+core/capability/src/main/java/cn/edu/haust/campusassistant/core/capability/GlassEffects.kt,e7f0c4af23c11212ce2bdd789e7ea23164ee7112,apps/web/src/components/liquid-glass/engine.ts | apps/web/src/components/liquid-glass/glass-layer.tsx | apps/web/src/styles/liquid-glass-tw.css,有原仓入口
+core/capability/src/main/java/cn/edu/haust/campusassistant/core/capability/HapticDebounce.kt,5f37ea20d231697cc44b8f24d640bac19de2fae5,apps/web/src/haptics.ts,有原仓入口
+core/capability/src/main/java/cn/edu/haust/campusassistant/core/capability/HapticPlayer.kt,12ee1f701f6381cf677daf754fa88577c6cdb507,apps/web/src/haptics.ts,有原仓入口
+core/capability/src/main/java/cn/edu/haust/campusassistant/core/capability/LiveNotification.kt,4b1a19b9b1c64b7ca3c76dccca29e9f7975af1b2,mobile/android/app/src/main/java/cn/edu/haust/campusassistant/LiveCourseForegroundService.java,有原仓入口
+core/capability/src/main/java/cn/edu/haust/campusassistant/core/capability/UpdatePackageIdentity.kt,6dac24de1d512641524368a414b60c5951c3ae31,,原生实现或测试，待补来源
+core/capability/src/main/java/cn/edu/haust/campusassistant/core/capability/XiaomiFocusIsland.kt,b3455891740912179b5af225fd571ce3deda1738,mobile/android/app/src/main/java/cn/edu/haust/campusassistant/XiaomiFocusIslandHelper.java,有原仓入口
+core/capability/src/test/kotlin/cn/edu/haust/campusassistant/core/capability/DeviceCapabilityManagerTest.kt,9e686c42be0dceb5569c8def85ef8cbd70503358,,原生实现或测试，待补来源
+core/capability/src/test/kotlin/cn/edu/haust/campusassistant/core/capability/HapticDebounceTest.kt,9b6ddef5a390abb9e4596519fd009d14ffcc99f2,apps/web/tests/offline-unit-test.mjs,有原仓入口
+core/common/build.gradle.kts,7b4ffceb45737b6fdf0860af60f2d9c7b18618e6,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+core/common/src/main/java/cn/edu/haust/campusassistant/core/common/ChargeCore.kt,064834699ece966739af86ff3b736496e515e76c,apps/desktop/src/lib/chargers/rules.json | apps/web/src/android/lib/charge-core.ts,有原仓入口
+core/common/src/main/java/cn/edu/haust/campusassistant/core/common/ChargeLiveIsland.kt,d3d37ff6a1eaac2fb3dd9138ba77d7180afc4664,apps/web/src/android/lib/charge-live-island.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/ChargeLiveIslandController.java,有原仓入口
+core/common/src/main/java/cn/edu/haust/campusassistant/core/common/ChargeNotifyPoller.kt,22e23b9adf336a8aee6f0d8aed2c63e7df19a24e,apps/web/src/android/lib/charge-notify-poller.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/ChargeNotifyWorker.java,有原仓入口
+core/common/src/main/java/cn/edu/haust/campusassistant/core/common/ChargeRows.kt,c3c9fb9ba6a259c194511275f810865fcf36a11d,apps/desktop/src/lib/chargers/areas.js | apps/web/src/android/lib/charge-core.ts,有原仓入口
+core/common/src/main/java/cn/edu/haust/campusassistant/core/common/ChargeTrack.kt,bd56e8306a87fae9793830df9198070c20f2ba54,apps/web/src/android/lib/charge-track.ts,有原仓入口
+core/common/src/main/java/cn/edu/haust/campusassistant/core/common/Charging.kt,af94ec0c0615deca94b85a0d87f7550a8d310d65,apps/web/src/android/lib/chargers.ts,有原仓入口
+core/common/src/main/java/cn/edu/haust/campusassistant/core/common/ExternalUrlPolicy.kt,e6184cecb0646f08f1a3ac1fb285ea2de999e5f3,apps/web/src/update-config.ts,有原仓入口
+core/common/src/main/java/cn/edu/haust/campusassistant/core/common/MapMode.kt,7dd73ed89b5e47886571aa64ca3aba6b22b2c0cf,,原生实现或测试，待补来源
+core/common/src/test/kotlin/cn/edu/haust/campusassistant/core/common/ChargeCoreTest.kt,e091a7514eb65a436e2e4020b98e08dab4f26387,,原生实现或测试，待补来源
+core/common/src/test/kotlin/cn/edu/haust/campusassistant/core/common/ChargeLiveIslandTest.kt,6923bb9c5c7458b9d17e0cd70a0d8aceb54cfb61,apps/web/tests/charge-stage2-test.mjs,有原仓入口
+core/common/src/test/kotlin/cn/edu/haust/campusassistant/core/common/ChargeNotifyPollerTest.kt,378f5e27858be09bf735004abfc0c5e10cce5a5c,apps/web/tests/charge-stage2-test.mjs,有原仓入口
+core/common/src/test/kotlin/cn/edu/haust/campusassistant/core/common/ChargeRowsTest.kt,37af23f60d51700f592e9c20f0c7b59f7ef32575,,原生实现或测试，待补来源
+core/common/src/test/kotlin/cn/edu/haust/campusassistant/core/common/ChargeTrackTest.kt,af00faf510b173e0abaa1f33eb167dd36418dbd5,apps/web/tests/charge-track-test.mjs,有原仓入口
+core/common/src/test/kotlin/cn/edu/haust/campusassistant/core/common/ChargingTest.kt,9867a0fffe57a4a94114cf85129b0d75b080b181,,原生实现或测试，待补来源
+core/common/src/test/kotlin/cn/edu/haust/campusassistant/core/common/ExternalUrlPolicyTest.kt,ec1fd858521a6ba98ad559028ea494a1cd58e1f7,,原生实现或测试，待补来源
+core/common/src/test/kotlin/cn/edu/haust/campusassistant/core/common/MapFallbackTest.kt,c5116f342a86877d4007f8e1ffbd0fa3797ccee3,,原生实现或测试，待补来源
+core/database/build.gradle.kts,afeed455f03946755de2129af935871280b4d8d6,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+core/database/src/main/java/cn/edu/haust/campusassistant/core/database/RoomSnapshots.kt,8c95f10250dd0259db5dab6062fc1306c941b89d,apps/web/src/notice-db.ts | apps/web/src/snapshot.ts,有原仓入口
+core/database/src/main/java/cn/edu/haust/campusassistant/core/database/Snapshots.kt,3368152f0b913ef0154dbbeee7990ea5008bed29,,原生实现或测试，待补来源
+core/datastore/build.gradle.kts,5eee76af1e33a77adaa509a7b32994f237b89952,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+core/datastore/src/main/java/cn/edu/haust/campusassistant/core/datastore/AppPrefs.kt,dc614aa55a37f96433e889c4e57347e9d57b2cc0,apps/web/src/glass-mode.ts | apps/web/src/theme.ts,有原仓入口
+core/datastore/src/main/java/cn/edu/haust/campusassistant/core/datastore/CampusLoginMemory.kt,ac7add304a64398fa60a9826d7b470cac45aef42,apps/desktop/src/lib/autologin.js | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/SchoolCredentialsPlugin.java,有原仓入口
+core/datastore/src/main/java/cn/edu/haust/campusassistant/core/datastore/ChaoxingPrefs.kt,c1643e232c36d9c710db3d00f03b2cc142f04bb7,,原生实现或测试，待补来源
+core/datastore/src/main/java/cn/edu/haust/campusassistant/core/datastore/OnboardingVersion.kt,86a0caa8ab0d2597f2742894182bb7d96feb52f0,,原生实现或测试，待补来源
+core/datastore/src/main/java/cn/edu/haust/campusassistant/core/datastore/PushPrefs.kt,0cb051c20d8f09fb9a0e013009b8fa5fcc7927e3,,原生实现或测试，待补来源
+core/datastore/src/main/java/cn/edu/haust/campusassistant/core/datastore/SavedTabPolicy.kt,ba0eeba800a327b85bc1c3aa3bfa351901ad69a7,,原生实现或测试，待补来源
+core/datastore/src/main/java/cn/edu/haust/campusassistant/core/datastore/Vault.kt,4a43a5f7fa8d4282b43f054feb78c8b5cd3778be,apps/desktop/src/lib/credentials.js | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/SchoolCredentialsPlugin.java,有原仓入口
+core/datastore/src/test/kotlin/cn/edu/haust/campusassistant/core/datastore/NoticeReadHistoryTest.kt,3b4e943995a15ed0c065036b3d4162bffc61fdac,,原生实现或测试，待补来源
+core/datastore/src/test/kotlin/cn/edu/haust/campusassistant/core/datastore/OnboardingVersionTest.kt,1016be2c177f362d2ff1d0305b091a8eeb4f6bfc,,原生实现或测试，待补来源
+core/datastore/src/test/kotlin/cn/edu/haust/campusassistant/core/datastore/PushPrefsTest.kt,f6e4d76fe667ea0ee6b8a66f41968889f387973b,,原生实现或测试，待补来源
+core/datastore/src/test/kotlin/cn/edu/haust/campusassistant/core/datastore/SavedTabPolicyTest.kt,73533d385a7e5339adfdfb8ef3000ac971c5a32c,,原生实现或测试，待补来源
+core/datastore/src/test/kotlin/cn/edu/haust/campusassistant/core/datastore/ThemeModeTest.kt,944436aa63baacd692d5f0d346b61d1127706485,,原生实现或测试，待补来源
+core/datastore/src/test/kotlin/cn/edu/haust/campusassistant/core/datastore/UpdateCheckThrottleTest.kt,15550e43445800923c5c58c97cc9d0897704cc15,,原生实现或测试，待补来源
+core/design/build.gradle.kts,74505dd72ca9f830ca84163349149a18bf139dea,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/CCComponents.kt,f7dd85b6f2d0ccd8be85786dff4cac2473292e93,apps/web/src/components/AppGlassKit.tsx | apps/web/src/components/LiquidSegmented.tsx | apps/web/src/components/liquid-glass/glass-card.tsx | apps/web/src/components/liquid-glass/glass-tabs.tsx | apps/web/src/components/ui.tsx | apps/web/src/styles/app-glass-kit.css,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/CCGlassButton.kt,aa93921b8a0440c0f20d9c2042dab096c165a273,apps/web/src/components/AppGlassKit.tsx | apps/web/src/components/liquid-glass/glass-button.tsx,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/CCOverlays.kt,a87b77610fb5c114c9e16f83a27216bd2077c149,apps/web/src/components/AppGlassKit.tsx | apps/web/src/components/liquid-glass/glass-dialog.tsx | apps/web/src/components/ui.tsx,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/CCProfileComponents.kt,822537a75766f33de9f8c331241e9230884619c8,apps/web/src/pages/profile-system.css,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/CCPullToRefresh.kt,76a572af56b179d4fbab6f7a6b5338adb58631bb,apps/web/src/components/PullToRefresh.tsx,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/CCTextStyle.kt,db68d024a88f03ea8a2cec410b2db33b76807772,,原生实现或测试，待补来源
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/FocusCard.kt,fdd61379ee06d21faff9d37c0977ecc76ba14e52,,原生实现或测试，待补来源
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/GlassBackdrop.kt,09543ef01fd778d3632af06ed97c609b16c25f01,apps/web/src/components/liquid-glass/dom-snapshot.ts | apps/web/src/components/liquid-glass/engine.ts | apps/web/src/components/liquid-glass/glass-card.tsx | apps/web/src/components/liquid-glass/glass-layer.tsx | apps/web/src/glass-mode.ts | apps/web/src/styles/liquid-glass-tw.css,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/GlassTabBar.kt,6dcf6b47c16faccfd08846c59d6215b2553221e2,apps/web/src/components/liquid-glass/glass-lens.tsx | apps/web/src/components/liquid-glass/glass-tabs.tsx,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/GlassTouchFeedback.kt,34d496d850c89a60de338ebbdd79c9e32e0c53e7,apps/web/src/components/liquid-glass/glass-button.tsx,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/Interactions.kt,7cdd362127c9d1cf28be760bd84f7403338f2613,,原生实现或测试，待补来源
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/component/Surfaces.kt,0825d5ec2a574bfa45e1ffb3684c63116ee69b1b,,原生实现或测试，待补来源
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/icon/CCIcons.kt,4676f035f13becebee5c502f08306f5fa4d12c1c,apps/web/src/icons.tsx,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/icon/PathParser.kt,d0efb05e749d7615e27be46eb535141faadcb131,apps/web/src/android/lib/exports.ts,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/theme/GlassLens.kt,8cdb439899897e1fd3df8561c80396308f9d44f1,apps/web/src/components/liquid-glass/glass-lens.tsx,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/theme/GlassPull.kt,e199303713f29397142f358e877cb05e5b8f8566,,原生实现或测试，待补来源
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/theme/GlassVisuals.kt,188332bc69cb46c8d439fb3fa30eb497bc285139,apps/web/src/styles/app-glass-kit.css | apps/web/src/styles/liquid-glass-tw.css,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/theme/Haptics.kt,e4859fa41eedfb74f872217fd82e49e227162ba1,,原生实现或测试，待补来源
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/theme/Theme.kt,d0df4cdbb6fe60d722b123defe5b662141e68e6b,apps/web/src/app.css,有原仓入口
+core/design/src/main/java/cn/edu/haust/campusassistant/core/design/token/Tokens.kt,cb602abf7ff408ef6bd0e769619531ffde21c778,apps/web/src/app.css | apps/web/src/styles/tokens.css,有原仓入口
+core/design/src/test/kotlin/cn/edu/haust/campusassistant/core/design/icon/PathParserTest.kt,2cc2e9383f569544f5579ec5e0045c86ade62703,,原生实现或测试，待补来源
+core/design/src/test/kotlin/cn/edu/haust/campusassistant/core/design/theme/DesignSystemBatchTest.kt,35c23dd452bbc8a70f6d20af09737b249bc26535,,原生实现或测试，待补来源
+core/design/src/test/kotlin/cn/edu/haust/campusassistant/core/design/theme/GlassMotionTest.kt,35b12a5feda4d3ae9886eae705f7800ecf4dcac1,,原生实现或测试，待补来源
+core/design/src/test/kotlin/cn/edu/haust/campusassistant/core/design/theme/GlassVisualsTest.kt,1ce752a3875bced870a53e54d4938260ca45c0e9,,原生实现或测试，待补来源
+core/model/build.gradle.kts,b1179fc4102d91aaa591cb69b7ebd00ce7d59f8f,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+core/model/src/main/java/cn/edu/haust/campusassistant/core/model/Station.kt,90a4e6c4fed266fc46f053bc82c2a3cca31b48e6,,原生实现或测试，待补来源
+core/model/src/test/kotlin/cn/edu/haust/campusassistant/core/model/ContractRulesTest.kt,7ccbaaa4cc78819a1ef2de3218c392b402c332c9,apps/desktop/src/lib/chargers/rules.json,有原仓入口
+core/network/build.gradle.kts,9ac10d5b92cc45bdafaccc41f8dcdd09ad8326d4,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+core/network/src/main/java/cn/edu/haust/campusassistant/core/network/CampusAuthDiag.kt,86d05febbd2f3a2248e1f8e85afbc0fdad374162,apps/web/src/lib/diagnostics.ts,有原仓入口
+core/network/src/main/java/cn/edu/haust/campusassistant/core/network/CampusHiddenBrowser.kt,70a7729471bb25b2716a3d6c474bec0dc86eba4e,apps/desktop/src/lib/aircon-browser.cjs | apps/web/src/android/engine.ts | apps/web/src/android/lib/auth-flow.ts | apps/web/src/android/lib/eams.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/SchoolBrowserPlugin.java,有原仓入口
+core/network/src/main/java/cn/edu/haust/campusassistant/core/network/CampusHttpClient.kt,a76a9b1c1787a31b3fb6eafcff88a32d22eb5eb9,apps/desktop/src/lib/chargers/http.js | apps/web/src/android/http.ts,有原仓入口
+core/network/src/main/java/cn/edu/haust/campusassistant/core/network/CampusWebSession.kt,c61b842e3d327449eaca8ff762ac6672e06de683,apps/desktop/src/lib/session.js | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/SchoolBrowserPlugin.java,有原仓入口
+core/network/src/main/java/cn/edu/haust/campusassistant/core/network/ChargeBackend.kt,422b86621e150ce5e4e16de711baea5a1d6bc468,apps/desktop/src/lib/chargers/http.js | apps/web/src/android/lib/charge-backend.ts,有原仓入口
+core/network/src/main/java/cn/edu/haust/campusassistant/core/network/DauAnalytics.kt,a388e46f37b3a90b089d6f8e22880457372300b6,apps/web/src/lib/dau.ts | infra/dau-worker/worker.js,有原仓入口
+core/network/src/main/java/cn/edu/haust/campusassistant/core/network/DeviceAuthInterceptor.kt,4de4a4c089ef56e5bd13e2687809d67601dbd946,mobile/android/app/src/main/java/cn/edu/haust/campusassistant/DeviceAuthPlugin.java,有原仓入口
+core/network/src/main/java/cn/edu/haust/campusassistant/core/network/RefreshQueue.kt,b68728a5ca444ccb4de1a626da5d5b8ed05cbe99,apps/web/src/android/engine.ts | apps/web/src/android/lib/engine-queue.ts,有原仓入口
+core/network/src/test/kotlin/cn/edu/haust/campusassistant/core/network/CampusHttpClientTest.kt,84ef42903cca2eebe6bd8b45fd8bd263bfd0efe1,,原生实现或测试，待补来源
+core/network/src/test/kotlin/cn/edu/haust/campusassistant/core/network/ChargeBackendTest.kt,0e79ef87ec164226f1541ea53e36390f7023bc8d,apps/web/tests/charge-backend-test.mjs,有原仓入口
+core/network/src/test/kotlin/cn/edu/haust/campusassistant/core/network/DauAnalyticsTest.kt,b1a3ddc7659a1c810c4f0fa791fc1795f93e1b9d,,原生实现或测试，待补来源
+core/network/src/test/kotlin/cn/edu/haust/campusassistant/core/network/DeviceAuthInterceptorTest.kt,0eeecc198447cb1f9bebf2ebeaf1797ae03f8719,apps/web/tests/charge-backend-test.mjs,有原仓入口
+core/network/src/test/kotlin/cn/edu/haust/campusassistant/core/network/RefreshQueueTest.kt,bf27f553e15a1de05a0b3ba00375442720c88037,apps/web/src/android/lib/engine-queue.ts,有原仓入口
+docs/parity.md,c1465b9c58708c296acc08df8b4b5e14aa66e068,,原生验收资料
+docs/screenshots/02-home-map.png,25a1b1ecea542a8f7f8b600b241cf142f35d9af3,,原生验收资料
+docs/screenshots/02-home-schedule.png,a88502911e125158e47633af6ec9485ea7d9f57e,,原生验收资料
+docs/screenshots/02-home-services.png,b692bb34991b86cfa0096b959909c6cad9eab797,,原生验收资料
+docs/screenshots/02-home-sheet.png,b2cb936e5548d2220023e277b551736c9fae3f7f,,原生验收资料
+docs/screenshots/03-home-default.png,0a4ed843920d7fe1e344213344df5ca74845f2a0,,原生验收资料
+docs/screenshots/03-home-drag-result.png,034506dcf4235b04d4f5ebd77c7526279f961c8c,,原生验收资料
+docs/screenshots/03-home-map-state.png,c56206cbbaeae964a27d0d026828c80205c63b55,,原生验收资料
+docs/screenshots/03-home-sheet-bottom.png,58deeb883f184c40f809d20eef24476da94f629c,,原生验收资料
+docs/screenshots/03-home-sheet-open.png,75518adb4c588f9f6b63f8c8767ac233e5722f01,,原生验收资料
+docs/screenshots/ds01-chargers-lite.png,48dc356daa14f61e535fa77f1323a95cf60083df,,原生验收资料
+docs/screenshots/ds01-chargers-refraction.png,353c3d69ce490d305d3f7fea1b2b289fd071c301,,原生验收资料
+docs/screenshots/p0-charge-live-progress.png,715bd428dd5f71a5345193bd18716fe9a0d4e5c9,,原生验收资料
+docs/screenshots/p0-charger-dock.png,150e76c4bf0d2b08ec0f071e6b07adfe8fcffc8b,,原生验收资料
+docs/screenshots/p0-charger-list-ref.png,d8bfd5a4d246802a9ea4d11ce82043c4e35a8416,,原生验收资料
+docs/screenshots/p0-charger-port-cta-ref.png,ae209485720d3f76be09672f108e1d3fd3e11a93,,原生验收资料
+docs/screenshots/p0-charger-port-ref.png,986dffbaa3a0fdd701a12d17a3482574593a5cce,,原生验收资料
+docs/screenshots/p0-charger-station-ref.png,1a319dbcb91f9afd6fae880b03756bf4311a29b2,,原生验收资料
+docs/screenshots/p0-direct-station.png,3a5e63918017dccadf88fea20cb4052528b70b95,,原生验收资料
+docs/screenshots/p0-home-services.png,26ab04303065760303a309f905c67727aa502dd1,,原生验收资料
+docs/screenshots/p0-locating.png,615a3f245ca7ac60d8b2969fd59f1a3233c4580c,,原生验收资料
+docs/screenshots/p0-map.png,b6cc868cf8c161bfff5725c2f48ef55d7f98f0a3,,原生验收资料
+docs/screenshots/p0-notice-cached-body-offline.png,fffc0fa731a1824488d43309d32abc98bad3074d,,原生验收资料
+docs/screenshots/p0-selected.png,299ce9ac384a0067bdc3b2a77954100b2122f306,,原生验收资料
+docs/screenshots/p0-selected2.png,72341b98eac4e423d19f3bbe9af89d522639eda3,,原生验收资料
+docs/screenshots/p1-after-onboarding-home.png,4fe1b3628e78df4d628e8f8e63988300363abc58,,原生验收资料
+docs/screenshots/p1-course-live-countdown.png,b3e150337179f601fe695d4f99c275f96d1f5380,,原生验收资料
+docs/screenshots/p1-dorm-power-auth.png,fea1624f016558ca6fbeebfc6f8d0afb668ae865,,原生验收资料
+docs/screenshots/p1-fix-about-v034.png,2438b3ccb9eaa6225e6715afff9e60c2195c2509,,原生验收资料
+docs/screenshots/p1-fix-app-name-icon.png,732c9419cd2120b533c301cee756725803387d2a,,原生验收资料
+docs/screenshots/p1-fix-final-home.png,d796f2d6fbbbb98510e80db6b4eeb6c550d4f606,,原生验收资料
+docs/screenshots/p1-fix-notif-permission.png,7362f5351a305edb7575636a7bf592e64af453ee,,原生验收资料
+docs/screenshots/p1-fix-notification-shade.png,42eee8d9cc3e5afef54439e84bc7d7d1c4253cd5,,原生验收资料
+docs/screenshots/p1-fix-route-chargers.png,4a3a6f73d635c579f920991e8251de562a4bea55,,原生验收资料
+docs/screenshots/p1-fix-update-v034.png,abf99c607fe654936dbc3ad0df5778fca42f179d,,原生验收资料
+docs/screenshots/p1-live-guide.png,373d4462a99f430035421cf5691ea9d7a8cb3098,,原生验收资料
+docs/screenshots/p1-onboarding-1.png,abe80f85940eb360e054708e9b510a2ada2636c5,,原生验收资料
+docs/screenshots/p1-onboarding-2.png,4a5c8d4a312cf44d701e3e4b1bea795db69ed5fb,,原生验收资料
+docs/screenshots/p1-onboarding-3.png,e5a4afc2b1b33369ca5a450ee14ef4e7210145da,,原生验收资料
+docs/screenshots/p1-onboarding-4.png,ec6f05a5ea9662205fc265b71e8d77b0561afcf5,,原生验收资料
+docs/screenshots/p1-onboarding-5.png,2447d7a912f9285202532c44c82853a717d238cf,,原生验收资料
+docs/screenshots/p1-profile-about.png,0a812b35c751b64d58df67b3c43d2580407f54d1,,原生验收资料
+docs/screenshots/p1-profile-dark.png,4cd7171848f853c36ddcd8a37b510481ecc7dd5d,,原生验收资料
+docs/screenshots/p1-profile-feedback.png,a613a64574d9da7aa28fe3dba8ab05c2c24a6956,,原生验收资料
+docs/screenshots/p1-profile-privacy.png,7cfd1dc12d6ae5141273132e2728490eaf5a26b8,,原生验收资料
+docs/screenshots/p1-profile-root-scroll1.png,c9eb48aab18e406e528829f3bf4ba089ddd7b998,,原生验收资料
+docs/screenshots/p1-profile-root-scroll2.png,c9eb48aab18e406e528829f3bf4ba089ddd7b998,,原生验收资料
+docs/screenshots/p1-profile-root.png,8b91c37420de419d9afce51a9616dbee8d24eefa,,原生验收资料
+docs/screenshots/p1-profile-search.png,9f5852381fa287e24b3579f53ada2da45fa9301e,,原生验收资料
+docs/screenshots/p1-profile-support.png,cd939f2dbdcda8342dded6a0e24ce72789038ecd,,原生验收资料
+docs/screenshots/p1-profile-theme-dialog.png,dde7ff6c4f9c2f45b69ef7ccc682b7368edf6071,,原生验收资料
+docs/screenshots/p1-profile-update.png,111228a291638c25cb9c46f3747eb80c17260526,,原生验收资料
+docs/screenshots/p1-push-settings-1.png,60a36c2329353a35a8699c6a6682cbf1c1e68e2d,,原生验收资料
+docs/screenshots/p1-push-settings-2.png,1815dcc1e720def90bba5ed4851eecfccdee026e,,原生验收资料
+docs/screenshots/p1-push-settings-3.png,c74da4c9ff34b030218ec940f9eb9dc507bfedc6,,原生验收资料
+docs/screenshots/p1-release-welcome.png,68db7c36a35ca3f3ddc59b1f5322a23a7fc7afb6,,原生验收资料
+docs/screenshots/p1-reset-device-dialog.png,9c0247f1308f142c2be526a8008d436f04d406a6,,原生验收资料
+docs/screenshots/p1-school-login-entry.png,73a8af0a0e159c4c3ee1b762ae4eb1f7b10fe51c,,原生验收资料
+docs/screenshots/p2-card-page.png,b6650c94da9cc52cef01eecdcebb8a127096c5f3,,原生验收资料
+docs/screenshots/p2-classrooms-busy.png,97894c7a078450ab9a94e53e4034a35c68630807,,原生验收资料
+docs/screenshots/p2-classrooms-locate-building.png,d6500016a26e96316038cec3f8604e8276ffda88,,原生验收资料
+docs/screenshots/p2-classrooms-long-free.png,6ef53c58522679e1714efa124296bb4911ab938c,,原生验收资料
+docs/screenshots/p2-classrooms-multi.png,33a9bd41397b76ef5486ab98bcf558a99a988030,,原生验收资料
+docs/screenshots/p2-classrooms-picker.png,084d833b7dddc47a8cb54d13ecebddca45088fb0,,原生验收资料
+docs/screenshots/p2-classrooms-single.png,693c3554e3588989a4312ff80ffea87673b3f385,,原生验收资料
+docs/screenshots/p2-dashboard-clear.png,a1708721de034ed0af46ba8b3c9a0242ef1313ab,,原生验收资料
+docs/screenshots/p2-dashboard-d13-exam-page-capsule.png,0130eb972aa53cee9a91fc4f7aa3b35a7aa2c767,,原生验收资料
+docs/screenshots/p2-dashboard-d13-exam-page.png,cfdfed0470c4b67d750d80ef6f9bae5b7a9577f3,,原生验收资料
+docs/screenshots/p2-dashboard-d13-home-capsule.png,067587a9d33c3055043db34cd06361a8fa344837,,原生验收资料
+docs/screenshots/p2-dashboard-d13-home-exam-card.png,dfa195893e2ef157b15e017438472fdf47542d06,,原生验收资料
+docs/screenshots/p2-dashboard-materials.png,43ab066c48ff1670c7c3442c03fb675743ea05d6,,原生验收资料
+docs/screenshots/p2-dashboard-progress.png,dbb052a3b20cdbb5073f64b1cb3ef50b63c63901,,原生验收资料
+docs/screenshots/p2-dashboard-settings.png,14c6a61cac414e4088346f12d21f93d7a7835554,,原生验收资料
+docs/screenshots/p2-dashboard-todo-activity.png,73b4c07b7f5a652a3b3e6d54ee84f35de027b4bc,,原生验收资料
+docs/screenshots/p2-dashboard-todo-exam.png,a9b0637ed17efd45fe2000cd1516450752eed5c1,,原生验收资料
+docs/screenshots/p2-dashboard-todo-work.png,1ecb5b9e2657ac1572a14d2545f1cbdc2eba631a,,原生验收资料
+docs/screenshots/p2-dashboard-todo.png,b31ac0b7dad0577625e940f7ec31247e6d8b759b,,原生验收资料
+docs/screenshots/p2-dashboard-undo.png,e667241578de5403de9765622edd062f29d37ef0,,原生验收资料
+docs/screenshots/p2-dashboard-webview.png,7eaa81a3705da0c13ece83b72b3186dac334e489,,原生验收资料
+docs/screenshots/p2-ds-canvas-gradient.png,03cefb54c6027ed49bd5c2afd8c79f1d35996a3b,,原生验收资料
+docs/screenshots/p2-ds-cta-sheet.png,1900da3e22990933d6229e787bbd077f9dd3ff27,,原生验收资料
+docs/screenshots/p2-ds-cta.png,e6f88378492025f31effda93a22a5292d1c80ae0,,原生验收资料
+docs/screenshots/p2-ds-dark-charger.png,8d9b3e9ef9e9c4330ae48f1834373349a20cefd7,,原生验收资料
+docs/screenshots/p2-ds-dark-home.png,5d4da4bf2d9f560b8fd4fd0621c610ccd53ddfca,,原生验收资料
+docs/screenshots/p2-ds-dark-notices.png,676870c39f1b8faba063b11a0eaf0d08fe519e63,,原生验收资料
+docs/screenshots/p2-ds-dark-workspace.png,bab7ce60bb02ca3ab3785e000a5c8a7c91f832bd,,原生验收资料
+docs/screenshots/p2-ds-header.png,398f54f36115891f466779aba0dc00bc06963872,,原生验收资料
+docs/screenshots/p2-ds-mine-sub-about.png,f56a61d84befab9b6339f207164d3957dc94a441,,原生验收资料
+docs/screenshots/p2-ds-switch-dark.png,3bc344359b768d216bfad63db732ef9f3dcbf234,,原生验收资料
+docs/screenshots/p2-ds-switch.png,9c7e3ff56e615651407933f965d0d08436a97918,,原生验收资料
+docs/screenshots/p2-ds-tabbar.png,43e9acbfbd94fad3da12dafb8a27ba68c044323a,,原生验收资料
+docs/screenshots/p2-ds-theme-dialog-not-closed.png,27a0069183e8f1ea1b2ed59980fbdd9888d6c265,,原生验收资料
+docs/screenshots/p2-ds-theme-dialog.png,99ab8c83a8b9a3ed5a3e48a74215c364b27bed13,,原生验收资料
+docs/screenshots/p2-home-bath-expanded.png,27c2dd697c6fa1259eea9748197e791a745200eb,,原生验收资料
+docs/screenshots/p2-home-bath-selected.png,ceccfe5a1b82895481b5f5317c8b4f26bf7c69d3,,原生验收资料
+docs/screenshots/p2-home-class-focus.png,7be006d9cebdf9b713924c5e97d872a85ca72bbe,,原生验收资料
+docs/screenshots/p2-home-dock-capsules.png,bbc854c69658ee737d4046758905adde47148188,,原生验收资料
+docs/screenshots/p2-home-notice-allread.png,5b4a24b55e11cf3afe0ac352d1942dca57aa25ed,,原生验收资料
+docs/screenshots/p2-notices-auth-fail.png,3db90e30a258d4b6b37f22d2240ffab6447db50e,,原生验收资料
+docs/screenshots/p2-notices-detail.png,f2589eb97a11f6c2455d2c089f9ca730d2968e11,,原生验收资料
+docs/screenshots/p2-notices-group.png,849f0f165d3f18991d9d3cae13f1bf54799c5bf1,,原生验收资料
+docs/screenshots/p2-notices-inapp.png,3853adedc8494d9df326a66d73c10f3347309934,,原生验收资料
+docs/screenshots/p2-notices-picker.png,04cdf57978c74189078594850bba7d50f609fb2a,,原生验收资料
+docs/screenshots/p2-schedule-5days.png,6a0630264fbf023704dd0d59abdb277e34fb4d54,,原生验收资料
+docs/screenshots/p2-schedule-conflict.png,c7cf037b32c28925e835294b73cb91515db50e89,,原生验收资料
+docs/screenshots/p2-schedule-course-detail.png,dd6968168f215961c239d38625d633d534302f7b,,原生验收资料
+docs/screenshots/p2-schedule-day.png,a4ce8e8aba4eb9b8ecf6f66b87a9dc25b319b986,,原生验收资料
+docs/screenshots/p2-schedule-extras.png,f8b4fc9a5ba95f44428fced4ee969a89bdcb8952,,原生验收资料
+docs/screenshots/p2-schedule-lab-detail.png,e29299b017c026c3e389a2f60a6664de7e30848f,,原生验收资料
+docs/screenshots/p2-schedule-state-empty.png,3e70d8c6b975088c80c93cd04c8e3604e30118d1,,原生验收资料
+docs/screenshots/p2-schedule-state-no-table.png,d907b9c2b1bd69eef5ad50298a5ec865cd298d58,,原生验收资料
+docs/screenshots/p2-schedule-week-grid.png,3a413b0e7a1402694ab9fea00c405b02f914b6bc,,原生验收资料
+docs/screenshots/p2-schedule-weeks-drawer.png,effbbbfa6928bc26d13008943a0710891cefde34,,原生验收资料
+docs/screenshots/v035-charger-list-dark.png,052122aa82a869c84eea593dc8006ef46d64c400,,原生验收资料
+docs/screenshots/v035-charger-list-light.png,c298571f04dcc6e7a62c7547bd2bb0311c6219cb,,原生验收资料
+docs/screenshots/v035-charger-live-list.png,8fa862dacea56cedc4811b2359a871051439aa3a,,原生验收资料
+docs/screenshots/v035-charger-live-port.png,cbfa54e0dd8f4275e3462e15a80ce65ef4fa11e7,,原生验收资料
+docs/screenshots/v035-charger-live-station.png,4c8cd8594bfb6ae3d189166c889b26a8984db61e,,原生验收资料
+docs/screenshots/v035-charger-port-dark.png,95d21416225f26f8e2b28489d203963ab4d99359,,原生验收资料
+docs/screenshots/v035-charger-port-light.png,c8efb5296dcf3927a8dfeaa80250fca18dd69748,,原生验收资料
+docs/screenshots/v035-charger-station-dark.png,a7422a613f13b190f52b7b0abb0cfb156d341e9d,,原生验收资料
+docs/screenshots/v035-charger-station-light.png,2e64929b3bd865c64e41b8756be00fa19e2dbd12,,原生验收资料
+docs/screenshots/v035-chargers-tab.png,1979dee14cf86bfc55f1b6b4493c67434ea09a8d,,原生验收资料
+docs/screenshots/v035-fastcode.png,a92325efdb24c4fe9cff1f8a2a51e49db2be6bae,,原生验收资料
+docs/screenshots/v035-feedback-qr.png,c9dd85c0a963aaa62c34efcd839abab6d5def3d0,,原生验收资料
+docs/screenshots/v035-five-tab-home.png,52efc0bdaf51d7ad38e0fa9547398ce6f309890f,,原生验收资料
+docs/screenshots/v035-five-tab-mine.png,283f5890d64a21672e1d07233321237f9632264d,,原生验收资料
+docs/screenshots/v035-focus-idle.png,d7563382abbfd38f8dd6484731109ea5c44320db,,原生验收资料
+docs/screenshots/v035-hekehui-ai.png,c0a3e74ae5046afd2e5b29ffb3cc560cc548ed12,,原生验收资料
+docs/screenshots/v035-hekehui-docx.png,72884815c064b7b6e9e64e7d2e6ff16852888fd2,,原生验收资料
+docs/screenshots/v035-hekehui-gpa.png,eaf17eae11b786ed98e691aa627d573f4e273327,,原生验收资料
+docs/screenshots/v035-hekehui-preview.png,779e39facb904ef482d54639ab3607c7f865af2d,,原生验收资料
+docs/screenshots/v035-hekehui-resources.png,da864b6e2fe76b51ab1be3994763fc2c7fabcd30,,原生验收资料
+docs/screenshots/v035-home-dock.png,1afead85d0fa7d41f598df8bd25bdefaa9883f85,,原生验收资料
+docs/screenshots/v035-home-hekehui-card.png,121371a7c53c016f7b210962990a9d11916ec06a,,原生验收资料
+docs/screenshots/v035-home-map-bell.png,828e4b56bd27c13185cff7e804216eded67d8d28,,原生验收资料
+docs/screenshots/v035-mine-logo.png,16b5709a84f407a297849690eade98cd2ffd5df0,,原生验收资料
+docs/screenshots/v035-notices-subpage.png,67f71155f6efa46b985b20c88f52e1bbe97ac0d0,,原生验收资料
+docs/screenshots/v035-oobe-step1.png,02ac1c3bc7bedb23d35eaa42ec4135d42322461c,,原生验收资料
+docs/screenshots/v035-oobe-step2.png,758fa5f798b638bd1731966ae6b8338446b77696,,原生验收资料
+docs/screenshots/v035-oobe-step3.png,7d4c7d2938e482473b9a048a1c03221adfeaae08,,原生验收资料
+docs/screenshots/v035-oobe-step4.png,5d5de54f07b15234a7fdb5bd6abdc7f04d341f6b,,原生验收资料
+docs/screenshots/v035-statistics-privacy-off.png,2f11672ce9854594a712e79057984b8f582d2635,,原生验收资料
+docs/screenshots/v035-statistics-privacy.png,4e5201581dc2fd186c9e02cd1735a81be40aa583,,原生验收资料
+docs/screenshots/v035-study-tab.png,740cec9e1d09c904a37299a291f21c6eaf9cd510,,原生验收资料
+docs/screenshots/v035-support-logo.png,429766f11e9915557b5b60408902e4026ed1ae67,,原生验收资料
+docs/screenshots/v035-support-sponsors-dark.png,e5b71feb129f482b11fd8f5ce86647cca2924e36,,原生验收资料
+docs/screenshots/v035-support-sponsors-podium-dark.png,5a0b52c8c7c139834b371358310cf197c7f5e4e3,,原生验收资料
+docs/screenshots/v035-support-sponsors-podium.png,70550928eba4fbe78432fd5295e1a9a4d1f37b0a,,原生验收资料
+docs/screenshots/v035-support-sponsors.png,7f788e08ae66484992f673fe53590a9078f4849e,,原生验收资料
+docs/screenshots/v035-update-logo.png,4b48ef1de99ae7b025d8b06126f7d3e48900dbc0,,原生验收资料
+docs/screenshots/v10-subscribe-bg.png,463ce6ae2ecaa36e22cd22ad0529c65c31509f71,,原生验收资料
+docs/screenshots/v2-list.png,720ec8e159ee7c7af7ab39a30a13ab0bfa8d8185,,原生验收资料
+docs/screenshots/v3-locating.png,3f016b9c3fad5ca2b01d83eeb4b2992aec649051,,原生验收资料
+docs/screenshots/v4-located.png,2115819f65c45281c22e2c6f151a5f020b3a3227,,原生验收资料
+docs/screenshots/v5-station.png,37fdd19c90dcd8c07843363ac2d350cedb3b3ac4,,原生验收资料
+docs/screenshots/v6b-station-foot.png,0ddf9bdcbf653df89311b1c4b99ba3fdccd47320,,原生验收资料
+docs/screenshots/v8-port-detail.png,e57708b362c4a47a09d97747904a8e9836578901,,原生验收资料
+docs/screenshots/v9-subscribe-port.png,77fb6e61f03f6f5aa9a985ee3a2efc61899d36ec,,原生验收资料
+feature/hekehui/build.gradle.kts,7a02cafa80122c1ed6b410ab2a77949735330911,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+feature/hekehui/src/main/java/cn/edu/haust/campusassistant/feature/hekehui/DocxPreviewParser.kt,1e5ee7fae1b11ca4c8d66b99697300887a24811c,,原生实现或测试，待补来源
+feature/hekehui/src/main/java/cn/edu/haust/campusassistant/feature/hekehui/HekehuiDocWebDialog.kt,df4367ff6400cfeb105ecc33ba8fe68eda1f31e0,,原生实现或测试，待补来源
+feature/hekehui/src/main/java/cn/edu/haust/campusassistant/feature/hekehui/HekehuiHub.kt,400c117bf9fe1ef658579174d04f056e7799099f,apps/web/src/components/HekehuiHub.tsx,有原仓入口
+feature/hekehui/src/main/java/cn/edu/haust/campusassistant/feature/hekehui/HekehuiJson.kt,4827f1cb01781f71f9d48f8ab3a01ba404f22c08,apps/web/src/lib/hekehui.ts,有原仓入口
+feature/hekehui/src/main/java/cn/edu/haust/campusassistant/feature/hekehui/HekehuiModels.kt,01e20627beffb2320d04e1b278ff594c59aad9d8,apps/web/src/types.ts,有原仓入口
+feature/hekehui/src/main/java/cn/edu/haust/campusassistant/feature/hekehui/HekehuiPure.kt,d026a0f2389f46ef71f226a9382c925d25d7e224,apps/web/src/lib/hekehui.ts,有原仓入口
+feature/hekehui/src/main/java/cn/edu/haust/campusassistant/feature/hekehui/HekehuiRepository.kt,9ed945309ab0650317839c01eb5574e3a74acf69,apps/web/src/lib/hekehui.ts,有原仓入口
+feature/hekehui/src/main/java/cn/edu/haust/campusassistant/feature/hekehui/PdfPreviewRenderer.kt,f6e5b259fa0540f885ce60d2e4d8ab08e938a60b,,原生实现或测试，待补来源
+feature/hekehui/src/test/kotlin/cn/edu/haust/campusassistant/feature/hekehui/HekehuiPureTest.kt,d99752c93ac3204f92e176b94a48b6b3f7ddafa6,,原生实现或测试，待补来源
+feature/notices/build.gradle.kts,ae665bec55a1029e0f3f918b45dc39eaacf25976,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+feature/notices/src/main/java/cn/edu/haust/campusassistant/feature/notices/CardRepository.kt,5644a067845885c58416526ad16f27a93724b7cd,apps/desktop/src/lib/adapters/card.js | apps/web/src/android/lib/card.ts,有原仓入口
+feature/notices/src/main/java/cn/edu/haust/campusassistant/feature/notices/CardScreen.kt,deb74f98f28691dd9a9a47e3101fe01e7bb27d2b,apps/web/src/android/lib/card.ts,有原仓入口
+feature/notices/src/main/java/cn/edu/haust/campusassistant/feature/notices/NoticeParser.kt,864cc984c37f3ca267d6c0e5b3f4d2dc08eac98d,apps/desktop/src/lib/adapters/notices.js | apps/web/src/android/lib/notices.ts | apps/web/src/college-notices.ts,有原仓入口
+feature/notices/src/main/java/cn/edu/haust/campusassistant/feature/notices/NoticeRegistry.kt,25bfc82873ae758ce36c1c3497353d3e18cdd4bf,apps/web/src/college-notices.ts | apps/web/src/types.ts,有原仓入口
+feature/notices/src/main/java/cn/edu/haust/campusassistant/feature/notices/NoticeRepository.kt,f2bb945bccc8e6449e296c57ee85c014cc4a905b,apps/desktop/src/lib/adapters/notices.js | apps/web/src/android/api.ts | apps/web/src/android/lib/notices.ts | apps/web/src/api.ts | apps/web/src/notice-db.ts,有原仓入口
+feature/notices/src/main/java/cn/edu/haust/campusassistant/feature/notices/NoticesScreen.kt,e909241fe2dd2487955c695c40bdef7d3017eaf9,apps/web/src/android/lib/notices.ts | apps/web/src/components/CollegePickerModal.tsx | apps/web/src/pages/Subs.tsx,有原仓入口
+feature/notices/src/test/kotlin/cn/edu/haust/campusassistant/feature/notices/NoticeBatchTest.kt,0478b0cc05713277a3608d31adbfaf7a2b452c1d,,原生实现或测试，待补来源
+feature/notices/src/test/kotlin/cn/edu/haust/campusassistant/feature/notices/NoticeCacheIdentityTest.kt,79fb6106ee37ef36fdff5eee077d9b149d26d814,,原生实现或测试，待补来源
+feature/notices/src/test/kotlin/cn/edu/haust/campusassistant/feature/notices/NoticeParserTest.kt,7f542f7694dc833d7da240c42baa2794c09ce67b,apps/web/tests/offline-unit-test.mjs,有原仓入口
+feature/notices/src/test/kotlin/cn/edu/haust/campusassistant/feature/notices/NoticeRepositoryTest.kt,3e0be7a00471b59bb53b338ab0d5da5b892783fa,,原生实现或测试，待补来源
+feature/study/build.gradle.kts,0ab22d543f50b35eb48d18deb9cb28d807a659b8,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/CampusAuthPolicy.kt,ac6c8c1d2cec68a4d8313fbe4614f98997a2651e,apps/web/src/android/lib/auth-flow.ts | apps/web/src/android/lib/chaoxing-auth.ts,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/CampusWebAuthDialog.kt,f4cc0d7f672ec87acfd0abd59849e7d15f166817,apps/desktop/src/lib/autologin.js | apps/web/src/android/lib/auth-flow.ts | apps/web/src/android/lib/chaoxing-auth.ts | apps/web/src/components/AuthMorphOverlay.tsx | apps/web/src/components/NativeLogin.tsx,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/ChaoxingDashboard.kt,76203afa9a48f66118197e6ccad5e9728f8216ea,apps/web/src/pages/Dashboard.tsx | apps/web/src/pages/dashboard-swipe.css,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/ChaoxingParser.kt,387414f80ba5abcdedf27179c7e89dff57b2c2c4,apps/web/src/android/lib/chaoxing.ts,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/ChaoxingRules.kt,56b710cc2a49fb41af4c43fccafbee8246ac4cb8,apps/web/src/android/lib/chaoxing.ts | apps/web/src/android/lib/xxt-reminders.ts | apps/web/src/android/retired-study-data.ts | apps/web/src/types/inactive-task-view.ts,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/ChaoxingWebView.kt,01590a13661cb55d0761fec227fcac622e6901e4,,原生实现或测试，待补来源
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/ClassroomBrowser.kt,d468cc7ed2bf9b0bef103ba087cae135ab00b47a,apps/desktop/src/lib/adapters/classrooms.js | apps/web/src/android/lib/classrooms.ts | apps/web/src/pages/Classrooms.tsx,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/ClassroomParser.kt,a06f453de2e06513ef481644adea9515bc80b895,apps/desktop/src/lib/adapters/classrooms.js | apps/web/src/android/lib/classrooms.ts,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/CourseMaterialsDialog.kt,ece58a025be966e75944386869d988f83c260408,,原生实现或测试，待补来源
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/CourseTimeline.kt,e336606dc29d0ef12e5998758e1f758e4bcf4ac7,apps/web/src/adapters.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CourseQuietController.java,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/EamsParser.kt,f823d6192b965b93dd708684106d6862ec103d70,apps/desktop/src/lib/adapters/eams.js | apps/web/src/android/lib/eams.ts | apps/web/src/semester-courses.ts,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/PushSchedule.kt,39fa7b8260a38275ff73e4f3721ef0296a7cbfa9,apps/web/src/android/lib/native-push.ts | apps/web/src/android/lib/xxt-reminders.ts,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/ScheduleExtras.kt,9a27ba0ea127e721baec79be0e61da0be28becdd,apps/web/src/adapters.ts | apps/web/src/android/lib/exports.ts | apps/web/src/semester-courses.ts,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/StudyModels.kt,f88f888515138e93d9523679d7a309091012ca3e,apps/web/src/adapters.ts | apps/web/src/pages/Schedule.tsx | apps/web/src/semester-courses.ts | apps/web/src/types.ts,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/StudyRepository.kt,038937fe804b387851a72d3872ab09beda7dffec,apps/desktop/src/lib/adapters/eams.js | apps/web/src/android/api.ts | apps/web/src/android/lib/chaoxing.ts | apps/web/src/android/lib/eams.ts | apps/web/src/api.ts,有原仓入口
+feature/study/src/main/java/cn/edu/haust/campusassistant/feature/study/StudyScreen.kt,c44f7c8f97dd3f4c71b29638c8b4f4728d09186f,apps/web/src/App.tsx | apps/web/src/android/lib/classrooms.ts | apps/web/src/pages/Classrooms.tsx | apps/web/src/pages/Schedule.tsx | apps/web/src/pages/classrooms.css | apps/web/src/pages/schedule-modern.css,有原仓入口
+feature/study/src/test/kotlin/cn/edu/haust/campusassistant/feature/study/CampusAuthPolicyTest.kt,2912bf1cbdcf6e34c46e9550798b05dd8e09e1f2,,原生实现或测试，待补来源
+feature/study/src/test/kotlin/cn/edu/haust/campusassistant/feature/study/ChaoxingDashboardTest.kt,052d3f8e7443144a158b93210c04da45063002a8,apps/web/tests/offline-unit-test.mjs,有原仓入口
+feature/study/src/test/kotlin/cn/edu/haust/campusassistant/feature/study/ClassroomBrowserTest.kt,099b8ab1a9f5c4bcde906fbba198a29064702ae1,,原生实现或测试，待补来源
+feature/study/src/test/kotlin/cn/edu/haust/campusassistant/feature/study/CourseTimelineTest.kt,7bd5d397d6709e231941bce0620ff5fdbcdb13a5,,原生实现或测试，待补来源
+feature/study/src/test/kotlin/cn/edu/haust/campusassistant/feature/study/EamsSessionParityTest.kt,13a5c0fa211de8a50ac7864deae486c6dbd794d5,apps/web/src/android/lib/eams.ts,有原仓入口
+feature/study/src/test/kotlin/cn/edu/haust/campusassistant/feature/study/PushScheduleTest.kt,a24ab43693a3f05f404de2847662d39b8550a113,,原生实现或测试，待补来源
+feature/study/src/test/kotlin/cn/edu/haust/campusassistant/feature/study/ScheduleTest.kt,a6847e3963262f29d9b533e1e5513f54f5088f5b,apps/web/tests/offline-unit-test.mjs,有原仓入口
+feature/study/src/test/kotlin/cn/edu/haust/campusassistant/feature/study/StudyParsersTest.kt,cfb0bc9b122f8f71705829e9c665bf17cfb18c04,apps/web/tests/offline-unit-test.mjs,有原仓入口
+gradle.properties,83783fb687dbc5e3ed477ca8e6b44007db1092b5,mobile/android/gradle.properties,有原仓入口
+gradle/libs.versions.toml,ebc3cf1064f0ea6c4ce184448f73a1a9895cf47b,,原生工程、资源或配置
+gradle/wrapper/gradle-wrapper.jar,9bbc975c742b298b441bfb90dbc124400a3751b9,mobile/android/gradle/wrapper/gradle-wrapper.jar,有原仓入口
+gradle/wrapper/gradle-wrapper.properties,37f853b1c84d2e2dd1c88441fcc755d7f6643668,mobile/android/gradle/wrapper/gradle-wrapper.properties,有原仓入口
+gradlew,faf93008b77e7b52e18c44e4eef257fc2f8fd76d,mobile/android/gradlew,有原仓入口
+gradlew.bat,9d21a21834d5195c278ba17baec3115b2aaab06e,mobile/android/gradlew.bat,有原仓入口
+scripts/check_no_version_check.py,a50242f9648ac953ae9429f6eb8be3737147b5cc,,原生工程、资源或配置
+scripts/init-release-keystore.ps1,37059e7fb1ede292bb26c19bf801db0b6a5acae9,,原生工程、资源或配置
+scripts/release-apk.ps1,fda86e9222260a38a42b5259b68d72ae6beb7a83,,原生工程、资源或配置
+scripts/snap_p2_batch4.sh,66d75d9d9006ef74c9f8a73e78faa829f8640fbd,,原生工程、资源或配置
+settings.gradle.kts,7045940d8de7fd2c69f8e56f7bdad63df7b85f03,mobile/android/settings.gradle,有原仓入口
+widget/build.gradle.kts,4b7bdee27c2a784174ea8d1f7c670bdcf80effac,mobile/android/app/build.gradle | mobile/android/build.gradle,有原仓入口
+widget/src/main/AndroidManifest.xml,0db2b790054d553252e1e097626b974d71edce66,mobile/android/app/src/main/AndroidManifest.xml,有原仓入口
+widget/src/main/java/cn/edu/haust/campusassistant/widget/AcademicWidgets.kt,ee13c55ca07bcdcdada98a7c8952ea8751ca5849,apps/web/src/components/WidgetSettingsView.tsx | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CampusStatusWidgetProvider.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CampusWidgetPlugin.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CampusWidgetStore.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/TodayScheduleWidgetProvider.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/WeekScheduleWidgetProvider.java | mobile/android/app/src/main/res/drawable-night/widget_bar_0.xml | mobile/android/app/src/main/res/drawable-night/widget_bar_1.xml | mobile/android/app/src/main/res/drawable-night/widget_bar_2.xml | mobile/android/app/src/main/res/drawable-night/widget_bar_3.xml | mobile/android/app/src/main/res/drawable-night/widget_bar_4.xml | mobile/android/app/src/main/res/drawable-night/widget_bar_5.xml | mobile/android/app/src/main/res/drawable-night/widget_card_0.xml | mobile/android/app/src/main/res/drawable-night/widget_card_1.xml | mobile/android/app/src/main/res/drawable-night/widget_card_2.xml | mobile/android/app/src/main/res/drawable-night/widget_card_3.xml | mobile/android/app/src/main/res/drawable-night/widget_card_4.xml | mobile/android/app/src/main/res/drawable-night/widget_card_5.xml | mobile/android/app/src/main/res/drawable-night/widget_status_elec.xml | mobile/android/app/src/main/res/drawable-night/widget_status_exam.xml | mobile/android/app/src/main/res/drawable-night/widget_status_todo.xml | mobile/android/app/src/main/res/drawable/widget_bar_0.xml | mobile/android/app/src/main/res/drawable/widget_bar_1.xml | mobile/android/app/src/main/res/drawable/widget_bar_2.xml | mobile/android/app/src/main/res/drawable/widget_bar_3.xml | mobile/android/app/src/main/res/drawable/widget_bar_4.xml | mobile/android/app/src/main/res/drawable/widget_bar_5.xml | mobile/android/app/src/main/res/drawable/widget_card_0.xml | mobile/android/app/src/main/res/drawable/widget_card_1.xml | mobile/android/app/src/main/res/drawable/widget_card_2.xml | mobile/android/app/src/main/res/drawable/widget_card_3.xml | mobile/android/app/src/main/res/drawable/widget_card_4.xml | mobile/android/app/src/main/res/drawable/widget_card_5.xml | mobile/android/app/src/main/res/drawable/widget_status_elec.xml | mobile/android/app/src/main/res/drawable/widget_status_exam.xml | mobile/android/app/src/main/res/drawable/widget_status_todo.xml | mobile/android/app/src/main/res/drawable/widget_week_today_pill.xml | mobile/android/app/src/main/res/layout/widget_campus_status.xml | mobile/android/app/src/main/res/layout/widget_today_course_row.xml | mobile/android/app/src/main/res/layout/widget_today_schedule.xml | mobile/android/app/src/main/res/layout/widget_week_cell.xml | mobile/android/app/src/main/res/layout/widget_week_day_header.xml | mobile/android/app/src/main/res/layout/widget_week_schedule.xml,有原仓入口
+widget/src/main/java/cn/edu/haust/campusassistant/widget/CampusGlanceWidget.kt,d9696b73e03aad9cce02bdb39df9dc886cf713b8,apps/web/src/android/lib/campus-widget.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CampusStatusWidgetProvider.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/TodayScheduleWidgetProvider.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/WeekScheduleWidgetProvider.java,有原仓入口
+widget/src/main/java/cn/edu/haust/campusassistant/widget/CampusWidgetState.kt,f94bdb82b081ef0f810017f03436d843389493fe,apps/web/src/android/lib/campus-widget.ts | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CampusStatusWidgetProvider.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/CampusWidgetStore.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/TodayScheduleWidgetProvider.java | mobile/android/app/src/main/java/cn/edu/haust/campusassistant/WeekScheduleWidgetProvider.java,有原仓入口
+widget/src/main/res/values/strings.xml,85076a8a287fc70491e46f1f0c18b894b895f329,mobile/android/app/src/main/res/values/strings.xml,有原仓入口
+widget/src/main/res/xml/campus_widget_info.xml,a9c94be5fea95e7ab3de2820a1be7b4bd026b3eb,,原生工程、资源或配置
+widget/src/main/res/xml/widget_status.xml,56f4e7baa1919db4679807702ab05427b2932a90,mobile/android/app/src/main/res/xml/widget_info_status.xml,有原仓入口
+widget/src/main/res/xml/widget_today.xml,f12d01d9defb3181337845b69d2735370f1e869a,mobile/android/app/src/main/res/xml/widget_info_today.xml,有原仓入口
+widget/src/main/res/xml/widget_week.xml,bf4ad3b00fb7e24456baa560ce65408095610391,mobile/android/app/src/main/res/xml/widget_info_week.xml,有原仓入口
+widget/src/test/kotlin/cn/edu/haust/campusassistant/widget/CampusWidgetStateTest.kt,d5dc021529783d87903ec6c81b038efb13cf0805,,原生实现或测试，待补来源

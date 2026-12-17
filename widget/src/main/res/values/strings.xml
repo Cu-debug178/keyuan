@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="campus_widget_desc">展示校园充电桩实时空闲概览与今日下一节课</string>
+    <string name="widget_today">今日课表</string>
+    <string name="widget_today_desc">展示今天所有课程、时间与教室，支持磨砂自适应深浅色</string>
+    <string name="widget_week">整周课表</string>
+    <string name="widget_week_desc">完整周一至周日课程网格，自动高亮今日列</string>
+    <string name="widget_status">校园状态</string>
+    <string name="widget_status_desc">聚合最近考试倒计时、学习通未完成待办与宿舍电费</string>
 </resources>

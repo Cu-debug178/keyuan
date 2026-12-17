@@ -977,8 +977,9 @@ private fun ChargeStationCard(
                         ProviderTag(row.provider)
                         Text(
                             row.name,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight(650),
                             fontSize = 15.sp,
+                            lineHeight = 22.sp,
                             color = ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1033,8 +1034,11 @@ private fun ChargeStationCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("充电中 ${row.chargingPorts}", fontSize = 11.sp, color = grey)
-                        Text(row.occupancyText, fontSize = 11.sp, color = toneColor(tone), fontWeight = FontWeight.Medium)
+                        Text("充电中 ${row.chargingPorts}", fontSize = 11.sp, lineHeight = 16.sp, color = grey)
+                        Text(
+                            row.occupancyText, fontSize = 11.sp, lineHeight = 16.sp,
+                            color = toneColor(tone), fontWeight = FontWeight(550),
+                        )
                     }
                 }
             }
@@ -2024,6 +2028,7 @@ private fun ProviderTag(provider: String) {
             ChargeCore.providerLabel(provider),
             color = fg,
             fontSize = 11.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
         )
@@ -2041,6 +2046,7 @@ private fun MetaPill(text: String) {
             text,
             color = if (dark) CCDarkColor.Slate else CCColor.Slate,
             fontSize = 11.sp,
+            lineHeight = 16.sp,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
         )
     }

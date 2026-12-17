@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.jsoup.Jsoup
 import cn.edu.haust.campusassistant.core.database.Snapshots
 import cn.edu.haust.campusassistant.core.network.CampusHttpClient
+import cn.edu.haust.campusassistant.core.network.CampusCardBalance
 import cn.edu.haust.campusassistant.core.network.CampusCardPage
 
 /**
@@ -61,12 +62,6 @@ object CardParser {
     /** `card.ts:8` 的 `URL_INDEX`。 */
     const val URL_INDEX = "https://i-haust-edu-cn-s.haust.edu.cn/main.html#/Index"
 
-    /** `card.ts:15-18` 的两条正则（校园卡余额优先，其次裸余额）。 */
-    private val BALANCE_PATTERNS = listOf(
-        Regex("校园卡[\\s\\S]{0,30}?余额[：:\\s]*([\\d]+(?:\\.[\\d]+)?)\\s*元"),
-        Regex("余额[：:\\s]*([\\d]+(?:\\.[\\d]+)?)\\s*元"),
-    )
-
     /** `card.ts:36-38` 的登录判定。 */
     fun isLoginUrl(url: String): Boolean =
         Regex("loginExt|cas(?:-haust-edu-cn-s)?\\.haust\\.edu\\.cn|vpn\\.haust\\.edu\\.cn|auth\\.htm|passport", RegexOption.IGNORE_CASE)
@@ -74,7 +69,8 @@ object CardParser {
 
     /** `card.ts:13` 的登录特征：正文或 URL 命中即视为未登录。 */
     fun isLoginHtml(url: String, text: String): Boolean =
-        isLoginUrl(url) || Regex("统一身份认证|统一认证|用户登录|忘记密码").containsMatchIn(text)
+        isLoginUrl(url) || url.contains("/cas/", ignoreCase = true) ||
+            Regex("统一身份认证|统一认证|用户登录|忘记密码").containsMatchIn(text)
 
     /**
      * 从 HTML 里抽余额。
@@ -88,7 +84,7 @@ object CardParser {
         val context = Regex("校园卡").find(text)?.let { m ->
             text.substring(m.range.first, minOf(text.length, m.range.first + 60)).replace(Regex("\\s+"), " ").trim()
         }.orEmpty()
-        val balance = BALANCE_PATTERNS.firstNotNullOfOrNull { re -> re.find(text)?.groupValues?.get(1) }
+        val balance = CampusCardBalance.extract(text)
         if (balance == null) {
             return CardFetchResult.Unavailable(
                 if (context.isBlank()) "校园卡页面未返回有效余额" else "校园卡页面未返回有效余额（$context）",

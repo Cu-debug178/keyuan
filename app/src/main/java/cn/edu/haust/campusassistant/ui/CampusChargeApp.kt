@@ -355,12 +355,6 @@ fun CampusChargeApp() {
             delay(60_000L)
         }
     }
-    LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen) {
-        if (!onboardingInitialized || onboardingOpen) return@LaunchedEffect
-        if (!isForeground || !networkAvailable) return@LaunchedEffect
-        if (!userPrefs.demoMode) runCatching { application.homeRefresh.refresh(userPrefs, force = false) }
-    }
-
     val subscriptions by reminders.subscriptions.collectAsState()
     LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen, subscriptions.isNotEmpty()) {
         if (!onboardingInitialized || onboardingOpen || !isForeground || !networkAvailable || subscriptions.isEmpty()) return@LaunchedEffect
@@ -448,17 +442,18 @@ fun CampusChargeApp() {
         }
     }
 
-    LaunchedEffect(studyState.courses.fetchedAt) {
-        if (studyState.courses.fetchedAt > 0L) {
-            CampusGlanceWidget.refreshAll(application)
-        }
+    LaunchedEffect(
+        studyState.courses.fetchedAt, studyState.exams.fetchedAt, studyState.chaoxing.fetchedAt,
+        dormState.reading?.syncedAt, userPrefs.weekAnchorWeek, userPrefs.weekAnchorMonday,
+        userPrefs.manualDoneTodos, userPrefs.ignoredChaoxingCourses,
+    ) {
+        CampusGlanceWidget.refreshAll(application)
     }
 
     LaunchedEffect(banner) {
-        if (banner.isNotEmpty()) {
-            delay(4200)
-            reminders.banner.compareAndSet(banner, "")
-        }
+        val message = banner ?: return@LaunchedEffect
+        delay(cn.edu.haust.campusassistant.BannerMessages.DISPLAY_MS)
+        reminders.dismissBanner(message)
     }
 
     val modalBlur = remember { ModalBlurController() }
@@ -537,6 +532,24 @@ fun CampusChargeApp() {
     var tabRestored by remember { mutableStateOf(false) }
     val backStack by nav.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
+
+    var wasOnline by remember { mutableStateOf(networkAvailable) }
+    LaunchedEffect(isForeground, networkAvailable, onboardingInitialized, onboardingOpen, userPrefs.demoMode) {
+        val fromOnline = networkAvailable && !wasOnline
+        wasOnline = networkAvailable
+        if (!onboardingInitialized || onboardingOpen || !isForeground || !networkAvailable || userPrefs.demoMode) {
+            return@LaunchedEffect
+        }
+        delay(if (fromOnline) 1_200L else 300L)
+        runCatching {
+            application.homeRefresh.refresh(
+                settings = userPrefs,
+                force = false,
+                fromOnline = fromOnline,
+                dashboardVisible = nav.currentDestination?.route == Routes.STUDY,
+            )
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+    }
     val dark = LocalIsDark.current
 
     fun switchTab(target: String) {
@@ -843,7 +856,7 @@ fun CampusChargeApp() {
                             if (demo == null) application.homeRefresh.refresh(userPrefs, force = true)
                             else {
                                 charging.refresh()
-                                reminders.banner.value = "当前为演示模式，登录校园账号后可同步实时数据"
+                                reminders.showBanner("当前为演示模式，登录校园账号后可同步实时数据")
                             }
                         }
                     },
@@ -912,7 +925,7 @@ fun CampusChargeApp() {
                         !application.campusCookies.hasCookieForHost("haust.edu.cn")) "正在验证校园账号登录…" else "",
                     focusRoom = mapFocusRoom,
                     onConsumeFocus = { mapFocusRoom = null },
-                    onToast = { msg -> reminders.banner.value = msg },
+                    onToast = reminders::showBanner,
                     onDismissDemoTip = { if (demo != null) scope.launch { prefs.dismissDemoTip() } },
                 )
             }
@@ -1062,7 +1075,7 @@ fun CampusChargeApp() {
                         onOpenNotificationSettings = {
                             application.chargeLive.openNotificationSettings()
                         },
-                        onToast = { msg -> reminders.banner.value = msg },
+                        onToast = reminders::showBanner,
                     )
                 }
             }
@@ -1073,7 +1086,7 @@ fun CampusChargeApp() {
                     cn.edu.haust.campusassistant.ui.screen.HekehuiResourcesScreen(
                         repository = application.hekehui,
                         onTrack = { AppEventName.parse(it)?.let(application::trackAppEvent) },
-                        onToast = { msg -> reminders.banner.value = msg },
+                        onToast = reminders::showBanner,
                     )
                 }
             }
@@ -1087,7 +1100,7 @@ fun CampusChargeApp() {
                         userLocation = userLocation,
                         locating = locating,
                         onLocate = { locate() },
-                        onToast = { msg -> reminders.banner.value = msg },
+                        onToast = reminders::showBanner,
                     )
                 }
             }
@@ -1157,14 +1170,14 @@ fun CampusChargeApp() {
             ) {
                 UpdateScreen(
                     onBack = { showUpdate = false },
-                    onToast = { msg -> reminders.banner.value = msg },
+                    onToast = reminders::showBanner,
                 )
             }
         }
 
         // 2. 全站悬浮 Toast 胶囊（替代 Material Snackbar）
         CCToastHost(
-            message = banner.takeIf { it.isNotEmpty() },
+            message = banner?.text,
             bottomClearance = if (showTabBar) 88.dp else 26.dp,
         )
     }
@@ -1177,7 +1190,7 @@ fun CampusChargeApp() {
         cn.edu.haust.campusassistant.ui.screen.ReleaseWelcome(
             version = welcomeVersion,
             close = ::closeWelcome,
-            onToast = { msg -> reminders.banner.value = msg },
+            onToast = reminders::showBanner,
         ) {
             closeWelcome()
             welcomeFeedback += 1

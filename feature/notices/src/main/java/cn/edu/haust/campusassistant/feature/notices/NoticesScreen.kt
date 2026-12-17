@@ -208,6 +208,7 @@ fun NoticesContent(
         NoticeRegistry.subscribedSources(userPrefs.subscribedColleges)
     }
     val subscribedIds = remember(userPrefs.subscribedColleges) { userPrefs.subscribedColleges.toSet() }
+    val activeFilter = if (NoticeRegistry.getById(filter) != null && filter !in subscribedIds) "all" else filter
 
     // N-08：取消订阅的学院不再展示
     val visibleItems = remember(state.items, subscribedIds) {
@@ -219,13 +220,13 @@ fun NoticesContent(
     val unreadCount = remember(visibleItems, userPrefs.readNoticeKeys) {
         visibleItems.count { it.key !in userPrefs.readNoticeKeys }
     }
-    val filtered = remember(visibleItems, filter, search, userPrefs.readNoticeKeys) {
+    val filtered = remember(visibleItems, activeFilter, search, userPrefs.readNoticeKeys) {
         val q = search.trim()
         visibleItems.filter { item ->
-            val matchCat = when (filter) {
+            val matchCat = when (activeFilter) {
                 "all" -> true
                 "unread" -> item.key !in userPrefs.readNoticeKeys
-                else -> item.source == filter
+                else -> item.source == activeFilter
             }
             val matchQ = q.isEmpty() ||
                 item.title.contains(q, ignoreCase = true) ||
@@ -237,7 +238,7 @@ fun NoticesContent(
 
     // N-13：日期分组（今天 / 近 7 天 / 更早）
     val grouped = remember(filtered) { groupNoticesByDate(filtered, LocalDate.now()) }
-    val hasFilter = search.isNotBlank() || filter != "all"
+    val hasFilter = search.isNotBlank() || activeFilter != "all"
 
     Column(modifier = Modifier.fillMaxSize()) {
         // 页头全宽出血（`.ag-header { margin: 0 -16px }`），内部自带 16dp 横向内边距。
@@ -401,7 +402,7 @@ fun NoticesContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             channels.forEach { (id, label, isCollege) ->
-                val selected = filter == id
+                val selected = activeFilter == id
                 val bg by animateColorAsState(
                     targetValue = if (selected) CCThemeColor.irisTint else Color.Transparent,
                     animationSpec = tween(CCMotion.duration(160, reduced)),
@@ -508,7 +509,7 @@ fun NoticesContent(
                                 modifier = Modifier.padding(20.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                val college = NoticeRegistry.getById(filter)
+                                val college = NoticeRegistry.getById(activeFilter)
                                 Text(
                                     if (college != null) "正在同步${college.shortName}通知…" else "正在同步校园通知…",
                                     color = ink,
@@ -527,7 +528,7 @@ fun NoticesContent(
                             ) {
                                 Text(
                                     text = when {
-                                        filter == "unread" && search.isBlank() -> "没有未读通知"
+                                        activeFilter == "unread" && search.isBlank() -> "没有未读通知"
                                         state.items.isEmpty() -> "没有取到通知"
                                         hasFilter -> "没有匹配的通知"
                                         else -> "当前筛选下没有通知"

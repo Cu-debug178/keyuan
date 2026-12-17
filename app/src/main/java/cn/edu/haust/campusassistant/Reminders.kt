@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.sync.Mutex
@@ -25,7 +26,10 @@ import cn.edu.haust.campusassistant.core.model.Station
  * 旧页面通过本门面继续工作，不产生第二套收藏状态。等旧页面全部替换后可以删除。
  */
 class Reminders(private val app: Campus) {
-    val banner = MutableStateFlow("")
+    private val banners = BannerMessages()
+    internal val banner = banners.current
+    internal fun showBanner(text: String) = banners.show(text)
+    internal fun dismissBanner(message: BannerMessages.Message) = banners.dismiss(message)
 
     val favorites: StateFlow<Set<String>> = app.chargeStore.state
         .map { it.favorites ?: emptySet() }
@@ -74,7 +78,7 @@ class Reminders(private val app: Campus) {
                 port == null -> app.chargeStore.toggleFavorite(row)
                 else -> app.chargeStore.togglePortNotify(row, site.id, port.connectorId)
             }
-            banner.value = error ?: "已同步"
+            showBanner(error ?: "已同步")
         }
     }
 
@@ -88,7 +92,7 @@ class Reminders(private val app: Campus) {
                     app.chargeStore.removeNotifyKey(key)
                 }
             }.exceptionOrNull()
-            banner.value = error?.message ?: "已同步"
+            showBanner(error?.message ?: "已同步")
             app.chargeStore.syncActions()
         }
     }
@@ -106,9 +110,9 @@ class Reminders(private val app: Campus) {
             // 前台：用应用内横幅替代系统通知（避免打断用户）。
             // 一次只能展示一条横幅，所以只确认真正展示的那条；横幅占用中不确认任何事件，
             // 其余事件留在服务端待下一轮，绝不整批 ACK 把没展示的吞掉（#09 / F3）。
-            val ids = ChargeNotifyPoller.foregroundBannerAck(events, banner.value.isNotEmpty())
-            if (ids.isNotEmpty()) banner.value = events.first().safeBody
-            return ids
+            val ids = ChargeNotifyPoller.foregroundBannerAck(events, bannerBusy = false)
+            if (ids.isEmpty()) return ids
+            return if (banners.showIfVacant(events.first().safeBody)) ids else emptyList()
         }
         if (!app.chargeNotificationsEnabled()) return emptyList()
         val delivered = ArrayList<Long>()
@@ -118,6 +122,27 @@ class Reminders(private val app: Campus) {
             }
         }
         return delivered
+    }
+}
+
+internal class BannerMessages {
+    class Message(val text: String)
+
+    private val pending = MutableStateFlow<Message?>(null)
+    val current = pending.asStateFlow()
+
+    fun show(text: String) {
+        pending.value = text.takeIf(String::isNotEmpty)?.let(::Message)
+    }
+
+    fun showIfVacant(text: String): Boolean = pending.compareAndSet(null, Message(text))
+
+    fun dismiss(message: Message) {
+        pending.compareAndSet(message, null)
+    }
+
+    companion object {
+        const val DISPLAY_MS = 2_400L
     }
 }
 

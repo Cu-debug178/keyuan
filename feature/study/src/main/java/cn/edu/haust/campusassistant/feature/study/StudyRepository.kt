@@ -167,11 +167,9 @@ class StudyRepository(
             val previous = _state.value
             val courseRequest = requestEamsTableWithSessionRetry(isCourse = true)
             val coursePage = courseRequest.response
-            if (coursePage?.let { eamsLogin(it) || EamsParser.parseCourseTableHtml(it.body).loginRequired } == true) {
-                val (needsAuth, errMsg) = classifyEamsAuthOutcome(courseRequest.session)
-                _state.update { it.copy(eamsAuthRequired = needsAuth, eamsError = errMsg) }
-                if (needsAuth) return@withContext
-            }
+            val courseAuth = if (
+                coursePage?.let { eamsLogin(it) || EamsParser.parseCourseTableHtml(it.body).loginRequired } == true
+            ) classifyEamsAuthOutcome(courseRequest.session) else null
             val parsedCourse = coursePage?.takeIf(::usableEamsTable)?.body?.let(EamsParser::parseCourseTableHtml)
                 ?.takeUnless { it.loginRequired }
             val now = System.currentTimeMillis()
@@ -216,23 +214,29 @@ class StudyRepository(
             val examLoginPage = examPage?.let {
                 eamsLogin(it) || EamsParser.parseExamTableHtml(it.body).loginRequired
             } == true
-            val examNeedsLogin = examLoginPage && parsedCourse?.recognized != true &&
-                classifyEamsAuthOutcome(examRequest.session).first
-            val examData = if (parsedExams?.recognized == true && !examNeedsLogin) {
+            val examAuth = if (examLoginPage) classifyEamsAuthOutcome(examRequest.session) else null
+            val examData = if (parsedExams?.recognized == true) {
                 ExamTableData(parsedExams.term.ifBlank { courseData.term }, parsedExams.exams, now)
                     .also { snapshots.save(KEY_EXAMS, encodeExams(it)) }
             } else previous.exams
 
+            val hasFreshCourse = parsedCourse?.recognized == true
+            val hasFreshExam = parsedExams?.recognized == true
             _state.update {
+                val needsAuth = needsEamsLogin(
+                    hasFreshCourse || hasFreshExam, courseAuth?.first, examAuth?.first, it.eamsAuthRequired,
+                )
                 it.copy(
                     courses = courseData, exams = examData,
                     eamsError = when {
-                        parsedCourse?.recognized != true -> "未能识别教务课表，已保留上次缓存"
-                        parsedExams?.recognized != true && !examNeedsLogin -> "考试安排暂未更新，已保留上次缓存"
+                        needsAuth -> "教务登录已失效，请重新登录"
+                        !hasFreshCourse && !hasFreshExam -> courseAuth?.second ?: examAuth?.second
+                            ?: "未能识别教务课表，已保留上次缓存"
+                        !hasFreshCourse -> "未能识别教务课表，已保留上次缓存"
+                        !hasFreshExam -> "考试安排暂未更新，已保留上次缓存"
                         else -> null
                     },
-                    eamsAuthRequired = examNeedsLogin ||
-                        (parsedCourse?.recognized != true && parsedExams?.recognized != true && it.eamsAuthRequired),
+                    eamsAuthRequired = needsAuth,
                 )
             }
         } finally {
@@ -1241,9 +1245,9 @@ class StudyRepository(
     private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
 
     companion object {
-        private const val KEY_COURSES = "school:courses"
-        private const val KEY_EXAMS = "school:exams"
-        private const val KEY_CHAOXING = "chaoxing:dashboard"
+        const val KEY_COURSES = "school:courses"
+        const val KEY_EXAMS = "school:exams"
+        const val KEY_CHAOXING = "chaoxing:dashboard"
         private const val KEY_CLASSROOM_META = "classroom:meta"
         private const val CLASSROOM_TOKEN_MS = 6 * 60 * 60_000L
         private const val CLASSROOM_META_MS = 12 * 60 * 60_000L
@@ -1308,7 +1312,7 @@ class StudyRepository(
             )
         }.toString()
 
-        private fun decodeCourses(raw: String): CourseTableData = runCatching {
+        fun decodeCourses(raw: String): CourseTableData? = runCatching {
             val o = Json.parseToJsonElement(raw).jsonObject
             val list = (o["courses"] as? JsonArray).orEmpty().map { el ->
                 val c = el.jsonObject
@@ -1351,7 +1355,7 @@ class StudyRepository(
                 fetchedAt = o["fetchedAt"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L,
                 studentName = o["studentName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
             )
-        }.getOrDefault(CourseTableData())
+        }.getOrNull()
 
         private fun encodeExams(data: ExamTableData): String = buildJsonObject {
             put("term", data.term)
@@ -1379,7 +1383,7 @@ class StudyRepository(
             )
         }.toString()
 
-        private fun decodeExams(raw: String): ExamTableData = runCatching {
+        fun decodeExams(raw: String): ExamTableData = runCatching {
             val o = Json.parseToJsonElement(raw).jsonObject
             ExamTableData(
                 term = o["term"]?.jsonPrimitive?.contentOrNull.orEmpty(),
@@ -1457,7 +1461,7 @@ class StudyRepository(
             )
         }.toString()
 
-        private fun decodeChaoxing(raw: String): ChaoxingDashboardData = runCatching {
+        fun decodeChaoxing(raw: String): ChaoxingDashboardData = runCatching {
             val o = Json.parseToJsonElement(raw).jsonObject
             ChaoxingDashboardData(
                 loggedIn = o["loggedIn"]?.jsonPrimitive?.contentOrNull == "true",
@@ -1591,6 +1595,16 @@ class StudyRepository(
         internal fun usableEamsTable(response: CampusHttpResponse): Boolean =
             response.status in 200..299 &&
                 !EamsParser.requiresSchoolLogin(response.status, response.finalUrl, response.body)
+
+        internal fun needsEamsLogin(
+            hasFreshData: Boolean,
+            courseNeedsAuth: Boolean?,
+            examNeedsAuth: Boolean?,
+            previous: Boolean,
+        ): Boolean = !hasFreshData && when {
+            courseNeedsAuth == null && examNeedsAuth == null -> previous
+            else -> courseNeedsAuth == true || examNeedsAuth == true
+        }
 
         internal fun classifyEamsAuthOutcome(verify: SchoolVerifyResult?): Pair<Boolean, String> = when {
             verify?.verified == true -> false to "课表暂未更新，已保留上次缓存"

@@ -7,11 +7,13 @@ import android.graphics.drawable.Icon
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import kotlinx.serialization.json.*
 import cn.edu.haust.campusassistant.core.capability.CourseAudio
 import cn.edu.haust.campusassistant.core.capability.LiveNotification
+import cn.edu.haust.campusassistant.core.capability.XiaomiFocusIsland
 import cn.edu.haust.campusassistant.core.datastore.PushPrefs
 import cn.edu.haust.campusassistant.feature.study.CourseTimeline
 import cn.edu.haust.campusassistant.feature.study.LiveCourseSessionItem
@@ -206,9 +208,7 @@ internal object CoursePushRuntime {
                 val current = active(context, now) ?: return
                 if (current.preview || !PushRuntime.dndAccessGranted(context)) return
                 val store = prefs(context)
-                val automatic = sessions(context).any { CourseTimeline.quiet(it, current.config, now) } && current.config.autoDnd
-                val isManual = store.getLong("manual_dnd", 0L) > now
-                val currentlyEnabled = if (isManual) store.getBoolean("manual_dnd_enabled", false) else automatic
+                val currentlyEnabled = courseDndEnabled(context, current.config, now)
                 store.edit().putLong("manual_dnd", current.item.endAt)
                     .putBoolean("manual_dnd_enabled", !currentlyEnabled).apply()
                 refresh(context)
@@ -229,39 +229,73 @@ internal object CoursePushRuntime {
         }
     }
 
+    private fun courseDndEnabled(context: Context, settings: PushPrefs, now: Long): Boolean {
+        val store = prefs(context)
+        return if (store.getLong("manual_dnd", 0L) > now) {
+            store.getBoolean("manual_dnd_enabled", false)
+        } else {
+            settings.autoDnd && sessions(context).any { CourseTimeline.quiet(it, settings, now) }
+        }
+    }
+
     fun notification(context: Context, current: Active, now: Long): Notification {
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "课程实时活动", NotificationManager.IMPORTANCE_LOW))
         val mins = current.phase.minutesLeft(now)
         val status = when (current.phase.stage) {
-            CourseTimeline.Stage.BEFORE_CLASS -> "还有 $mins 分钟上课"
+            CourseTimeline.Stage.BEFORE_CLASS -> if (mins == 0) "准备上课" else "还有 $mins 分钟上课"
             CourseTimeline.Stage.IN_CLASS -> "上课中 · 还有 $mins 分钟下课"
-            CourseTimeline.Stage.BREAK -> "课间 · 还有 $mins 分钟继续上课"
+            CourseTimeline.Stage.BREAK -> "课间休息 · 还有 $mins 分钟上课"
         }
-        val chip = when (current.config.liveChipMode) {
-            PushPrefs.CHIP_ROOM -> current.item.room.ifBlank { "$mins 分钟" }
-            PushPrefs.CHIP_COURSE -> current.item.name
-            else -> "$mins 分钟"
+        val countdown = "${mins}分钟"
+        val chip = if (current.phase.stage != CourseTimeline.Stage.BEFORE_CLASS) countdown else {
+            when (current.config.liveChipMode) {
+                PushPrefs.CHIP_ROOM -> current.item.room.trim().take(5).ifBlank { countdown }
+                PushPrefs.CHIP_COURSE -> current.item.name.trim().take(5)
+                else -> if (mins == 0) "准备上课" else countdown
+            }
         }
         val click = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
             .putExtra(PushRuntime.EXTRA_ROUTE, PushSchedule.ROUTE_SCHEDULE)
         val icon = Icon.createWithResource(context, R.drawable.ic_stat_kexiaomiao)
+        val launcherIcon = Icon.createWithResource(context, R.mipmap.ic_launcher)
+        val subtitle = listOf(status, current.item.timeText).filter(String::isNotBlank).joinToString(" · ")
+        val room = current.item.room
+        val expanded = if (room.isBlank()) subtitle else "$subtitle\n教室：$room"
+        val summary = if (room.isBlank()) status else "$status · $room"
+        val muteIntent = pending(context, MUTE)
         val builder = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_kexiaomiao)
-            .setLargeIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
-            .setContentTitle(current.item.name).setContentText(status + " · " + current.item.room)
-            .setColor(0xFF5560F5.toInt()).setShowWhen(false)
+            .setLargeIcon(launcherIcon)
+            .setContentTitle(current.item.name).setContentText(subtitle)
+            .setColor(0xFF5560F5.toInt()).setShowWhen(false).setUsesChronometer(false)
+            .setDeleteIntent(muteIntent)
             .setOngoing(true).setOnlyAlertOnce(true).setCategory(Notification.CATEGORY_PROGRESS)
             .setContentIntent(PendingIntent.getActivity(context, NOTIFICATION_ID, click, defaultFlags))
         if (current.config.showLiveActions || current.preview) {
-            if (!current.preview && PushRuntime.dndAccessGranted(context)) builder.addAction(
-                Notification.Action.Builder(icon, "切换勿扰", pending(context, TOGGLE_DND)).build())
-            builder.addAction(Notification.Action.Builder(icon, if (current.preview) "关闭预览" else "关闭本节", pending(context, MUTE)).build())
+            val muteLabel = if (current.preview) "关闭预览" else "取消本次提醒"
+            builder.addAction(Notification.Action.Builder(icon, muteLabel, muteIntent).build())
+            if (!current.preview) {
+                val action = if (PushRuntime.dndAccessGranted(context)) {
+                    val label = if (courseDndEnabled(context, current.config, now)) "关闭勿扰" else "开启勿扰"
+                    Notification.Action.Builder(icon, label, pending(context, TOGGLE_DND))
+                } else {
+                    val settings = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    val grant = PendingIntent.getActivity(context, NOTIFICATION_ID + 12, settings, defaultFlags)
+                    Notification.Action.Builder(icon, "授权勿扰", grant)
+                }
+                builder.addAction(action.build())
+            }
         }
         val caps = (context.applicationContext as Campus).capabilities
-        val progress = if (current.phase.stage == CourseTimeline.Stage.BEFORE_CLASS) null else current.phase.progress(now)
-        LiveNotification.applyStyle(builder, caps, progress, status + "\n" + current.item.timeText + " · " + current.item.room,
-            chip, Icon.createWithResource(context, R.drawable.ic_live_dot))
+        val progress = current.phase.progress(now)
+        LiveNotification.applyStyle(builder, caps, progress, expanded, chip,
+            Icon.createWithResource(context, R.drawable.ic_live_dot))
+        XiaomiFocusIsland.attach(
+            builder, launcherIcon, "kexiaomiao_course", current.item.name, summary,
+            chip, progress, "#5560F5",
+        )
         return builder.build()
     }
 }

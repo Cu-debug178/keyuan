@@ -27,14 +27,18 @@ class CampusLoginMemory(private val vault: Vault) {
             put("password", credential.password)
         }.toString() else null)
         vault.write(realm.retryKey, null)
+        if (realm == CampusAccount.SCHOOL) vault.write(SCHOOL_LOCK_UNTIL, null)
     }
 
+    private suspend fun schoolRecoveryBlocked(realm: CampusAccount, now: Long): Boolean =
+        realm == CampusAccount.SCHOOL && isSchoolLockActive(vault.read(SCHOOL_LOCK_UNTIL), now)
+
     suspend fun canRecover(realm: CampusAccount, now: Long = System.currentTimeMillis()): Boolean =
-        mayRecover(vault.read(realm.retryKey), now) && load(realm) != null
+        !schoolRecoveryBlocked(realm, now) && mayRecover(vault.read(realm.retryKey), now) && load(realm) != null
 
     suspend fun reserveRecovery(realm: CampusAccount, now: Long = System.currentTimeMillis()): Credentials? = mutex.withLock {
         val marker = vault.read(realm.retryKey)
-        if (!mayRecover(marker, now)) return@withLock null
+        if (schoolRecoveryBlocked(realm, now) || !mayRecover(marker, now)) return@withLock null
         val creds = load(realm) ?: return@withLock null
         vault.write(realm.retryKey, now.toString())
         creds
@@ -42,6 +46,11 @@ class CampusLoginMemory(private val vault: Vault) {
 
     companion object {
         const val AUTO_LOGIN_COOLDOWN_MS = 60_000L
+        const val SCHOOL_LOCK_UNTIL = "school_cas_lock_until"
+        const val SCHOOL_LOCK_MS = 5 * 60_000L
+
+        fun isSchoolLockActive(raw: String?, now: Long): Boolean =
+            raw?.toLongOrNull()?.let { now < it } == true
 
         fun mayRecover(marker: String?, now: Long): Boolean {
             if (marker == "blocked") return false
@@ -57,9 +66,16 @@ class CampusLoginMemory(private val vault: Vault) {
         }
     }
 
-    suspend fun blockRecovery(realm: CampusAccount) = mutex.withLock { vault.write(realm.retryKey, "blocked") }
+    suspend fun blockRecovery(realm: CampusAccount) = mutex.withLock {
+        if (realm == CampusAccount.SCHOOL) {
+            vault.write(SCHOOL_LOCK_UNTIL, (System.currentTimeMillis() + SCHOOL_LOCK_MS).toString())
+        } else {
+            vault.write(realm.retryKey, "blocked")
+        }
+    }
     suspend fun erase(realm: CampusAccount) = mutex.withLock {
         vault.write(realm.nameKey, null)
         vault.write(realm.retryKey, null)
+        if (realm == CampusAccount.SCHOOL) vault.write(SCHOOL_LOCK_UNTIL, null)
     }
 }

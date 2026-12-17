@@ -83,7 +83,12 @@ internal class HomeRefresh(private val app: Campus) {
         restored.set(true)
     }
 
-    suspend fun refresh(settings: UserPreferences, force: Boolean) {
+    suspend fun refresh(
+        settings: UserPreferences,
+        force: Boolean,
+        fromOnline: Boolean = false,
+        dashboardVisible: Boolean = false,
+    ) {
         run.run(if (force) "manual" else "automatic") {
             withContext(Dispatchers.IO) {
                 restoreSources()
@@ -106,9 +111,14 @@ internal class HomeRefresh(private val app: Campus) {
                         launch { app.study.refreshEams(bypassCooldown = force) }
                     }
                     if (school && (force || state.stale(state.cardAt, now))) launch { app.card.refresh() }
-                    if (force || state.stale(state.dormAt, now)) launch { app.dormPower.refresh() }
-                    if (school && (force || state.stale(state.airconAt, now))) launch { app.aircon.refresh() }
-                    if (!settings.demoMode) launch { app.study.refreshChaoxingIfStale(force = force) }
+                    if (force || fromOnline || state.stale(state.dormAt, now)) launch { app.dormPower.refresh() }
+                    if (school && (force || fromOnline || state.stale(state.airconAt, now))) launch { app.aircon.refresh() }
+                    val dash = app.study.state.value.chaoxing
+                    val needsDashboard = dashboardVisible || dash.error != null ||
+                        dash.recovery?.state == "retryable" || (fromOnline && dash.authRequired)
+                    if (!settings.demoMode && (force || needsDashboard)) {
+                        launch { app.study.refreshChaoxingIfStale(force = force || fromOnline) }
+                    }
                 }
                 if (!settings.demoMode && school && app.dormPower.state.value.room == null &&
                     dormPrewarmed.compareAndSet(false, true)

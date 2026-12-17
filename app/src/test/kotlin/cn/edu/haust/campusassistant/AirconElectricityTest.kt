@@ -67,6 +67,7 @@ class AirconElectricityTest {
         var clockMs = 1_700_000_000_000L
         var calls = 0
         var nextStatus = 200
+        var failureMessage = "bad credentials"
         var nextJwt = fakeJwt(clockMs / 1000L + 30L * 86400L)
 
         val auth = CasTokenAuth(
@@ -79,7 +80,7 @@ class AirconElectricityTest {
                     return if (nextStatus == 200) {
                         200 to """{"code":0,"data":{"idToken":"$nextJwt"}}"""
                     } else {
-                        nextStatus to """{"code":401,"message":"bad credentials"}"""
+                        nextStatus to """{"code":401,"message":"$failureMessage"}"""
                     }
                 }
             },
@@ -128,6 +129,22 @@ class AirconElectricityTest {
         val forcedRetry = auth.fetchIdToken()
         assertTrue(forcedRetry is CasTokenResult.Error)
         assertEquals(6, calls)
+
+        // A credential rejection protects all school CAS entry points even after manual refresh.
+        failureMessage = "密码错误"
+        auth.clearFailCooldown()
+        assertTrue(auth.fetchIdToken() is CasTokenResult.Error)
+        val lockUntil = vault.read(CampusLoginMemory.SCHOOL_LOCK_UNTIL)
+        assertEquals((clockMs + CampusLoginMemory.SCHOOL_LOCK_MS).toString(), lockUntil)
+        assertEquals(7, calls)
+        auth.clearFailCooldown()
+        clockMs += 299_999L
+        assertTrue(auth.fetchIdToken() is CasTokenResult.Error)
+        assertEquals(7, calls)
+        clockMs += 1L
+        nextStatus = 200
+        assertTrue(auth.fetchIdToken() is CasTokenResult.Success)
+        assertEquals(8, calls)
     }
 
     @Test

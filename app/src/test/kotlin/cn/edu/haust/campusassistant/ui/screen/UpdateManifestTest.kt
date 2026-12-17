@@ -28,6 +28,38 @@ class UpdateManifestTest {
         assertEquals("0.3.5", parseManifest(raw035, false, "0.3.5", 40)?.best?.versionName)
     }
 
+    @Test fun changelogHonorsInstalledAndTargetBuildsOfTheSameVersion() {
+        val raw = """
+            {"stable":{"versionName":"1.1.0","versionCode":13,"apkUrl":"https://example.test/a.apk"},
+             "changelog":[
+               {"versionName":"1.1.0","versionCode":14,"notes":"future"},
+               {"versionName":"1.1.0","versionCode":13,"notes":" target "},
+               {"versionName":"1.1.0","versionCode":12,"notes":" previous "},
+               {"versionName":"1.1.0","versionCode":11,"notes":"installed"}
+             ]}
+        """.trimIndent()
+        assertEquals("【v1.1.0】\ntarget\n【v1.1.0】\nprevious",
+            parseManifest(raw, false, "1.1.0", 11)?.best?.notes)
+        assertEquals(" target ", parseManifest(raw, false, "1.1.0", 12)?.best?.notes)
+    }
+
+    @Test fun changelogHistoryFiltersBetaAndDeduplicatesByVersionAndBuild() {
+        val raw = """{"changelog":[
+            {"versionName":"1.1.0","versionCode":5,"notes":"first"},
+            {"versionName":"1.1.0","versionCode":5,"notes":"duplicate"},
+            {"versionName":"1.0.0","versionCode":6,"notes":"higher build"},
+            {"versionName":"1.2.0-beta.1","versionCode":7,"channel":"stable","notes":"prerelease"}
+        ]}"""
+        assertEquals(
+            listOf("higher build", "first"),
+            parseManifest(raw, false)?.changelog?.map { it.notes },
+        )
+        assertEquals(
+            listOf("prerelease", "higher build", "first"),
+            parseManifest(raw, true)?.changelog?.map { it.notes },
+        )
+    }
+
     @Test fun apkHashMatchesKnownSha256AndChangesOnTampering() {
         val apk = java.io.File.createTempFile("campus-update-test-", ".apk")
         try {

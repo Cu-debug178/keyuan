@@ -307,7 +307,7 @@ private fun PowerCard(
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         PowerSegButton(
-                            label = "空调",
+                            label = "空调电",
                             icon = CCIcons.Air,
                             active = !isDorm,
                             dark = dark,
@@ -318,7 +318,7 @@ private fun PowerCard(
                             },
                         )
                         PowerSegButton(
-                            label = "宿舍",
+                            label = "照明电",
                             icon = CCIcons.Bolt,
                             active = isDorm,
                             dark = dark,
@@ -421,6 +421,11 @@ private fun PowerCard(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            Text(
+                                text = if (isDorm) "照明/插座电表" else "空调专用电表",
+                                color = grey,
+                                fontSize = 12.5.sp,
+                            )
                             reading.balanceYuan?.let { balance ->
                                 Text(
                                     text = "余额 ¥${formatKwh(balance)}",
@@ -431,7 +436,7 @@ private fun PowerCard(
                             }
                             reading.usedKwh?.let { used ->
                                 Text(
-                                    text = "累计已用 ${formatKwh(used)} 度",
+                                    text = "已用 ${formatKwh(used)} 度",
                                     color = grey,
                                     fontSize = 12.5.sp,
                                     style = TextStyle(fontFeatureSettings = "tnum"),
@@ -466,7 +471,8 @@ private fun PowerCard(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "刷新重试，或点此检查宿舍绑定",
+                                text = if (isDorm) "照明/插座电表 · 刷新重试或点此检查绑定"
+                                else "刷新重试，或点此检查宿舍绑定",
                                 color = grey,
                                 fontSize = 12.5.sp,
                             )
@@ -484,8 +490,8 @@ private fun PowerCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = if (isDorm) "绑定宿舍（乾园/西苑/嘉园/菁园），查看照明电费"
-                            else "绑定宿舍，随时查看剩余空调电量",
+                            text = if (isDorm) "绑定宿舍照明/插座电表（乾园/西苑/嘉园/菁园）"
+                            else "绑定空调专用电表（与照明电分开计费）",
                             color = ink,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,

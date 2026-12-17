@@ -10,6 +10,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.jsoup.Jsoup
 import cn.edu.haust.campusassistant.core.database.Snapshots
 import cn.edu.haust.campusassistant.core.datastore.Vault
 import cn.edu.haust.campusassistant.core.network.CampusHttpClient
@@ -38,7 +39,7 @@ data class DormPowerState(
     val error: String? = null,
 )
 
-private fun JsonObject.str(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
+private fun JsonObject.str(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
 private fun JsonObject.array(key: String) = (get(key) as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
 
 internal class PowerLoginRequired : Exception("请先登录统一支付平台，再查询宿舍电费")
@@ -52,6 +53,9 @@ internal object DormPowerFormat {
 
     fun validId(id: String) = id != "-1" && roomId.matches(id)
 
+    fun validRoom(room: PowerRoom): Boolean =
+        listOf(room.area, room.building, room.room).all { validId(it.id) && it.name.isNotBlank() && it.name.length <= 120 }
+
     fun decode(body: String): JsonElement {
         val root = Json.parseToJsonElement(body)
         val value = (root as? JsonObject)?.get("d") ?: root
@@ -63,10 +67,12 @@ internal object DormPowerFormat {
     fun options(body: String): List<RoomOption> {
         val response = decode(body).jsonObject
         if (response.str("RetCode") == "N" || response.str("code") == "2000") throw PowerLoginRequired()
-        check(response["IsSuccess"]?.jsonPrimitive?.booleanOrNull == true) { "宿舍选项读取失败，请重试" }
+        check(response["IsSuccess"] == JsonPrimitive(true) && response["Content"] is JsonArray) {
+            response.str("RetMsg").ifBlank { "宿舍选项读取失败，请重试" }
+        }
         return response.array("Content").mapNotNull {
             val id = it.str("value").ifBlank { it.str("id") }
-            val name = it.str("label").ifBlank { it.str("name") }.trim()
+            val name = it.str("label").ifBlank { it.str("name") }
             if (validId(id) && name.isNotBlank() && name != "请选择") RoomOption(id, name) else null
         }.distinctBy { it.id }
     }
@@ -74,12 +80,20 @@ internal object DormPowerFormat {
     fun reading(body: String, room: PowerRoom, now: Long): DormPowerReading {
         val response = decode(body).jsonObject
         if (response.str("RetCode") == "N" || response.str("code") == "2000") throw PowerLoginRequired()
-        check(response.str("RetCode") == "T") { "宿舍电费查询失败，请重试" }
+        check(response.str("RetCode") == "T") {
+            response.str("RetMsg").ifBlank { "宿舍电费查询失败，请重试" }
+        }
         val content = response["Content"] as? JsonObject
-        check(content != null && content["Succ"]?.jsonPrimitive?.booleanOrNull != false) { "暂未查询到该房间的电量" }
-        val fields = content["CzThirdInfo"] as? JsonObject ?: error("电控系统未返回电量读数")
-        return DormPowerReading(kwh(fields.str("DepName")) ?: error("电控系统未返回有效的剩余电量"),
-            kwh(fields.str("State")), fields.str("Czxm").ifBlank { room.label }, now)
+        check(content != null && content["Succ"] != JsonPrimitive(false)) {
+            val message = content?.str("Info").orEmpty().ifBlank { content?.str("PayInfo").orEmpty() }
+                .ifBlank { response.str("RetMsg") }
+            Jsoup.parseBodyFragment(message).text().ifBlank { "暂未查询到该房间的电费读数" }
+        }
+        val fields = content["CzThirdInfo"] as? JsonObject
+            ?: error("电控系统未返回有效的剩余电量读数")
+        val remaining = kwh(fields.str("DepName")) ?: error("电控系统未返回有效的剩余电量读数")
+        val title = fields.str("Czxm").ifBlank { listOf(room.area, room.building, room.room).joinToString("/") { it.name } }
+        return DormPowerReading(remaining, kwh(fields.str("State")), title, now)
     }
 }
 
@@ -231,7 +245,7 @@ class DormPowerRepository(
     suspend fun prewarmAreas() = runCatching { list("area", force = false) }
 
     suspend fun bind(room: PowerRoom) = withContext(Dispatchers.IO) {
-        require(listOf(room.area, room.building, room.room).all { DormPowerFormat.validId(it.id) && it.name.isNotBlank() })
+        require(DormPowerFormat.validRoom(room))
         vault.write(DORM_BINDING_KEY, buildJsonObject {
             for ((key, option) in listOf("area" to room.area, "building" to room.building, "room" to room.room)) {
                 putJsonObject(key) { put("id", option.id); put("name", option.name) }
@@ -386,6 +400,6 @@ class DormPowerRepository(
             val saved = obj.getValue(key).jsonObject
             return RoomOption(saved.str("id"), saved.str("name"))
         }
-        PowerRoom(option("area"), option("building"), option("room"))
+        PowerRoom(option("area"), option("building"), option("room")).takeIf(DormPowerFormat::validRoom)
     }.getOrNull()
 }

@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 import cn.edu.haust.campusassistant.core.database.openSnapshots
 import cn.edu.haust.campusassistant.core.datastore.AppPrefs
 import cn.edu.haust.campusassistant.core.design.token.CCColor
+import cn.edu.haust.campusassistant.feature.study.StudyRepository
 
 /**
  * Jetpack Glance 1.1 桌面小组件（API 26–37 通用，不含任何 Build.VERSION 判断）：
@@ -50,7 +51,7 @@ class CampusGlanceWidget : GlanceAppWidget() {
             val prefs = AppPrefs(context).preferences.first()
             CampusWidgetStateBuilder.build(
                 stationsJson = db.load("stations"),
-                coursesJson = db.load("school:courses"),
+                coursesJson = db.load(StudyRepository.KEY_COURSES),
                 anchorWeek = prefs.weekAnchorWeek,
                 anchorMondayIso = prefs.weekAnchorMonday,
             )
@@ -166,6 +167,7 @@ class CampusGlanceWidget : GlanceAppWidget() {
                 val ids = manager.getGlanceIds(CampusGlanceWidget::class.java)
                 val widget = CampusGlanceWidget()
                 ids.forEach { widget.update(context, it) }
+                AcademicWidgets.refreshAll(context)
             }
         }
     }

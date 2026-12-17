@@ -328,6 +328,20 @@ class NoticeBatchTest {
     }
 
     @Test
+    fun `card parser accepts i HaUST currency variants`() {
+        val cases = mapOf(
+            "一卡通 账户余额：￥86.40" to "86.40",
+            "校园卡 当前账户 ¥ 0.00" to "0.00",
+            "余额：￥12.30 元" to "12.30",
+        )
+        for ((label, expected) in cases) {
+            val result = CardParser.parse("<body>$label</body>", CardParser.URL_INDEX)
+            assertEquals(expected, (result as CardFetchResult.Success).info.balance)
+        }
+        assertTrue(CardParser.parse("<body>一卡通余额：—元</body>", CardParser.URL_INDEX) is CardFetchResult.Unavailable)
+    }
+
+    @Test
     fun `card text helpers`() {
         assertEquals("暂无数据", cardBalanceText(null))
         assertEquals("¥86.40", cardBalanceText(CardInfo(balance = "86.40", fetchedAt = 0L)))

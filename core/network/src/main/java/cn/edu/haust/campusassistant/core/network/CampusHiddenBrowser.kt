@@ -59,6 +59,19 @@ sealed interface CampusCardPage {
     data object Unavailable : CampusCardPage
 }
 
+object CampusCardBalance {
+    private val patterns = listOf(
+        """(?:校园卡|一卡通)[\s\S]{0,36}?余额[：:\s¥￥]*(\d+(?:\.\d+)?)\s*元?""",
+        """余额[：:\s¥￥]*(\d+(?:\.\d+)?)\s*元""",
+        """(?:校园卡|一卡通)[\s\S]{0,24}?[¥￥]\s*(\d+(?:\.\d+)?)""",
+    )
+    private val regexes = patterns.map(::Regex)
+    internal val scriptPatterns = patterns.joinToString(" ||\n") { "text.match(/$it/)" }
+
+    fun extract(text: String): String? =
+        regexes.firstNotNullOfOrNull { it.find(text)?.groupValues?.get(1) }
+}
+
 enum class CampusRelogin { SUCCESS, CHALLENGE, CREDENTIALS_REJECTED, UNAVAILABLE }
 
 /** Visible login supplies the same official page and form recognition used in the background. */
@@ -527,11 +540,10 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         private const val OUTER_HTML = "document.documentElement?.outerHTML || ''"
         private val SEMESTER = Regex("(?:^|;\\s*)semester\\.id=(\\d+)")
 
-        private const val CARD_SCRIPT = """
+        private val CARD_SCRIPT = """
             (() => {
               const text = document.body?.innerText || '';
-              const m = text.match(/校园卡[\s\S]{0,30}?余额[：:\s]*(\d+(?:\.\d+)?)\s*元/) ||
-                text.match(/余额[：:\s]*(\d+(?:\.\d+)?)\s*元/);
+              const m = ${CampusCardBalance.scriptPatterns};
               return JSON.stringify({balance:m ? m[1] : null,
                 isLogin:/统一身份认证|统一认证|用户登录|忘记密码/.test(text) || /\/cas\/|loginExt|passport/i.test(location.href)});
             })()

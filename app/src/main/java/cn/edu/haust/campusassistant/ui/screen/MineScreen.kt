@@ -137,7 +137,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 
 /** 我的页子页 —— 对齐参考端 `ProfileSubPage`（`Profile.tsx:24`）。 */
-enum class ProfileSubPage { ROOT, ABOUT, PRIVACY, SUPPORT, FEEDBACK, NOTIFICATIONS }
+enum class ProfileSubPage { ROOT, ABOUT, PRIVACY, SUPPORT, FEEDBACK, NOTIFICATIONS, WIDGETS }
 
 private const val QQ_GROUP_NAME = "科小喵校园助手交流群"
 private const val QQ_GROUP_NUMBER = "1091433495"
@@ -563,6 +563,9 @@ fun MineScreen(
         label = "profilePageTransition",
     ) { currentPage ->
         when (currentPage) {
+            ProfileSubPage.WIDGETS -> {
+                WidgetSettingsScreen(onBack = { page = ProfileSubPage.ROOT }, onToast = { statusNote = it })
+            }
             ProfileSubPage.NOTIFICATIONS -> {
                 PushSettingsScreen(
                     onBack = { page = ProfileSubPage.ROOT },
@@ -753,6 +756,13 @@ fun MineScreen(
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
+                                title = "桌面小组件",
+                                icon = CCIcons.Calendar,
+                                iosTone = CCIosIconTone.Violet,
+                                onClick = { page = ProfileSubPage.WIDGETS },
+                            )
+                            CCSettingDivider(iosIcon = true)
+                            CCSettingRow(
                                 title = "软件更新",
                                 value = updateValue,
                                 badge = hasUpdate,
@@ -926,6 +936,7 @@ fun MineScreen(
                                 add(SearchHit("推送与提醒", null, pushValue, pushEnabled, !pushEnabled && studyState.courses.courses.isNotEmpty(), "bell", CCIosIconTone.Red) { page = ProfileSubPage.NOTIFICATIONS })
                             }
                             if (rowMatches("软件更新", null, updateValue, "")) {
+                                add(SearchHit("桌面小组件", null, null, false, false, "calendar", CCIosIconTone.Violet) { page = ProfileSubPage.WIDGETS })
                                 add(SearchHit("软件更新", null, updateValue, false, hasUpdate, "refresh", CCIosIconTone.Violet) { onOpenUpdateSettings?.invoke() })
                             }
                             if (onOpenGuide != null && rowMatches("河科大生存指北", "报道 / 校园网 / 快递 / 澡堂 / 选课 / 体测 · 致谢 HAUST-guide", "开源指南", "")) {

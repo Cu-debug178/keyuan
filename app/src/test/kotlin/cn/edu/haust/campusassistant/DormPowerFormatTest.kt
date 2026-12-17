@@ -18,4 +18,17 @@ class DormPowerFormatTest {
         assertNull(DormPowerFormat.kwh("25 元"))
         assertNull(DormPowerFormat.kwh("NaN"))
     }
+
+    @Test fun listAndReadingKeepUpstreamStatusAndIdentity() {
+        val options = """{"IsSuccess":true,"Content":[{"value":" 4 ","label":" 乾园4号楼 "}]}"""
+        assertEquals(listOf(RoomOption("4", "乾园4号楼")), DormPowerFormat.options(options))
+        val malformed = """{"IsSuccess":true,"RetMsg":"电控系统维护中","Content":{}}"""
+        val listError = assertThrows(IllegalStateException::class.java) { DormPowerFormat.options(malformed) }
+        assertEquals("电控系统维护中", listError.message)
+        val unavailable = """{"RetCode":"T","Content":{"Succ":false,"Info":"<b>暂时停电</b>&nbsp;请稍后查询"}}"""
+        val readError = assertThrows(IllegalStateException::class.java) { DormPowerFormat.reading(unavailable, room, 1000L) }
+        assertEquals("暂时停电 请稍后查询", readError.message)
+        val reading = """{"RetCode":"T","Content":{"CzThirdInfo":{"DepName":12.5}}}"""
+        assertEquals("开元/乾园4号楼/001", DormPowerFormat.reading(reading, room, 1000L).title)
+    }
 }

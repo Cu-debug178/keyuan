@@ -16,6 +16,7 @@ import android.graphics.drawable.Icon
 import cn.edu.haust.campusassistant.core.capability.AndroidPlatformProbe
 import cn.edu.haust.campusassistant.core.capability.DeviceCapabilityManager
 import cn.edu.haust.campusassistant.core.capability.LiveNotification
+import cn.edu.haust.campusassistant.core.capability.XiaomiFocusIsland
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import cn.edu.haust.campusassistant.core.common.ChargeCore
@@ -349,6 +350,16 @@ class ChargeLiveIslandService : Service() {
             LiveNotification.applyStyle(
                 builder, capabilities, progress.takeIf { charging && elapsed != null },
                 expanded, chip, Icon.createWithResource(context, R.drawable.ic_live_dot),
+            )
+            XiaomiFocusIsland.attach(
+                builder = builder,
+                icon = icon,
+                business = "kexiaomiao_charge",
+                title = title,
+                content = subtitle,
+                chip = chip,
+                progress = progress,
+                accent = if (charging) "#FF9500" else "#34C759",
             )
             return builder.build()
         }

@@ -1631,7 +1631,12 @@ internal data class RemoteManifest(
     val includeBeta: Boolean,
 )
 
-internal data class ChangelogEntry(val versionName: String, val notes: String, val channel: String = "stable")
+internal data class ChangelogEntry(
+    val versionName: String,
+    val notes: String,
+    val channel: String = "stable",
+    val versionCode: Long = 0L,
+)
 
 /** 离线兜底历史发布日志 —— 取自参考端 `changelog-snapshot.ts` / `update-manifest.json`（stable）。 */
 private val BUNDLED_CHANGELOG = listOf(
@@ -1722,11 +1727,15 @@ internal fun parseManifest(
             packageName = str(o, "applicationId").ifBlank { str(o, "packageName") },
         )
     }
+    fun newerRelease(name: String, code: Long): Boolean {
+        val comparison = Semver.compare(name, installedName)
+        return comparison > 0 || comparison == 0 && code > installedCode
+    }
+
     val stable = release(obj("stable"), "stable")
     val beta = if (includeBeta) release(obj("beta"), "beta") else null
     val best = listOfNotNull(stable, beta).filter {
-        val comparison = Semver.compare(it.versionName, installedName)
-        comparison > 0 || comparison == 0 && it.versionCode > installedCode
+        newerRelease(it.versionName, it.versionCode)
     }.maxWithOrNull { a, b ->
         val comparison = Semver.compare(a.versionName, b.versionName)
         when {
@@ -1736,22 +1745,32 @@ internal fun parseManifest(
         }
     }
 
-    val changelog = (root["changelog"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { el ->
+    val allChangelog = (root["changelog"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { el ->
         val o = el as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
         val name = str(o, "versionName")
         val notes = str(o, "notes")
         if (name.isBlank() || notes.isBlank()) return@mapNotNull null
-        val isBeta = str(o, "channel") == "beta" || name.contains("beta", ignoreCase = true)
-        if (isBeta && !includeBeta) return@mapNotNull null
-        ChangelogEntry(name, notes, channel = if (isBeta) "beta" else str(o, "channel").ifBlank { "stable" })
-    }.sortedWith { a, b -> Semver.compare(b.versionName, a.versionName) }
-
-    val covered = best?.let { release ->
-        changelog.filter { Semver.compare(it.versionName, installedName) > 0 &&
-            Semver.compare(it.versionName, release.versionName) <= 0 }
-    }.orEmpty()
-    val chosen = if (best != null && covered.size > 1) best.copy(notes = covered.joinToString("\n") {
-        "【v" + it.versionName + "】\n" + it.notes
-    }) else best
+        ChangelogEntry(name, notes, str(o, "channel"), str(o, "versionCode").toLongOrNull() ?: 0L)
+    }
+    val changelog = allChangelog.asSequence()
+        .filter { includeBeta || (it.channel != "beta" && !it.versionName.contains("-beta", ignoreCase = true)) }
+        .distinctBy { it.versionCode to it.versionName }
+        .sortedByDescending { it.versionCode }
+        .toList()
+    val chosen = best?.let { release ->
+        val covered = allChangelog.filter {
+            val toTarget = Semver.compare(it.versionName, release.versionName)
+            (includeBeta || it.channel != "beta") &&
+                newerRelease(it.versionName, it.versionCode) &&
+                (toTarget < 0 || toTarget == 0 && it.versionCode <= release.versionCode)
+        }.sortedWith { a, b ->
+            Semver.compare(b.versionName, a.versionName).takeIf { it != 0 } ?: b.versionCode.compareTo(a.versionCode)
+        }
+        release.copy(notes = if (covered.size <= 1) {
+            release.notes.ifEmpty { covered.firstOrNull()?.notes.orEmpty() }
+        } else {
+            covered.joinToString("\n") { "【v${it.versionName}】\n${it.notes.trim()}" }
+        })
+    }
     return RemoteManifest(best = chosen, changelog = changelog, includeBeta = includeBeta)
 }

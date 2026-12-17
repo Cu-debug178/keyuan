@@ -7,9 +7,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import cn.edu.haust.campusassistant.feature.study.BellSchedule
-import cn.edu.haust.campusassistant.feature.study.CourseItem
-import cn.edu.haust.campusassistant.feature.study.CourseSlot
-import cn.edu.haust.campusassistant.feature.study.CourseTableData
+import cn.edu.haust.campusassistant.feature.study.ResolvedSession
+import cn.edu.haust.campusassistant.feature.study.StudyRepository
 import java.text.SimpleDateFormat
 import java.time.LocalDate
 import java.time.LocalTime
@@ -23,6 +22,8 @@ data class CampusWidgetSnapshot(
     val classTag: String,
     val classTitle: String,
     val classMeta: String,
+    val currentWeek: Int?,
+    val courses: List<ResolvedSession>,
 )
 
 /**
@@ -38,7 +39,15 @@ object CampusWidgetStateBuilder {
         now: LocalTime = LocalTime.now(),
     ): CampusWidgetSnapshot {
         val (headline, subtext, hasFree) = parseStationsSummary(stationsJson)
-        val (tag, title, meta) = parseNextClass(coursesJson, anchorWeek, anchorMondayIso, today, now)
+        val table = coursesJson?.takeIf { it.isNotBlank() }?.let(StudyRepository::decodeCourses)
+        val week = BellSchedule.resolveCurrentWeekOrNull(anchorWeek, anchorMondayIso, today)
+        val courses = if (table != null && week != null) BellSchedule.sessionsForWeek(table, week, today) else emptyList()
+        val (tag, title, meta) = when {
+            coursesJson.isNullOrBlank() -> Triple("课表", "尚未同步课表", "打开「学习」登录教务同步")
+            table == null -> Triple("课表", "课表缓存异常", "打开应用重新同步")
+            week == null -> Triple("周次待同步", "待同步当前教学周", "打开应用刷新教务课表")
+            else -> nextClass(courses.filter { it.weekday == today.dayOfWeek.value }, week, now)
+        }
         return CampusWidgetSnapshot(
             chargerHeadline = headline,
             chargerSubtext = subtext,
@@ -46,6 +55,8 @@ object CampusWidgetStateBuilder {
             classTag = tag,
             classTitle = title,
             classMeta = meta,
+            currentWeek = week.takeIf { table != null },
+            courses = courses,
         )
     }
 
@@ -77,45 +88,11 @@ object CampusWidgetStateBuilder {
         }.getOrElse { Triple("等待同步", "打开应用刷新充电桩", false) }
     }
 
-    private fun parseNextClass(
-        raw: String?,
-        anchorWeek: Int,
-        anchorMondayIso: String,
-        today: LocalDate,
+    private fun nextClass(
+        todaySessions: List<ResolvedSession>,
+        week: Int,
         now: LocalTime,
     ): Triple<String, String, String> {
-        if (raw.isNullOrBlank()) {
-            return Triple("课表", "尚未同步课表", "打开「学习」登录教务同步")
-        }
-        val table = runCatching {
-            val o = Json.parseToJsonElement(raw).jsonObject
-            val courses = (o["courses"] as? JsonArray).orEmpty().map { el ->
-                val c = el.jsonObject
-                CourseItem(
-                    no = c["no"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    code = c["code"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    name = c["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    teacher = c["teacher"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    weeks = c["weeks"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    category = c["category"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    slots = (c["slots"] as? JsonArray).orEmpty().map { se ->
-                        val s = se.jsonObject
-                        CourseSlot(
-                            weeks = s["weeks"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                            weekday = s["weekday"]?.jsonPrimitive?.intOrNull ?: 0,
-                            periods = (s["periods"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.intOrNull },
-                            room = s["room"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                        )
-                    },
-                )
-            }
-            CourseTableData(courses = courses)
-        }.getOrNull() ?: return Triple("课表", "课表缓存异常", "打开应用重新同步")
-
-        val week = BellSchedule.resolveCurrentWeekOrNull(anchorWeek, anchorMondayIso, today)
-            ?: return Triple("周次待同步", "待同步当前教学周", "打开应用刷新教务课表")
-        val todaySessions = BellSchedule.sessionsForWeek(table, week, today)
-            .filter { it.weekday == today.dayOfWeek.value }
         if (todaySessions.isEmpty()) {
             return Triple("第 $week 周", "今天无课", "可查看空闲教室或充电桩")
         }

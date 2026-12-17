@@ -145,6 +145,8 @@ class CasTokenAuth(
         }
     }
 
+    private val CAS_CREDENTIAL_REJECTED = Regex("被锁住|已锁定|账户锁定|密码错误|用户名或密码|账号或密码")
+
     private val tokenLock = Mutex()
 
     suspend fun currentAccount(): String? = vault.loadSchoolCredential()?.account
@@ -170,6 +172,11 @@ class CasTokenAuth(
                 rechecked.expSec * 1000L - curNow > 60_000L
             if (reValid && rechecked!!.expSec * 1000L - curNow > 24 * 3600_000L) {
                 return@withLock CasTokenResult.Success(rechecked.token, latestCred.account)
+            }
+
+            if (CampusLoginMemory.isSchoolLockActive(vault.read(CampusLoginMemory.SCHOOL_LOCK_UNTIL), curNow)) {
+                if (reValid) return@withLock CasTokenResult.Success(rechecked!!.token, latestCred.account)
+                return@withLock CasTokenResult.Error("CAS_TOKEN_ERROR", "统一身份认证防锁号保护中，请 5 分钟后再试")
             }
 
             val lastFail = vault.read(Vault.KEY_AIRCON_FAIL_AT)?.toLongOrNull() ?: 0L
@@ -199,10 +206,13 @@ class CasTokenAuth(
                     return@withLock CasTokenResult.Success(token, latestCred.account)
                 }
                 vault.write(Vault.KEY_AIRCON_FAIL_AT, curNow.toString())
-                if (reValid) return@withLock CasTokenResult.Success(rechecked!!.token, latestCred.account)
                 val msg = obj?.get("message")?.jsonPrimitive?.contentOrNull
                     ?: obj?.get("msg")?.jsonPrimitive?.contentOrNull
                     ?: "HTTP $status"
+                if (CAS_CREDENTIAL_REJECTED.containsMatchIn(msg)) {
+                    vault.write(CampusLoginMemory.SCHOOL_LOCK_UNTIL, (now() + CampusLoginMemory.SCHOOL_LOCK_MS).toString())
+                }
+                if (reValid) return@withLock CasTokenResult.Success(rechecked!!.token, latestCred.account)
                 return@withLock CasTokenResult.Error("CAS_TOKEN_ERROR", "统一身份认证换取电费令牌失败（$msg）")
             } catch (cancelled: CancellationException) {
                 throw cancelled

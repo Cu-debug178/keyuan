@@ -1,7 +1,6 @@
 package cn.edu.haust.campusassistant.core.design.component
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.CubicBezierEasing
@@ -26,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,7 +71,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 玻璃胶囊底栏 —— 1:1 移植 kexiaomiao 的 `.mobile-nav`（`app.css:1233-1350`）+
+ * 玻璃胶囊底栏使用 kexiaomiao 的 `.mobile-nav`（`app.css:1233-1350`）+
  * 选中透镜 `glass-lens.tsx`（`TRAVEL_W=0.12` / `TRAVEL_H=0.35` / `HOLD=100ms`）。
  *
  * 四态：
@@ -123,27 +121,23 @@ fun GlassTabBar(
         Triple(selectedIndex, dragPos, holdLensPos),
     )
 
-    val targetOffsetPx = slotWidthPx * (dragPos ?: selectedIndex.toFloat())
-    val indicatorX = remember { Animatable(targetOffsetPx) }
-    var offsetInitialized by remember { mutableStateOf(false) }
-
-    // 跟手时直接定位，松手后按参考端 mobile-nav-pill 的曲线落位。
-    LaunchedEffect(targetOffsetPx, dragPos != null, holdLensPos, reduced) {
-        if (!offsetInitialized || dragPos != null || reduced) {
-            indicatorX.snapTo(targetOffsetPx)
-            offsetInitialized = true
-        } else if (holdLensPos != null) {
-            indicatorX.snapTo(holdLensPos!!)
-        } else {
-            indicatorX.animateTo(
-                targetValue = targetOffsetPx,
-                animationSpec = tween(
-                    durationMillis = CCMotion.PILL_MS,
-                    easing = CubicBezierEasing(0.28f, 1.08f, 0.42f, 1f),
-                ),
+    val indicatorX by animateFloatAsState(
+        targetValue = holdLensPos ?: slotWidthPx * (dragPos ?: selectedIndex.toFloat()),
+        animationSpec = when {
+            reduced || holdLensPos != null -> snap()
+            dragPos != null && animateLens -> spring(
+                dampingRatio = GlassLens.DRAG_ZETA,
+                stiffness = GlassLens.stiffnessOf(GlassLens.DRAG_OMEGA),
             )
-        }
-    }
+            dragPos != null -> snap()
+            animateLens -> spring(
+                dampingRatio = GlassLens.SLIDE_ZETA,
+                stiffness = GlassLens.stiffnessOf(GlassLens.SLIDE_OMEGA),
+            )
+            else -> tween(CCMotion.PILL_MS, easing = CubicBezierEasing(0.28f, 1.08f, 0.42f, 1f))
+        },
+        label = "nav-lens-position",
+    )
 
     val isDragging = dragPos != null
     // derivedStateOf 闭包只创建一次，必须用 rememberUpdatedState 读取最新选中项，不能捕获旧值。
@@ -156,12 +150,12 @@ fun GlassTabBar(
             drag == null &&
                 hold == null &&
                 GlassLens.isTraveling(
-                    distancePx = kotlin.math.abs(indicatorX.value - target),
+                    distancePx = kotlin.math.abs(indicatorX - target),
                     slotWidthPx = latestSlotWidthPx,
                 )
         }
     }
-    val lensOpen = isDragging || holdLensPos != null || traveling
+    val lensOpen = isDragging || pressedSlot == selectedIndex || holdLensPos != null || traveling
     // 透镜开合度：按下/拖动/移动途中张开到 1；松手后按 press 弹簧（omega=16, zeta=0.6）回落。
     val lensSwell by animateFloatAsState(
         targetValue = if (lensOpen) 1f else 0f,
@@ -240,15 +234,13 @@ fun GlassTabBar(
                     val pointerSlot = ((down.position.x - padPx) / slotWidthPx)
                         .toInt()
                         .coerceIn(0, count - 1)
+                    if (animateLens) pressedSlot = pointerSlot
                     val holdJob = if (animateLens && pointerSlot != startIndex) {
-                        pressedSlot = pointerSlot
                         // HOLD=100ms：按在另一项上未移动时，透镜在按点张开（glass-lens.tsx:480-498）。
                         scope.launch {
                             delay(GlassLens.HOLD_MS)
                             if (pressedSlot == pointerSlot && dragPos == null) {
-                                val pos = pointerSlot.toFloat()
-                                holdLensPos = pos * slotWidthPx
-                                indicatorX.snapTo(pos * slotWidthPx)
+                                holdLensPos = pointerSlot * slotWidthPx
                             }
                         }
                     } else null
@@ -309,7 +301,7 @@ fun GlassTabBar(
         Box(
             modifier = Modifier
                 .graphicsLayer {
-                    translationX = holdLensPos ?: indicatorX.value
+                    translationX = holdLensPos ?: indicatorX
                     scaleX = lensScaleX
                     scaleY = lensScaleY
                 }

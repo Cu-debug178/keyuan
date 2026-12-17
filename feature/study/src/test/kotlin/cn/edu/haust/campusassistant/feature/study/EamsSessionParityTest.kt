@@ -53,6 +53,13 @@ class EamsSessionParityTest {
         assertEquals("", ClassroomParser.campusFor("未知", campuses))
     }
 
+    @Test fun aFreshTableOrVerifiedTransientFailureClearsTheStaleLoginPrompt() {
+        assertFalse(StudyRepository.needsEamsLogin(true, true, null, true))
+        assertFalse(StudyRepository.needsEamsLogin(false, null, false, true))
+        assertTrue(StudyRepository.needsEamsLogin(false, null, true, false))
+        assertTrue(StudyRepository.needsEamsLogin(false, null, null, true))
+    }
+
     @Test fun verifyTimeoutOrNetworkFailureDoesNotForceSchoolRelogin() {
         val verified = StudyRepository.classifyEamsAuthOutcome(
             cn.edu.haust.campusassistant.core.network.SchoolVerifyResult(verified = true),
