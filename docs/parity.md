@@ -26,8 +26,14 @@
 ## 运行验证
 
 - 参考仓直接运行 Node 测试。离线逻辑、充电后端、第二阶段与充电埋点通过；地图样式 6 项通过（本轮未改动上游）。
-- 原生执行 `gradlew.bat assembleDebug testDebugUnitTest --console=plain --max-workers=2`（JDK 21，中文路径）：BUILD SUCCESSFUL；全量单测 659 项通过，0 失败 0 错误 0 跳过（68 个测试类）。
+- 原生执行 `gradlew.bat assembleDebug testDebugUnitTest --console=plain --max-workers=2`（JDK 21，中文路径）：BUILD SUCCESSFUL；全量单测 671 项通过，0 失败 0 错误 0 跳过（69 个测试类）。
 - `python scripts/check_no_version_check.py` 与 `git diff --check` 通过。
 - APK：`app/build/outputs/apk/debug/app-debug.apk`，aapt2 核对 `cn.edu.haust.campusassistant` versionCode 42 / versionName 0.3.6，包含 arm64-v8a 与 armeabi-v7a 的 `libkaiyuan_models.so` 及 13 个 GLB 资源。
 - Windows 中文路径 NDK：AGP 8.13 的 `NdkBuildExternalNativeJsonGenerator` 固定按 UTF-8 解析 GBK 的 ndk-build dry-run 输出，把项目根转成 U+FFFD；`app/build.gradle.kts` 在 `configureNdkBuild*` 后还原 JSON 路径，已验证正常 `gradlew.bat assembleDebug` 入口构建通过。
 - 需真机/图形环境验收：GPU GLB 深度/遮挡/像素、AGSL 各向异性光照与色泽、MapLibre 首页底栏折射、真实账号教务/学习通/通知/寝室电费、小组件 Launcher 排版、更新安装流程。
+## 全仓对照进度（round 36）
+
+- 上游 463 个文件均已给出对应关系或原生等价说明；CSV 中状态 `有对应入口，待验收` 为 0。
+- 16 行仍标为 `部分对照（已知差异）`（登录 WebView DOM、玻璃 AGSL 近似/GPU 像素、UpdateScreen/首页/仪表盘视觉与 Web CSS 逐像素）；4 行页面 CSS 为 `部分对照（视觉真机待验收）`。这些属于未完全达成的视觉/真机差异，不能当作 1:1 已验证。
+- 其余为已对照原生入口、字节相同的资源/GLB、平台构建配置、独立产品/资料文件或原仓未运行路径。
+- 真机验收仍包括：HyperOS/Android 16 实况与精确闹钟、Keystore、Launcher 小组件排版、更新安装器、WebView 真实页面、MapLibre GLB GPU 像素/深度、AGSL 玻璃折射。
