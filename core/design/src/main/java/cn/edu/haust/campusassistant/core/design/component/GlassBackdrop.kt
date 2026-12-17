@@ -150,6 +150,8 @@ fun Modifier.ccLiquidBackdrop(
     magnify: Float = GlassOptics.Clear.magnify,
     refractionScale: Float = GlassOptics.Clear.refraction,
     mirror: Boolean = true,
+    frostEdge: Float = 1f,
+    frostMix: Float = 1f,
 ): Modifier {
     val backdropLayer = LocalBackdropLayer.current
     val defaultOrigin = LocalBackdropOrigin.current
@@ -171,7 +173,7 @@ fun Modifier.ccLiquidBackdrop(
     // engine.ts 的采样外扩来自 bevel/放大/拉伸；这里按模糊半径与折射量估算（至少 8px）。
     val samplePadding = maxOf(8, ceil((3f * blurPx.coerceIn(0f, 80f) + 4f * refractionScale).coerceAtLeast(0f)).toInt())
 
-    val effect = remember(componentSize, cornerPx, blurPx, dark, saturate, samplePadding, dispersion, bendCurve, magnify, refractionScale, mirror) {
+    val effect = remember(componentSize, cornerPx, blurPx, dark, saturate, samplePadding, dispersion, bendCurve, magnify, refractionScale, mirror, frostEdge, frostMix) {
         if (componentSize.width <= 1 || componentSize.height <= 1) {
             null
         } else {
@@ -188,6 +190,8 @@ fun Modifier.ccLiquidBackdrop(
                 magnify = magnify,
                 refractionScale = refractionScale,
                 mirror = mirror,
+                frostEdge = frostEdge,
+                frostMix = frostMix,
             )
         }
     }

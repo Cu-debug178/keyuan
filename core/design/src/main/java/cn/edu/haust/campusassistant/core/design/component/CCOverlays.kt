@@ -200,6 +200,8 @@ fun CCModal(
                             sourceWindowOrigin = LocalBackdropOrigin.current,
                             dispersion = GlassOptics.Dialog.dispersion,
                             bendCurve = GlassOptics.Dialog.bendCurve,
+                            frostEdge = GlassOptics.Dialog.frostEdge,
+                            frostMix = GlassOptics.Dialog.blurMix,
                         ) else Modifier.background(cardBg),
                     )
                     .ccGlassLighting(shape = shape, dark = dark, strength = 1f)
@@ -376,6 +378,8 @@ fun CCDialog(
                             sourceWindowOrigin = LocalBackdropOrigin.current,
                             dispersion = GlassOptics.Dialog.dispersion,
                             bendCurve = GlassOptics.Dialog.bendCurve,
+                            frostEdge = GlassOptics.Dialog.frostEdge,
+                            frostMix = GlassOptics.Dialog.blurMix,
                         ) else Modifier.background(cardBg),
                     )
                     .ccGlassLighting(shape = shape, dark = dark, strength = 1f)

@@ -132,6 +132,10 @@ object GlassEffects {
         uniform float mirrorDim;
         uniform float mirrorFall;
         uniform float mirrorReach;
+        // FROST (engine.ts:1385-1428,2570-2636)：边缘更深的磨砂 + 锐利弯折按 blurMix 混入
+        uniform float frostBlur;
+        uniform float frostEdge;
+        uniform float frostMix;
 
         float sdRoundedBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + r;
@@ -164,6 +168,20 @@ object GlassEffects {
                 // Use the centre alpha for all channels, including beside a transparent source edge.
                 if (red.a > 0.0) color.r = red.r / red.a * color.a;
                 if (blue.a > 0.0) color.b = blue.b / blue.a * color.a;
+            }
+            // 磨砂：边缘处 sigma 按 frostEdge*edge^1.3 加深（engine.ts:1420），
+            // 锐利弯折采样与磨砂按 frostMix 混合（1=纯磨砂，<1 保留锐利色散）。
+            if (frostBlur > 0.01) {
+                float edgeAmt = clamp(rim, 0.0, 1.0);
+                float sigma = frostBlur * mix(1.0, frostEdge, pow(edgeAmt, 1.3));
+                float2 centerPoint = samplePoint + bend;
+                float2 dd = float2(sigma * 0.55, 0.0);
+                half4 f1 = sampleBackdrop(centerPoint + dd);
+                half4 f2 = sampleBackdrop(centerPoint - dd);
+                half4 f3 = sampleBackdrop(centerPoint + float2(0.0, sigma * 0.55));
+                half4 f4 = sampleBackdrop(centerPoint - float2(0.0, sigma * 0.55));
+                half4 frost = (color + f1 + f2 + f3 + f4) * 0.2;
+                color = mix(color, frost, clamp(frostMix, 0.0, 1.0));
             }
 
             // 边缘环境反射 MIRROR：只在玻璃内部（dist<0）读玻璃外的邻居色；
@@ -267,6 +285,8 @@ object GlassEffects {
         magnify: Float = 0f,
         refractionScale: Float = 1f,
         mirror: Boolean = true,
+        frostEdge: Float = 1f,
+        frostMix: Float = 1f,
     ): RenderEffect? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
         if (blurRadiusPx <= 0.5f) {
@@ -284,10 +304,16 @@ object GlassEffects {
                     magnify = magnify,
                     refractionScale = refractionScale,
                     mirror = mirror,
+                    frostBlurPx = 0f,
+                    frostEdge = frostEdge,
+                    frostMix = frostMix,
                 ).asComposeRenderEffect()
             }.getOrNull()
         }
-        val blurEffect = runCatching { createBlurAndroidEffect(blurRadiusPx, saturate) }
+        // engine.ts:2570-2730：frostEdge 决定磨砂边缘加深系数与预模糊 mip 强度。
+        val effectiveFrostEdge = frostEdge.coerceIn(0.05f, 2f)
+        val effectiveBlur = blurRadiusPx * minOf(1f, effectiveFrostEdge)
+        val blurEffect = runCatching { createBlurAndroidEffect(effectiveBlur, saturate) }
             .getOrNull() ?: return null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && widthPx > 2f && heightPx > 2f) {
             val refraction = runCatching {
@@ -303,6 +329,9 @@ object GlassEffects {
                     magnify = magnify,
                     refractionScale = refractionScale,
                     mirror = mirror,
+                    frostBlurPx = effectiveBlur,
+                    frostEdge = effectiveFrostEdge,
+                    frostMix = frostMix,
                 )
             }.getOrNull()
             if (refraction != null) return refraction.asComposeRenderEffect()
@@ -339,6 +368,9 @@ object GlassEffects {
         magnify: Float = 0f,
         refractionScale: Float = 1f,
         mirror: Boolean = true,
+        frostBlurPx: Float = 0f,
+        frostEdge: Float = 1f,
+        frostMix: Float = 1f,
     ): AndroidRenderEffect {
         val shader = RuntimeShader(LIQUID_GLASS_AGSL).apply {
             setFloatUniform("iResolution", widthPx, heightPx)
@@ -350,8 +382,16 @@ object GlassEffects {
             setFloatUniform("bendCurve", bendCurve.coerceIn(0.05f, 20f))
             setFloatUniform("magnify", magnify.coerceIn(-0.5f, 0.5f))
             applyMirrorUniforms(mirror, widthPx, heightPx)
+            applyFrostUniforms(frostBlurPx, frostEdge, frostMix)
         }
         return AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable")
+    }
+
+    @RequiresApi(33)
+    private fun RuntimeShader.applyFrostUniforms(frostBlurPx: Float, frostEdge: Float, frostMix: Float) {
+        setFloatUniform("frostBlur", frostBlurPx)
+        setFloatUniform("frostEdge", frostEdge)
+        setFloatUniform("frostMix", frostMix)
     }
 
     @RequiresApi(33)
@@ -378,6 +418,9 @@ object GlassEffects {
         magnify: Float = 0f,
         refractionScale: Float = 1f,
         mirror: Boolean = true,
+        frostBlurPx: Float = 0f,
+        frostEdge: Float = 1f,
+        frostMix: Float = 1f,
     ): AndroidRenderEffect {
         val shader = RuntimeShader(LIQUID_GLASS_AGSL).apply {
             setFloatUniform("iResolution", widthPx, heightPx)
@@ -389,6 +432,7 @@ object GlassEffects {
             setFloatUniform("bendCurve", bendCurve.coerceIn(0.05f, 20f))
             setFloatUniform("magnify", magnify.coerceIn(-0.5f, 0.5f))
             applyMirrorUniforms(mirror, widthPx, heightPx)
+            applyFrostUniforms(frostBlurPx, frostEdge, frostMix)
         }
         val agsl = AndroidRenderEffect.createRuntimeShaderEffect(shader, "composable")
         return AndroidRenderEffect.createChainEffect(agsl, blurEffect)
