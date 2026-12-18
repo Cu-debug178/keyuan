@@ -43,7 +43,7 @@
 Remove-Item Env:HTTP_PROXY,Env:HTTPS_PROXY,Env:ALL_PROXY,Env:NO_PROXY -ErrorAction SilentlyContinue
 $env:JAVA_HOME = "C:\Program Files\Microsoft\jdk-21.0.13.103-hotspot"
 
-# Debug 构建与全量单元测试（681 项）
+# Debug 构建与全量单元测试（694 项）
 .\gradlew.bat assembleDebug testDebugUnitTest --console=plain --max-workers=2 "-Dorg.gradle.java.home=$env:JAVA_HOME"
 
 # 版本判断门禁（业务代码禁止直接判断 SDK_INT）
@@ -69,12 +69,12 @@ python scripts/check_no_version_check.py
 
 - [GitHub Releases](https://github.com/QianZe0628/kexiaomiao-android/releases/tag/v0.3.7-43)
 - 直接下载：[kexiaomiao-v0.3.7-43-release.apk](https://github.com/QianZe0628/kexiaomiao-android/releases/download/v0.3.7-43/kexiaomiao-v0.3.7-43-release.apk)
-- SHA-256：`B6ADB6B9233E3B2A8CFC2C2620508FFB187F570E20811ACE3CB0D92A28841A0E`
+- SHA-256：`AD7C77C0310F4872B72B75F56C4FA68FB8D9A2C4E65B9EB8DD374FB025EED4CA`
 - 应用 ID：`cn.edu.haust.campusassistant`，minSdk 26，targetSdk 36
 
 ## 测试与验收
 
-- 全量 JVM 单元测试：**681 项通过，0 失败 / 0 错误 / 0 跳过**（69 个测试类），覆盖解析器、缓存、刷新队列、认证策略、充电后端、下载校验、玻璃动效参数、地图数据与小组件状态等。
+- 全量 JVM 单元测试：**694 项通过，0 失败 / 0 错误 / 0 跳过**（71 份测试报告），覆盖解析器、缓存、刷新队列、认证策略、充电后端、下载校验、玻璃动效参数、地图数据与小组件状态等。
 - `scripts/check_no_version_check.py` 门禁通过：SDK 版本判断仅允许出现在 `:core:capability`。
 - 在 Android 17 API 37 模拟器实测首页离线地图、通知、空教室、课表、学习通看板、我的页与学习通官方登录 WebView 页面渲染；截图见 `docs/screenshots/`。
 - 仍待真机验收：HyperOS / Android 16 灵动岛与超级岛、精确闹钟与勿扰、Keystore 真机链路、Launcher 小组件排版、更新安装器、真实学校账号数据交互、AGSL 玻璃与 MapLibre GLB GPU 像素对比。详见 [docs/parity.md](docs/parity.md)。
