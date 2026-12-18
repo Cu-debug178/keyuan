@@ -219,6 +219,8 @@ fun HomeSheetHeaderAndFocus(
     syncMessage: String = "",
     onLogin: () -> Unit = {},
     beforeFocus: (@Composable () -> Unit)? = null,
+    /** `Home.tsx:1412` + `App.tsx:2701-2702` 的 initialSkeleton。 */
+    initialSkeleton: Boolean = false,
 ) {
     val dark = LocalIsDark.current
     val reduced = LocalReducedMotion.current
@@ -341,8 +343,7 @@ fun HomeSheetHeaderAndFocus(
         if (syncMessage.isNotBlank()) {
             HomeSyncBanner(text = syncMessage, modifier = Modifier.padding(bottom = CCSpace.CardGap))
         }
-        val showInitialSkeleton = refreshing && !hasTable && loggedIn && focus == null
-        if (showInitialSkeleton) {
+        if (initialSkeleton) {
             HomeLoadingSkeleton()
         } else if (focus != null) {
             val live = focus.phase == HomeFocusPhase.CURRENT

@@ -267,4 +267,36 @@ class HomeP0ParityTest {
         assertEquals(1, week8.classes.size)
         assertEquals("已结课导论", week8.classes.first().name)
     }
+
+    // ── 5. 首页首屏骨架屏条件（App.tsx:2701-2702）────────────────────────
+
+    @Test
+    fun `initial skeleton only when logged out and every data source empty`() {
+        fun skeleton(
+            demoMode: Boolean = false,
+            syncMessage: String = "",
+            refreshing: Boolean = true,
+            loggedIn: Boolean = false,
+            hasTable: Boolean = false,
+            noticesEmpty: Boolean = true,
+            chargersEmpty: Boolean = true,
+            cardMissing: Boolean = true,
+            airconMissing: Boolean = true,
+        ) = homeInitialSkeleton(
+            demoMode, syncMessage, refreshing, loggedIn, hasTable,
+            noticesEmpty, chargersEmpty, cardMissing, airconMissing,
+        )
+        assertTrue(skeleton())
+        // 登录成功后即使课表尚未同步，也不再显示骨架屏，显示「已登录，正在同步今日课表…」
+        assertFalse(skeleton(loggedIn = true))
+        // 已有任一数据/通知/充电桩/校园卡/空调、非刷新态或正在同步/演示时都不是 initialSkeleton
+        assertFalse(skeleton(demoMode = true))
+        assertFalse(skeleton(syncMessage = "正在验证校园账号登录…"))
+        assertFalse(skeleton(refreshing = false))
+        assertFalse(skeleton(hasTable = true))
+        assertFalse(skeleton(noticesEmpty = false))
+        assertFalse(skeleton(chargersEmpty = false))
+        assertFalse(skeleton(cardMissing = false))
+        assertFalse(skeleton(airconMissing = false))
+    }
 }

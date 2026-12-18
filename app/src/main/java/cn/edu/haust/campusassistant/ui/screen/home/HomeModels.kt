@@ -458,6 +458,27 @@ data class HomePreviewState(
  * @property cardBalance 校园卡余额，如「86.40」；UI 渲染为「¥86.40」。`null` = 待同步
  * @property cardSyncText 校园卡同步文案，如「同步于 11/25 09:10」；`null` = 尚未同步
  */
+/** App.tsx:2701-2702 + Home.tsx:1412 initialSkeleton 纯判定。 */
+internal fun homeInitialSkeleton(
+    demoMode: Boolean,
+    syncMessage: String,
+    refreshing: Boolean,
+    loggedIn: Boolean,
+    hasTable: Boolean,
+    noticesEmpty: Boolean,
+    chargersEmpty: Boolean,
+    cardMissing: Boolean,
+    airconMissing: Boolean,
+): Boolean = !demoMode &&
+    syncMessage.isBlank() &&
+    refreshing &&
+    !loggedIn &&
+    !hasTable &&
+    noticesEmpty &&
+    chargersEmpty &&
+    cardMissing &&
+    airconMissing
+
 data class HomeUiState(
     val dayText: String,
     val dateText: String,

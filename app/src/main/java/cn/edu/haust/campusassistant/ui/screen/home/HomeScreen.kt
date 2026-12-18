@@ -1138,6 +1138,18 @@ fun HomeScreen(
                         .padding(bottom = HomeSheetGeometry.SHEET_SCROLL_BOTTOM_DP.dp),
                     verticalArrangement = Arrangement.spacedBy(CCSpace.CardGap),
                 ) {
+                // App.tsx:2701-2702：未登录且所有数据为空时的首次加载骨架；此时不渲染下面的卡片。
+                val homeSkeleton = homeInitialSkeleton(
+                    demoMode = demoMode,
+                    syncMessage = syncMessage,
+                    refreshing = state.chargerLoading || state.refreshingSchedule,
+                    loggedIn = state.schoolLoggedIn,
+                    hasTable = state.hasSchedule,
+                    noticesEmpty = state.notices.isEmpty(),
+                    chargersEmpty = state.chargerFree == null && state.chargerTotal == null,
+                    cardMissing = state.cardBalance == null,
+                    airconMissing = state.aircon == null,
+                )
                 // 5. 焦点卡 + 标题行（Home.tsx:1092-1236）
                 HomeSheetHeaderAndFocus(
                     dayText = state.dayText,
@@ -1154,11 +1166,13 @@ fun HomeScreen(
                     groupCount = state.classes.size,
                     syncMessage = syncMessage,
                     onLogin = onLogin,
+                    initialSkeleton = homeSkeleton,
                     beforeFocus = if (demoMode) {
                         { HomeDemoBanner(showDemoTip, onLogin) }
                     } else null,
                 )
 
+                if (!homeSkeleton) {
                 // 6. 考试倒计时（Home.tsx:1237-1261）
                 state.exam?.let { exam ->
                     HomeExamCard(exam = exam, onClick = onOpenExam ?: study)
@@ -1212,6 +1226,7 @@ fun HomeScreen(
                     onOpenHekehui = onOpenHekehui,
                     onOpenGuide = onOpenGuide,
                 )
+                }
                 }   // 内层 Column（滚动内容）
             }       // 外层 Box（固定 inset/padding）
         }
