@@ -26,7 +26,7 @@
 ## 运行验证
 
 - 参考仓直接运行 Node 测试。离线逻辑、充电后端、第二阶段与充电埋点通过；地图样式 6 项通过（本轮未改动上游）。
-- 原生执行 `gradlew.bat assembleDebug testDebugUnitTest --console=plain --max-workers=2`（JDK 21，中文路径）：BUILD SUCCESSFUL；全量单测 680 项通过，0 失败 0 错误 0 跳过（69 个测试类）。
+- 原生执行 `gradlew.bat assembleDebug testDebugUnitTest --console=plain --max-workers=2`（JDK 21，中文路径）：BUILD SUCCESSFUL；全量单测 681 项通过，0 失败 0 错误 0 跳过（69 个测试类）。
 - `python scripts/check_no_version_check.py` 与 `git diff --check` 通过。
 - APK：`app/build/outputs/apk/debug/app-debug.apk`，aapt2 核对 `cn.edu.haust.campusassistant` versionCode 43 / versionName 0.3.7，包含 arm64-v8a 与 armeabi-v7a 的 `libkaiyuan_models.so` 及 13 个 GLB 资源。
 - Windows 中文路径 NDK：AGP 8.13 的 `NdkBuildExternalNativeJsonGenerator` 固定按 UTF-8 解析 GBK 的 ndk-build dry-run 输出，把项目根转成 U+FFFD；`app/build.gradle.kts` 在 `configureNdkBuild*` 后还原 JSON 路径，已验证正常 `gradlew.bat assembleDebug` 入口构建通过。
