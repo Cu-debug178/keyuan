@@ -2,7 +2,12 @@ package cn.edu.haust.campusassistant
 
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import cn.edu.haust.campusassistant.feature.study.StudyUiState
+import cn.edu.haust.campusassistant.ui.warmUpSchoolPortal
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,8 +53,36 @@ internal data class HomeSnapshot(
     }
 }
 
+internal enum class HomeSyncStage {
+    LOGGING_IN, ACADEMIC, NOTICES, SERVICES;
+
+    fun message(loggedIn: Boolean, studentName: String = ""): String {
+        val prefix = if (loggedIn) "已登录 · " else ""
+        return when (this) {
+            LOGGING_IN -> "正在验证校园账号登录…"
+            ACADEMIC -> {
+                val account = if (loggedIn && studentName.isNotBlank()) "已登录（$studentName） · " else prefix
+                account + "正在同步课表与考试…"
+            }
+            NOTICES -> prefix + "正在同步校园通知…"
+            SERVICES -> prefix + "正在同步校园卡与充电桩…"
+        }
+    }
+}
+
+internal fun HomeSyncStage?.bannerFor(study: StudyUiState): String = when {
+    this == null -> ""
+    this != HomeSyncStage.ACADEMIC -> message(study.schoolSessionVerified, study.courses.studentName)
+    !study.eamsBusy || study.eamsCourseError != null -> ""
+    study.eamsCourseBusy -> message(study.schoolSessionVerified, study.courses.studentName)
+    study.eamsExamBusy -> if (study.schoolSessionVerified) "已登录 · 正在同步考试安排…" else "正在同步考试安排…"
+    else -> ""
+}
+
 internal class HomeRefresh(private val app: Campus) {
     private val run = RefreshQueue()
+    private val _stage = MutableStateFlow<HomeSyncStage?>(null)
+    val stage = _stage.asStateFlow()
     private val restored = AtomicBoolean(false)
     private val dormPrewarmed = AtomicBoolean(false)
 
@@ -92,61 +125,90 @@ internal class HomeRefresh(private val app: Campus) {
         force: Boolean,
         fromOnline: Boolean = false,
         dashboardVisible: Boolean = false,
+        afterSchoolLogin: Boolean = false,
     ) {
-        run.run(if (force) "manual" else "automatic") {
-            withContext(Dispatchers.IO) {
-                restoreSources()
-                val state = HomeSnapshot.decode(app.db.load(KEY))
-                val now = System.currentTimeMillis()
-                val selected = settings.subscribedColleges.sorted().joinToString(",")
-                val school = app.campusCookies.hasCookieForHost("haust.edu.cn") ||
-                    app.campusLogin.load(CampusAccount.SCHOOL) != null
-                if (force) {
-                    app.campusLogin.clearCooldown(CampusAccount.SCHOOL)
-                    app.campusLogin.clearCooldown(CampusAccount.CHAOXING)
-                    app.casTokenAuth.clearFailCooldown()
-                }
-                coroutineScope {
-                    if (force) launch { app.charge.refresh() }
-                    if (force || state.stale(state.noticeAt, now) || selected != state.noticeSchools) {
-                        launch { app.notices.refreshAll(settings.subscribedColleges) }
-                    }
-                    if (school && (force || state.stale(state.academicAt, now, slow = true))) {
-                        launch { app.study.refreshEams(bypassCooldown = force) }
-                    }
-                    if (school && (force || state.stale(state.cardAt, now))) launch { app.card.refresh() }
-                    if (force || fromOnline || state.stale(state.dormAt, now)) launch { app.dormPower.refresh() }
-                    if (school && (force || fromOnline || state.stale(state.airconAt, now))) launch { app.aircon.refresh() }
-                    val dash = app.study.state.value.chaoxing
-                    val needsDashboard = dashboardVisible || dash.error != null ||
-                        dash.recovery?.state == "retryable" || (fromOnline && dash.authRequired)
-                    if (!settings.demoMode && (force || needsDashboard)) {
-                        launch { app.study.refreshChaoxingIfStale(force = force || fromOnline) }
-                    }
-                }
-                if (!settings.demoMode && school && app.dormPower.state.value.room == null &&
-                    dormPrewarmed.compareAndSet(false, true)
-                ) {
-                    app.appScope.launch {
-                        delay(1500L)
-                        app.dormPower.prewarmAreas()
-                    }
-                }
-                val study = app.study.state.value
-                val notices = app.notices.state.value
-                val card = app.card.state.value.info
-                val dorm = app.dormPower.state.value.reading
-                val aircon = app.aircon.state.value.reading
-                app.db.save(KEY, HomeSnapshot(
-                    academicAt = minOf(study.courses.fetchedAt, study.exams.fetchedAt).coerceAtLeast(state.academicAt),
-                    noticeAt = maxOf(notices.lastSyncedAt, state.noticeAt),
-                    cardAt = card?.fetchedAt ?: 0L,
-                    dormAt = dorm?.syncedAt ?: 0L,
-                    airconAt = aircon?.syncedAt ?: 0L,
-                    noticeSchools = if (notices.lastSyncedAt > state.noticeAt) selected else state.noticeSchools,
-                ).encode())
+        run.run(if (afterSchoolLogin) "after-school-login" else if (force) "manual" else "automatic") {
+            try {
+                withContext(Dispatchers.IO) { refreshSources(settings, force, fromOnline, dashboardVisible, afterSchoolLogin) }
+            } finally {
+                if (force) _stage.value = null
             }
         }
+    }
+
+    private suspend fun refreshSources(
+        settings: UserPreferences,
+        force: Boolean,
+        fromOnline: Boolean,
+        dashboardVisible: Boolean,
+        afterSchoolLogin: Boolean,
+    ) {
+        restoreSources()
+        val state = HomeSnapshot.decode(app.db.load(KEY))
+        val now = System.currentTimeMillis()
+        val selected = settings.subscribedColleges.sorted().joinToString(",")
+        val school = afterSchoolLogin || app.campusCookies.hasCookieForHost("haust.edu.cn") ||
+            app.campusLogin.load(CampusAccount.SCHOOL) != null
+        val manualRefresh = force && !afterSchoolLogin
+        if (manualRefresh) {
+            app.campusLogin.clearCooldown(CampusAccount.SCHOOL)
+            app.campusLogin.clearCooldown(CampusAccount.CHAOXING)
+            app.casTokenAuth.clearFailCooldown()
+        }
+        coroutineScope {
+            val needAcademic = school && (force || state.stale(state.academicAt, now, slow = true))
+            val needNotices = force || state.stale(state.noticeAt, now) || selected != state.noticeSchools
+            val academic = if (needAcademic) async { app.study.refreshEams(bypassCooldown = manualRefresh) } else null
+            val portal = if (afterSchoolLogin) async { warmUpSchoolPortal(app) } else null
+            val notices = if (needNotices) async {
+                portal?.await()
+                app.notices.refreshAll(settings.subscribedColleges)
+            } else null
+            val services = async {
+                if (force) launch { app.charge.refresh() }
+                if (school && (force || state.stale(state.cardAt, now))) launch {
+                    portal?.await()
+                    app.card.refresh()
+                }
+                if (force || fromOnline || state.stale(state.dormAt, now)) launch { app.dormPower.refresh() }
+                if (school && (force || fromOnline || state.stale(state.airconAt, now))) launch { app.aircon.refresh() }
+                val dash = app.study.state.value.chaoxing
+                val needsDashboard = dashboardVisible || dash.error != null ||
+                    dash.recovery?.state == "retryable" || (fromOnline && dash.authRequired)
+                if (!settings.demoMode && !afterSchoolLogin && (force || needsDashboard)) {
+                    launch { app.study.refreshChaoxingIfStale(force = force || fromOnline) }
+                }
+            }
+            if (force) {
+                if (academic?.isCompleted == false) _stage.value = HomeSyncStage.ACADEMIC
+                academic?.await()
+                if (notices?.isCompleted == false) _stage.value = HomeSyncStage.NOTICES
+                notices?.await()
+                if (!services.isCompleted) _stage.value = HomeSyncStage.SERVICES
+                services.await()
+            }
+        }
+        if (!settings.demoMode && school && app.dormPower.state.value.room == null &&
+            dormPrewarmed.compareAndSet(false, true)
+        ) {
+            app.appScope.launch {
+                delay(1500L)
+                app.dormPower.prewarmAreas()
+            }
+        }
+        val study = app.study.state.value
+        val notices = app.notices.state.value
+        val card = app.card.state.value.info
+        val dorm = app.dormPower.state.value.reading
+        val aircon = app.aircon.state.value.reading
+        app.db.save(KEY, HomeSnapshot(
+            academicAt = minOf(study.courses.fetchedAt, study.exams.fetchedAt).coerceAtLeast(state.academicAt),
+            noticeAt = maxOf(notices.lastSyncedAt, state.noticeAt),
+            cardAt = card?.fetchedAt ?: 0L,
+            dormAt = dorm?.syncedAt ?: 0L,
+            airconAt = aircon?.syncedAt ?: 0L,
+            noticeSchools = if (notices.lastSyncedAt > state.noticeAt) selected else state.noticeSchools,
+        ).encode())
     }
     private companion object { const val KEY = "school:home_refresh" }
 }

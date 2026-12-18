@@ -523,6 +523,9 @@ object BellSchedule {
         return ChronoUnit.DAYS.between(today, d).toInt()
     }
 
+    internal fun examRows(exams: List<ExamItem>, today: LocalDate): List<Pair<ExamItem, Int?>> =
+        examsSorted(exams).map { it to daysUntilExam(it.date, today) }
+
     fun examStartMinute(examTime: String): Int? =
         Regex("""(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)""").find(examTime)?.let {
             it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt()

@@ -6,6 +6,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import cn.edu.haust.campusassistant.HomeSyncStage
+import cn.edu.haust.campusassistant.bannerFor
+import cn.edu.haust.campusassistant.feature.study.StudyUiState
 import cn.edu.haust.campusassistant.Feed
 import cn.edu.haust.campusassistant.core.common.ChargeCore
 import cn.edu.haust.campusassistant.core.model.Station
@@ -299,4 +302,21 @@ class HomeP0ParityTest {
         assertFalse(skeleton(cardMissing = false))
         assertFalse(skeleton(airconMissing = false))
     }
+    @Test fun schoolSyncMessagesDistinguishVerificationFromVerifiedRefresh() {
+        assertEquals("正在验证校园账号登录…", HomeSyncStage.LOGGING_IN.message(false))
+        assertEquals("正在同步课表与考试…", HomeSyncStage.ACADEMIC.message(false))
+        assertEquals("已登录（示例） · 正在同步课表与考试…", HomeSyncStage.ACADEMIC.message(true, "示例"))
+        assertEquals("已登录 · 正在同步校园通知…", HomeSyncStage.NOTICES.message(true))
+        assertEquals("已登录 · 正在同步校园卡与充电桩…", HomeSyncStage.SERVICES.message(true))
+    }
+
+    @Test fun academicBannerDoesNotContradictCompletedOrFailedCourseState() {
+        val initial = StudyUiState(eamsBusy = true, eamsCourseBusy = true, schoolSessionVerified = true)
+        val stage = HomeSyncStage.ACADEMIC
+        assertEquals("已登录 · 正在同步课表与考试…", stage.bannerFor(initial))
+        assertEquals("已登录 · 正在同步考试安排…", stage.bannerFor(initial.copy(eamsCourseBusy = false, eamsExamBusy = true)))
+        assertEquals("", stage.bannerFor(initial.copy(eamsCourseBusy = false, eamsExamBusy = true, eamsCourseError = "课表请求失败")))
+        assertEquals("", stage.bannerFor(initial.copy(eamsCourseBusy = false, eamsBusy = false)))
+    }
+
 }

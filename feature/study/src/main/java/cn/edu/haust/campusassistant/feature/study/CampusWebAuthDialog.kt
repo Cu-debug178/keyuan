@@ -97,6 +97,7 @@ import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
+import cn.edu.haust.campusassistant.core.network.EamsNavigation
 import cn.edu.haust.campusassistant.core.network.CampusAuthDiag
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import cn.edu.haust.campusassistant.core.network.CampusHiddenBrowser
@@ -414,9 +415,13 @@ fun CampusWebAuthDialog(
                     verified(web)
                     return@LaunchedEffect
                 }
-            } else if (target == CampusAuthTarget.EAMS && CampusAuthPolicy.isEamsLanding(pageUrl) && !flag("password")) {
+            } else if (target == CampusAuthTarget.EAMS && !flag("password") &&
+                (CampusAuthPolicy.isEamsLanding(pageUrl) || EamsNavigation.isVpnShortcut(pageUrl))) {
+                val shortcut = EamsNavigation.isVpnShortcut(pageUrl)
+                val script = if (shortcut) EamsNavigation.openShortcutScript
+                    else CampusAuthPolicy.landingClickScript
                 if (pageUrl !in clickedLandingUrls &&
-                    withTimeoutOrNull(2_000L) { web.runScript(CampusAuthPolicy.landingClickScript) }?.trim('"') == "clicked"
+                    withTimeoutOrNull(2_000L) { web.runScript(script) }?.trim('"') == "clicked"
                 ) {
                     clickedLandingUrls.add(pageUrl)
                 }

@@ -198,8 +198,10 @@ fun HomeSheetHeaderAndFocus(
     dateText: String,
     week: Int,
     refreshing: Boolean,
+    refreshingSchedule: Boolean,
     focus: HomeFocus?,
     onRefresh: () -> Unit,
+    onRetrySchedule: () -> Unit,
     onBackToMap: () -> Unit,
     onOpenSchedule: () -> Unit,
     modifier: Modifier = Modifier,
@@ -214,6 +216,7 @@ fun HomeSheetHeaderAndFocus(
      */
     loggedIn: Boolean = true,
     hasTable: Boolean = true,
+    hasOfficialWeek: Boolean = true,
     courseError: String? = null,
     groupCount: Int = 0,
     syncMessage: String = "",
@@ -371,9 +374,10 @@ fun HomeSheetHeaderAndFocus(
             )
         } else {
             val idle = focusIdleCopy(
-                refreshing = refreshing,
+                refreshing = refreshingSchedule,
                 loggedIn = loggedIn,
                 hasTable = hasTable,
+                hasOfficialWeek = hasOfficialWeek,
                 courseError = courseError,
                 groupCount = groupCount,
                 syncMessage = syncMessage,
@@ -387,7 +391,7 @@ fun HomeSheetHeaderAndFocus(
                         { FocusIdleButton(text = "登录教务", onClick = onLogin) }
                     }
                     FocusIdleAction.RETRY -> {
-                        { FocusIdleButton(text = "重新读取", onClick = onRefresh) }
+                        { FocusIdleButton(text = "重新读取", onClick = onRetrySchedule) }
                     }
                     FocusIdleAction.NONE -> null
                 },

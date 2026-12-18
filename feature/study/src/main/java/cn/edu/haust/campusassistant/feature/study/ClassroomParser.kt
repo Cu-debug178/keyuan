@@ -249,6 +249,23 @@ object ClassroomParser {
         }
     }
 
+    /** Exact match for today's official calendar; out-of-term dates have no teaching week. */
+    internal fun teachingWeekOn(weeks: List<ClassroomWeek>, date: LocalDate): Int? {
+        val iso = date.toString()
+        return weeks.mapNotNull { week ->
+            week.weekOfSemester.toIntOrNull()?.takeIf { it in 1..30 && iso in week.startDay..week.endDay }
+        }.distinct().singleOrNull()
+    }
+
+    internal fun parseWeeks(data: JsonElement?): List<ClassroomWeek> =
+        (data as? JsonArray).orEmpty().mapNotNull { element ->
+            val row = element as? JsonObject ?: return@mapNotNull null
+            val week = row["weekOfSemester"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val start = normalizeApiDate(row["startDay"]?.jsonPrimitive?.contentOrNull)
+            val end = normalizeApiDate(row["endDay"]?.jsonPrimitive?.contentOrNull)
+            if (week.isBlank() || start.isBlank() || end.isBlank()) null else ClassroomWeek(week, start, end)
+        }
+
     fun findWeekForDate(weeks: List<ClassroomWeek>, dateIso: String): Triple<ClassroomWeek, Int, String>? {
         if (weeks.isEmpty()) return null
         val weekday = runCatching { LocalDate.parse(dateIso).dayOfWeek.value }.getOrDefault(1)

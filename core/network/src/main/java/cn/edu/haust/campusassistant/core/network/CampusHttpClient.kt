@@ -1,6 +1,12 @@
 package cn.edu.haust.campusassistant.core.network
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Callback
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -311,6 +317,52 @@ class CampusHttpClient internal constructor(
         return executeGet(request, timeoutMs) { it.metadata(it.body?.string().orEmpty()) }
     }
 
+    /** Keeps the EAMS deadline cancellable across redirects and response reads. */
+    suspend fun getCancellable(
+        rawUrl: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Long,
+    ): CampusHttpResponse {
+        val initial = request(rawUrl, headers).get().build()
+        val timed = client.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
+        suspend fun fetch(): CampusHttpResponse {
+            var current = initial
+            repeat(10) {
+                val response = timed.newCall(current).awaitText()
+                val location = response.headers.entries.firstOrNull { it.key.equals("Location", true) }?.value
+                if (response.status !in REDIRECT_CODES || location == null) return response
+                current = nextRequest(current, response.status, location)
+            }
+            throw ProtocolException("校园服务重定向次数过多")
+        }
+        try {
+            return fetch()
+        } catch (error: IOException) {
+            if (!canRetry(error)) throw error
+        }
+        delay(600L)
+        return fetch()
+    }
+
+    private suspend fun Call.awaitText(): CampusHttpResponse = suspendCancellableCoroutine { waiting ->
+        waiting.invokeOnCancellation { cancel() }
+        enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                waiting.resumeWithException(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val result = runCatching {
+                    response.use {
+                        val body = if (it.isRedirect && it.header("Location") != null) "" else it.body?.string().orEmpty()
+                        it.metadata(body)
+                    }
+                }
+                waiting.resumeWith(result)
+            }
+        })
+    }
+
     fun getBytes(
         rawUrl: String,
         headers: Map<String, String> = emptyMap(),
@@ -368,10 +420,7 @@ class CampusHttpClient internal constructor(
         try {
             return follow(request, timedClient).use(decode)
         } catch (e: IOException) {
-            if (e is BlockedCampusRedirect || e is SSLException || e is ProtocolException ||
-                (e is InterruptedIOException && e !is java.net.SocketTimeoutException) ||
-                e.message.equals("Canceled", ignoreCase = true)
-            ) throw e
+            if (!canRetry(e)) throw e
         }
         pauseBeforeRetry()
         return follow(request, timedClient).use(decode)
@@ -385,31 +434,40 @@ class CampusHttpClient internal constructor(
             if (!response.isRedirect || location == null) return response
             val responseCode = response.code
             response.close()
-            val destination = current.url.resolve(location)
-                ?: throw ProtocolException("校园服务返回无效重定向")
-            if (!CampusDomainGuard.isAllowedUrl(destination)) {
-                throw BlockedCampusRedirect()
-            }
-            val sameOrigin = current.url.host == destination.host && current.url.port == destination.port &&
-                current.url.scheme == destination.scheme
-            val preserveMethod = responseCode == 307 || responseCode == 308
-            if (preserveMethod && current.body != null && !sameOrigin) {
-                throw BlockedCampusRedirect()
-            }
-            val next = if (sameOrigin) {
-                current.newBuilder().removeHeader("Cookie")
-            } else {
-                Request.Builder()
-                    .header("User-Agent", DESKTOP_UA)
-                    .also { builder -> current.header("Accept")?.let { builder.header("Accept", it) } }
-            }
-            next.url(destination).removeHeader("Referer")
-            if (!preserveMethod && current.method !in setOf("GET", "HEAD")) {
-                next.get().removeHeader("Content-Type").removeHeader("Content-Length")
-            }
-            current = next.build()
+            current = nextRequest(current, responseCode, location)
         }
         throw ProtocolException("校园服务重定向次数过多")
+    }
+
+    private fun canRetry(error: IOException): Boolean =
+        error !is BlockedCampusRedirect && error !is SSLException && error !is ProtocolException &&
+            (error !is InterruptedIOException || error is java.net.SocketTimeoutException) &&
+            !error.message.equals("Canceled", ignoreCase = true)
+
+    private fun nextRequest(current: Request, responseCode: Int, location: String): Request {
+        val destination = current.url.resolve(location)
+            ?: throw ProtocolException("校园服务返回无效重定向")
+        if (!CampusDomainGuard.isAllowedUrl(destination)) {
+            throw BlockedCampusRedirect()
+        }
+        val sameOrigin = current.url.host == destination.host && current.url.port == destination.port &&
+            current.url.scheme == destination.scheme
+        val preserveMethod = responseCode == 307 || responseCode == 308
+        if (preserveMethod && current.body != null && !sameOrigin) {
+            throw BlockedCampusRedirect()
+        }
+        val next = if (sameOrigin) {
+            current.newBuilder().removeHeader("Cookie")
+        } else {
+            Request.Builder()
+                .header("User-Agent", DESKTOP_UA)
+                .also { builder -> current.header("Accept")?.let { builder.header("Accept", it) } }
+        }
+        next.url(destination).removeHeader("Referer")
+        if (!preserveMethod && current.method !in setOf("GET", "HEAD")) {
+            next.get().removeHeader("Content-Type").removeHeader("Content-Length")
+        }
+        return next.build()
     }
 
     private fun Response.metadata(text: String) = CampusHttpResponse(
@@ -422,6 +480,7 @@ class CampusHttpClient internal constructor(
     private class BlockedCampusRedirect : IOException("安全策略已拦截不受信任的校园服务跳转")
 
     companion object {
+        private val REDIRECT_CODES = setOf(300, 301, 302, 303, 307, 308)
         const val DESKTOP_UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
 

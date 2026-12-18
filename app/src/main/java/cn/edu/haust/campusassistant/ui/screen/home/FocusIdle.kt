@@ -47,6 +47,7 @@ internal fun focusIdleCopy(
     courseError: String?,
     groupCount: Int,
     syncMessage: String = "",
+    hasOfficialWeek: Boolean = true,
 ): FocusIdleCopy {
     val syncing = refreshing && loggedIn && !hasTable
     val title = when {
@@ -54,17 +55,19 @@ internal fun focusIdleCopy(
         syncMessage.isNotEmpty() && !loggedIn -> "正在验证登录状态…"
         !loggedIn -> "登录教务，查看今天的课"
         !hasTable -> courseError?.takeIf { it.isNotEmpty() } ?: "课表还没读到"
+        !hasOfficialWeek -> "当前教学周待同步"
         groupCount > 0 -> "今天的课都上完了"
         else -> "今天没有课"
     }
     val subtitle = when {
         syncing -> "课表与考试拉取完成后会立即展示在这里。"
+        loggedIn && hasTable && !hasOfficialWeek -> "课表已读取，可在全部课表中选择周次。"
         loggedIn && hasTable -> "好好休息，或者去自习室坐一会儿。"
         else -> "课表、考试都会在登录后同步到这里。"
     }
     val action = when {
         !loggedIn && syncMessage.isEmpty() -> FocusIdleAction.LOGIN
-        loggedIn && !hasTable && !refreshing -> FocusIdleAction.RETRY
+        loggedIn && (!hasTable || !hasOfficialWeek) && !refreshing -> FocusIdleAction.RETRY
         else -> FocusIdleAction.NONE
     }
     return FocusIdleCopy(title, subtitle, action)

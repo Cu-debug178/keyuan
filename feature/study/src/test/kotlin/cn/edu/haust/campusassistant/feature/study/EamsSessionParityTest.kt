@@ -1,5 +1,8 @@
 package cn.edu.haust.campusassistant.feature.study
 
+import cn.edu.haust.campusassistant.core.network.CampusHttpResponse
+import cn.edu.haust.campusassistant.core.network.SchoolVerifyResult
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -93,4 +96,86 @@ class EamsSessionParityTest {
 
         assertTrue(EamsParser.requiresSchoolLogin(302, "https://jwgl.haust.edu.cn/eams/sso/login.action", ""))
     }
+    @Test fun portalShortcutDoesNotExpireSessionWithoutAnExplicitCasFailure() {
+        val shortcut = cn.edu.haust.campusassistant.core.network.CampusHttpResponse(
+            200, "https://vpn.haust.edu.cn/portal/shortcut.html", "<html>教务系统</html>",
+        )
+        assertFalse(EamsParser.requiresSchoolLogin(shortcut.status, shortcut.finalUrl, shortcut.body))
+        assertFalse(StudyRepository.usableEamsTable(shortcut))
+        assertFalse(StudyRepository.classifyEamsRedirect(shortcut, null).first)
+        assertFalse(StudyUiState(courses = CourseTableData(fetchedAt = 1L), eamsBusy = true).schoolSessionVerified)
+        val expired = cn.edu.haust.campusassistant.core.network.SchoolVerifyResult(
+            false, failure = cn.edu.haust.campusassistant.core.network.SchoolVerifyFailure.EXPIRED,
+        )
+        assertTrue(StudyRepository.classifyEamsRedirect(shortcut, expired).first)
+    }
+
+    @Test fun courseResultStopsLoadingWhileExamRequestIsStillRunning() {
+        val initial = StudyUiState(eamsBusy = true, eamsCourseBusy = true, schoolSessionVerified = true)
+        val failed = initial.withCourseRefreshResult(null, "读取课表超时")
+        assertTrue(failed.eamsBusy)
+        assertFalse(failed.eamsCourseBusy)
+        assertFalse(failed.courses.hasTable)
+        assertEquals("读取课表超时", failed.eamsCourseError)
+
+        val emptyTable = CourseTableData(fetchedAt = 1L)
+        val success = initial.withCourseRefreshResult(emptyTable, null)
+        assertTrue(success.eamsBusy)
+        assertFalse(success.eamsCourseBusy)
+        assertTrue(success.courses.hasTable)
+        assertEquals(null, success.eamsCourseError)
+        val failedWithCache = success.withCourseRefreshResult(null, "网络异常")
+        assertEquals(emptyTable, failedWithCache.courses)
+    }
+
+    @Test fun vpnRedirectVerifiesImmediatelyAndRetriesHttpBeforeAnyTableWebView() = runBlocking {
+        val calls = mutableListOf<String>()
+        val portal = CampusHttpResponse(200, "https://vpn.haust.edu.cn/portal/shortcut.html", "portal")
+        val table = CampusHttpResponse(200, EamsParser.COURSE_TABLE_URL, "table")
+        val responses = ArrayDeque(listOf(portal, table))
+        val result = loadEamsWithRecovery(
+            http = { calls += "http"; responses.removeFirst() },
+            browser = { error("successful HTTP retry needs no WebView table request") },
+            verify = { calls += "verify"; SchoolVerifyResult(true) },
+            classify = { if (it == portal) EamsResponseKind.SESSION_REQUIRED else EamsResponseKind.TABLE },
+        )
+        assertEquals(listOf("http", "verify", "http"), calls)
+        assertEquals(table, result.response)
+        assertTrue(result.session?.verified == true)
+    }
+
+    @Test fun verifiedHttpRetryCanReadTheTableInWebViewIfVpnStillRedirects() = runBlocking {
+        val calls = mutableListOf<String>()
+        val portal = CampusHttpResponse(200, "https://vpn.haust.edu.cn/portal/shortcut.html", "portal")
+        val table = CampusHttpResponse(200, EamsParser.COURSE_TABLE_URL, "table")
+        val result = loadEamsWithRecovery(
+            http = { calls += "http"; portal },
+            browser = { calls += "browser"; table },
+            verify = { calls += "verify"; SchoolVerifyResult(true) },
+            classify = { if (it == portal) EamsResponseKind.SESSION_REQUIRED else EamsResponseKind.TABLE },
+        )
+        assertEquals(listOf("http", "verify", "http", "browser"), calls)
+        assertEquals(table, result.response)
+    }
+
+    @Test fun browserLoginAfterUnrecognizedHttpUsesTheVerifiedSessionForItsRetry() = runBlocking {
+        val calls = mutableListOf<String>()
+        val login = CampusHttpResponse(200, "https://cas.haust.edu.cn/cas/login", "")
+        val table = CampusHttpResponse(200, EamsParser.EXAM_TABLE_URL, "table")
+        val responses = ArrayDeque(listOf(login, table))
+        val result = loadEamsWithRecovery(
+            http = { calls += "http"; null },
+            browser = { calls += "browser"; responses.removeFirst() },
+            verify = { error("exam should reuse the verification that already succeeded for course") },
+            classify = { when (it) {
+                login -> EamsResponseKind.SESSION_REQUIRED
+                table -> EamsResponseKind.TABLE
+                else -> EamsResponseKind.UNUSABLE
+            } },
+            verifiedSession = SchoolVerifyResult(true),
+        )
+        assertEquals(listOf("http", "browser", "browser"), calls)
+        assertEquals(table, result.response)
+    }
+
 }

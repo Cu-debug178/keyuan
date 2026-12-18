@@ -384,7 +384,7 @@ fun MineScreen(
     val returnSlidePx = with(density) { 18.dp.roundToPx() }
 
     val userPrefs = prefs
-    val loggedIn = !userPrefs.demoMode && !studyState.eamsAuthRequired && studyState.courses.hasTable
+    val loggedIn = !userPrefs.demoMode && studyState.schoolSessionVerified
     val studentName = studyState.courses.studentName
     val accountValue = when {
         userPrefs.demoMode -> "演示模式"
@@ -2345,10 +2345,10 @@ private fun FeedbackSubPage(pal: PfPalette, onBack: () -> Unit, onToast: (String
     var reportCopied by remember { mutableStateOf(false) }
     val diagRevision by CampusAuthDiag.revision.collectAsState()
     val reportEvents = remember(diagRevision) { CampusAuthDiag.snapshot() }
-    val report = remember(reportEvents, study.eamsAuthRequired, study.courses.hasTable, study.chaoxing.loggedIn, online) {
+    val report = remember(reportEvents, study.schoolSessionVerified, study.chaoxing.loggedIn, online) {
         DiagnosticReport.build(
             reportEvents, BuildConfig.VERSION_NAME, android.os.Build.VERSION.RELEASE, online,
-            !study.eamsAuthRequired && study.courses.hasTable, study.chaoxing.loggedIn,
+            study.schoolSessionVerified, study.chaoxing.loggedIn,
         )
     }
     LaunchedEffect(reportCopied) {

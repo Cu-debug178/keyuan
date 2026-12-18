@@ -1,5 +1,6 @@
 package cn.edu.haust.campusassistant.feature.study
 
+import cn.edu.haust.campusassistant.core.network.EamsNavigation
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 import org.jsoup.Jsoup
@@ -55,6 +56,7 @@ object EamsParser {
 
     fun isLoginUrl(url: String): Boolean {
         val parsed = url.toHttpUrlOrNull() ?: return false
+        if (EamsNavigation.isVpnShortcut(url)) return false
         return parsed.host in setOf("cas.haust.edu.cn", "cas-haust-edu-cn-s.haust.edu.cn", "vpn.haust.edu.cn", "webvpn.haust.edu.cn") ||
             (parsed.host in setOf("jwgl-haust-edu-cn-s.haust.edu.cn", "jwgl.haust.edu.cn") &&
                 parsed.encodedPath.trimEnd('/').substringAfterLast('/').contains("login", ignoreCase = true))
@@ -74,12 +76,13 @@ object EamsParser {
             val w = re.find(bodyText)?.groupValues?.getOrNull(1)?.toIntOrNull()
             if (w != null && w in 1..30) return w
         }
-        for (el in doc.select("[id*=week i],[class*=week i],[data-week]")) {
-            val candidate = el.attr("data-week").ifBlank { el.text() }
-            val w = Regex("""(\d{1,2})""").find(candidate)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        for (el in doc.select("[data-current-week],.week-info[data-week],#currentWeek,#curWeek,[name=currentWeek],[name=curWeek]")) {
+            val candidate = el.attr("data-current-week").ifBlank { el.attr("data-week") }
+                .ifBlank { el.attr("value") }.ifBlank { el.text() }
+            val w = candidate.trim().toIntOrNull()
             if (w != null && w in 1..30) return w
         }
-        val scriptWeek = Regex("""(?:currentWeek|curWeek|weekIndex)\s*[:=]\s*['"]?(\d{1,2})['"]?""")
+        val scriptWeek = Regex("""\b(?:currentWeek|curWeek)['"]?\s*[:=]\s*['"]?(\d{1,2})(?!\d)""")
             .find(rawHtml)?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (scriptWeek != null && scriptWeek in 1..30) return scriptWeek
         return 0

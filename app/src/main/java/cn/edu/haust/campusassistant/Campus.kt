@@ -218,7 +218,10 @@ class Campus : Application() {
             loadEamsInBrowser = campusBrowser::fetchEamsTableHtml,
             readSchoolHome = campusBrowser::readSchoolHomeInfo,
             verifySchoolSession = campusBrowser::verifySchoolSession,
-            renewClassroomToken = { (casTokenAuth.fetchIdToken() as? CasTokenResult.Success)?.token },
+            renewClassroomToken = {
+                campusBrowser.readClassroomSessionToken()
+                    ?: (casTokenAuth.fetchIdToken() as? CasTokenResult.Success)?.token
+            },
             loadChaoxingPage = { url, timeoutMs -> campusBrowser.loadChaoxingHtml(url, timeoutMs) },
             silentRelogin = { recoverCampus(CampusAuthTarget.CHAOXING) },
         )

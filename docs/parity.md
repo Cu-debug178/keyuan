@@ -8,9 +8,9 @@
 
 | 范围 | 对应入口 | 已核对的分支或待验收事项 |
 | --- | --- | --- |
-| 教务 | `android/api.ts`、`eams.ts` → `CampusWebAuthDialog`、`StudyRepository`、`EamsParser`、`Campus` | 登录回跳、会话验活重发、失败保留快照、课表/考试独立结算、共享 CAS 5 分钟防锁号、教学周缺失提示待同步已对照并有夹具；诊断与 Issue 草稿、清凭据诊断/CAS 清理已补；WebView 真实回退、跨学期与长期失效仍需真机。 |
-| 课表和考试 | `Schedule.tsx`、`adapters.ts`、`semester-courses.ts` → `StudyScreen`、`BellSchedule`、`ScheduleExtras` | 课表周区间、断节、冲突、节次时间、考试倒计时有 Kotlin 夹具。真实账号当期缺少官方周次，结课周前后和下学期切换尚未完成真实数据对照。 |
-| 首页刷新 | `App.tsx`、`snapshot.ts` → `HomeRefresh`、`CampusChargeApp` | 前台 300 ms、恢复联网 1200 ms 的防抖。恢复联网追加电费校验。学习通在学习页、错误或可重试状态、恢复联网时的待认证状态刷新。两级缓存 TTL 维持 10 分钟与 6 小时。 |
+| 教务 | `android/api.ts`、`eams.ts` → `CampusWebAuthDialog`、`StudyRepository`、`EamsParser`、`Campus` | 登录回跳、会话验活重发、失败保留快照、课表/考试独立结算、共享 CAS 5 分钟防锁号、教学周缺失提示待同步已对照并有夹具；诊断与 Issue 草稿、清凭据诊断/CAS 清理已补；VPN 快捷页与 CAS 登录页分别判定，尝试打开教务入口并保留门户路径的 Cookie。课表和考试各限时 24 秒，缺少教学周时校历查询最多 12 秒，整次同步含排队限时 68 秒。HTTP 遇到 VPN 或登录回跳时先验活再重试。 |
+| 课表和考试 | `Schedule.tsx`、`adapters.ts`、`classrooms.ts`、`Subs.tsx` → `StudyScreen`、`BellSchedule`、`ScheduleExtras` | 教务首页或课表入口未报告有效周次时，用学校空闲教室服务日历匹配当天的日期区间。模拟器实测第 16 周已显示（12/14 至 12/20），课表页可进入完整考试列表，并保留已结束场次。结课周前后和学期切换仍待跨日期验收。 |
+| 首页刷新 | `App.tsx`、`snapshot.ts` → `HomeRefresh`、`CampusChargeApp` | 前台 300 ms、恢复联网 1200 ms 的防抖。恢复联网追加电费校验。学习通在学习页、错误或可重试状态、恢复联网时的待认证状态刷新。两级缓存 TTL 维持 10 分钟与 6 小时。首页使用独立的已验证会话状态，登录验证、课表与考试、通知及服务分阶段显示。焦点卡与今日课表只等待课表分区，课表完成或失败时立即显示结果或重新读取按钮。课表失败也立即收起顶部教务横幅，课程已更新但考试仍在进行时只显示考试同步。重新读取只请求课表。 |
 | 通知提示 | `hooks.ts` → `Reminders` | 提示 2400 ms 后消失，连续相同消息重启计时，旧计时器无法清除新消息。前台提醒以成功进入提示条为确认条件。 |
 | 校园卡和宿舍电费 | `card.ts`、`dorm-electricity.ts` → `CardRepository`、`CampusHiddenBrowser`、`DormPower`、`AirconElectricity`、`CasTokenAuth` | 余额/房间验证/错误提示、WebView 优先路径、清凭据保留房间绑定已对齐；CasTokenAuth 补 CAS 缓存/锁号/冷却/密码拒绝/无 token/网络异常的脱敏诊断记录。真实寝室双表与校园卡页面仍需真机验收。 |
 | 学习通和通知正文 | `chaoxing.ts`、`chaoxing-auth.ts`、`notices.ts` → `ChaoxingParser`、`ChaoxingRules`、`StudyRepository`、`NoticeRepository`、`CampusHiddenBrowser` | 作业/考试解析、pEnc、忽略/手动完成、课表匹配、活动/进度、材料 zh-CN Collator、看板 401/3xx 与 403/429 分类、显式登录 refreshAfterChaoxingLogin、后台续登保留、退出清 last-account/11 域、通知失败来源重试、portal 两栏目并发与按来源归因、路由偏好 10 分钟记忆、HTTP 全源失败后隐藏 WebView fetchList 回退已对齐；新增 CampusHiddenBrowser.loadChaoxingHtml与 loadSchoolPageHtml 与 StudyRepository 注入 loadChaoxingPage/silentRelogin：看板/活动/进度/材料 HTTP 未识别或鉴权失败走隐藏 WebView 渲染后页面或一次静默续登重试，并传播分区 authRequired。仍待真机：真实页面 DOM/验证码/短信补发、recovery retryAt/risk_required 状态完整文案、pEnc 持久化。 |
@@ -26,10 +26,11 @@
 ## 运行验证
 
 - 参考仓直接运行 Node 测试。离线逻辑、充电后端、第二阶段与充电埋点通过；地图样式 6 项通过（本轮未改动上游）。
-- 原生执行 `gradlew.bat assembleDebug testDebugUnitTest --console=plain --max-workers=2`（JDK 21，中文路径）：BUILD SUCCESSFUL；全量单测 681 项通过，0 失败 0 错误 0 跳过（69 个测试类）。
+- 原生执行 `gradlew.bat assembleDebug testDebugUnitTest --console=plain --max-workers=2`（JDK 21，中文路径）：BUILD SUCCESSFUL；全量单测 690 项通过，0 失败 0 错误 0 跳过（71 份测试报告）。
 - `python scripts/check_no_version_check.py` 与 `git diff --check` 通过。
 - APK：`app/build/outputs/apk/debug/app-debug.apk`，aapt2 核对 `cn.edu.haust.campusassistant` versionCode 43 / versionName 0.3.7，包含 arm64-v8a 与 armeabi-v7a 的 `libkaiyuan_models.so` 及 13 个 GLB 资源。
 - Windows 中文路径 NDK：AGP 8.13 的 `NdkBuildExternalNativeJsonGenerator` 固定按 UTF-8 解析 GBK 的 ndk-build dry-run 输出，把项目根转成 U+FFFD；`app/build.gradle.kts` 在 `configureNdkBuild*` 后还原 JSON 路径，已验证正常 `gradlew.bat assembleDebug` 入口构建通过。
+- API 37 模拟器覆盖安装后，从首页手动刷新触发 VPN 回跳，随后教务验活成功，课表与考试均返回 HTTP 200。焦点卡和「今日课表」退出同步态，间隔复查未回到加载。真实手机仅 VPN 可达条件仍待确认。
 - 需真机/图形环境验收：GPU GLB 深度/遮挡/像素、AGSL 各向异性光照与色泽、MapLibre 首页底栏折射、真实账号教务/学习通/通知/寝室电费、小组件 Launcher 排版、更新安装流程。
 ## 全仓对照进度（当前）
 

@@ -1,5 +1,10 @@
 package cn.edu.haust.campusassistant.core.network
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -206,6 +211,45 @@ class CampusHttpClientTest {
         listOf("SESSION-EXAMPLE", "QUERY-EXAMPLE", "header-value", "student@example.test",
             "13801234567", "SECOND-SESSION", "SECOND-TOKEN", "user:password").forEach {
             assertFalse(ev.formatLine().contains(it))
+        }
+    }
+
+    @Test
+    fun vpnShortcutIsARecoveryPageAndCancellableHttpRetainsItsFinalUrl() = runBlocking {
+        val portal = "https://vpn.haust.edu.cn/portal/shortcut.html"
+        val client = CampusHttpClient.forTests(builder = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val hasRedirected = request.url.toString() == portal
+            okhttp3.Response.Builder().request(request).protocol(okhttp3.Protocol.HTTP_1_1)
+                .code(if (hasRedirected) 200 else 302).message("OK")
+                .apply { if (!hasRedirected) header("Location", portal) }
+                .body("fixture".toResponseBody()).build()
+        })
+        val page = client.getCancellable(CampusHiddenBrowser.EAMS_HOME, timeoutMs = 1_000L)
+        assertEquals(portal, page.finalUrl)
+        assertTrue(EamsNavigation.isVpnShortcut(page.finalUrl))
+        assertFalse(CampusHiddenBrowser.isSchoolLogin(page.finalUrl))
+        assertFalse(EamsNavigation.isVpnShortcut("https://vpn.haust.edu.cn.example.test/portal/shortcut.html"))
+        assertFalse(EamsNavigation.isVpnShortcut("https://vpn.haust.edu.cn:444/portal/shortcut.html"))
+        assertTrue(CampusHiddenBrowser.isSchoolLogin("https://cas.haust.edu.cn/cas/login"))
+    }
+
+    @Test
+    fun cancellingAcademicFetchCancelsTheInFlightCall() = runBlocking {
+        val entered = CompletableDeferred<okhttp3.Call>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val client = CampusHttpClient.forTests(builder = okhttp3.OkHttpClient.Builder().addInterceptor { chain ->
+            entered.complete(chain.call())
+            release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            throw IOException("fixture released")
+        })
+        val request = launch { client.getCancellable(CampusHiddenBrowser.EAMS_HOME, timeoutMs = 5_000L) }
+        try {
+            val call = withTimeout(3_000L) { entered.await() }
+            request.cancelAndJoin()
+            assertTrue(call.isCanceled())
+        } finally {
+            release.countDown()
         }
     }
 

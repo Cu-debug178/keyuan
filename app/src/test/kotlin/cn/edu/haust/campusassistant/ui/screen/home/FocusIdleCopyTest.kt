@@ -5,6 +5,14 @@ import org.junit.Test
 
 class FocusIdleCopyTest {
     @Test
+    fun cachedCoursesWithoutWeekDoNotClaimTodayHasNoClasses() {
+        val focus = focusIdleCopy(false, true, true, null, 0, hasOfficialWeek = false)
+        assertEquals("当前教学周待同步", focus.title)
+        assertEquals(FocusIdleAction.RETRY, focus.action)
+        assertEquals("教学周待同步，可在全部课表中选择周次。",
+            scheduleEmptyMessage(false, true, true, null, hasOfficialWeek = false))
+    }
+    @Test
     fun unboundAccountShowsLoginAction() {
         assertEquals(FocusIdleCopy("登录教务，查看今天的课", "课表、考试都会在登录后同步到这里。", FocusIdleAction.LOGIN),
             focusIdleCopy(refreshing = false, loggedIn = false, hasTable = false, courseError = null, groupCount = 0))

@@ -1,5 +1,7 @@
 package cn.edu.haust.campusassistant.ui
 
+import cn.edu.haust.campusassistant.HomeSyncStage
+import cn.edu.haust.campusassistant.bannerFor
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -159,6 +161,8 @@ fun CampusChargeApp() {
     var noticeLoginEpoch by remember { mutableIntStateOf(0) }
     val prefs = application.prefs
     val scope = rememberCoroutineScope()
+    val homeSyncStage by application.homeRefresh.stage.collectAsState()
+    var verifyingSchool by remember { mutableStateOf(false) }
 
     val banner by reminders.banner.collectAsState()
     val feed by charging.feed.collectAsState()
@@ -408,21 +412,23 @@ fun CampusChargeApp() {
                 application.campusLogin.canRecover(chaoxing) -> CampusAuthTarget.CHAOXING
             else -> null
         }
-        if (target != null && application.recoverCampus(target) == CampusRelogin.SUCCESS) {
+        if (target == null) return@LaunchedEffect
+        val schoolAttempt = target == CampusAuthTarget.EAMS
+        if (schoolAttempt) verifyingSchool = true
+        val recovered = try {
+            application.recoverCampus(target) == CampusRelogin.SUCCESS
+        } finally {
+            if (schoolAttempt) verifyingSchool = false
+        }
+        if (recovered) {
             scope.launch {
                 when (target) {
                     CampusAuthTarget.EAMS -> {
                         application.resetElectricitySession()
                         powerLoginEpoch += 1
                         noticeLoginEpoch += 1
-                        launch { studyRepo.refreshEams() }
-                        launch {
-                            warmUpSchoolPortal(application)
-                            launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
-                            launch { cardRepo.refresh() }
-                        }
-                        launch { dormPower.refresh() }
-                        launch { aircon.refresh() }
+                        studyRepo.markSchoolSessionVerified()
+                        application.homeRefresh.refresh(userPrefs, force = true, afterSchoolLogin = true)
                     }
                     CampusAuthTarget.CHAOXING -> studyRepo.refreshChaoxing(bypassCooldown = true)
                     else -> Unit
@@ -822,10 +828,10 @@ fun CampusChargeApp() {
                         now = homeClock.toLocalTime(),
                         card = demo?.card ?: cardState.info,
                     ).copy(
-                        refreshingSchedule = displayedStudy.eamsBusy,
-                        schoolLoggedIn = !displayedStudy.eamsAuthRequired && (displayedStudy.eamsBusy || displayedStudy.courses.hasTable),
+                        refreshingSchedule = displayedStudy.eamsCourseBusy,
+                        schoolLoggedIn = demo != null || displayedStudy.schoolSessionVerified,
                         hasSchedule = displayedStudy.courses.hasTable,
-                        courseError = displayedStudy.eamsError,
+                        courseError = displayedStudy.eamsCourseError,
                         aircon = demo?.let {
                             cn.edu.haust.campusassistant.ui.screen.home.HomePowerReading(
                                 "空调电量", "示例房间", 42.6, "度", "示例读数", balanceYuan = 23.4,
@@ -859,6 +865,9 @@ fun CampusChargeApp() {
                                 reminders.showBanner("当前为演示模式，登录校园账号后可同步实时数据")
                             }
                         }
+                    },
+                    onRetrySchedule = {
+                        scope.launch { studyRepo.refreshEams(bypassCooldown = true, courseOnly = true) }
                     },
                     study = { nav.navigate(Routes.TIMETABLE) },
                     onOpenDashboard = {
@@ -921,8 +930,11 @@ fun CampusChargeApp() {
                     },
                     demoMode = demo != null,
                     showDemoTip = demo != null && !userPrefs.demoTipDismissed,
-                    syncMessage = if (studyState.eamsBusy && userPrefsOrNull != null && !studyState.courses.hasTable &&
-                        !application.campusCookies.hasCookieForHost("haust.edu.cn")) "正在验证校园账号登录…" else "",
+                    syncMessage = when {
+                        globalAuthTarget == CampusAuthTarget.EAMS -> ""
+                        verifyingSchool -> HomeSyncStage.LOGGING_IN.message(false)
+                        else -> homeSyncStage.bannerFor(studyState)
+                    },
                     focusRoom = mapFocusRoom,
                     onConsumeFocus = { mapFocusRoom = null },
                     onToast = reminders::showBanner,
@@ -971,6 +983,7 @@ fun CampusChargeApp() {
                         prefs = prefs,
                         initialTab = StudyTab.SCHEDULE,
                         onBack = { nav.popBackStack() },
+                        onOpenSection = { if (it == StudyTab.EXAMS) nav.navigate(Routes.EXAM) },
                         demoState = demo?.study,
                         onRequestAuth = { globalAuthTarget = it },
                         onLocateBuilding = ::navigateToHomeAndFocus,
@@ -1229,8 +1242,7 @@ fun CampusChargeApp() {
                 dormPower, powerLoginEpoch,
                 onLogin = { globalAuthTarget = CampusAuthTarget.DORM_POWER },
                 onDismiss = { powerPanel = null },
-                schoolLoggedIn = !displayedStudy.eamsAuthRequired &&
-                    (displayedStudy.eamsBusy || displayedStudy.courses.hasTable),
+                schoolLoggedIn = demo != null || displayedStudy.schoolSessionVerified,
                 onAuthorizeDorm = { globalAuthTarget = CampusAuthTarget.DORM_POWER },
             )
         null -> Unit
@@ -1284,14 +1296,9 @@ fun CampusChargeApp() {
                                 homeDetailNotice = returnToHomeNotice
                                 returnToHomeNotice = null
                             }
-                            launch { studyRepo.refreshEams(bypassCooldown = true) }
-                            launch {
-                                warmUpSchoolPortal(application)
-                                launch { noticeRepo.refreshAll(userPrefs.subscribedColleges) }
-                                launch { cardRepo.refresh() }
-                            }
-                            launch { dormPower.refresh() }
-                            launch { aircon.refresh() }
+                            application.homeRefresh.refresh(
+                                userPrefs.copy(demoMode = false), force = true, afterSchoolLogin = true,
+                            )
                         }
                         CampusAuthTarget.CLASSROOM -> {
                             if (!classroomToken.isNullOrBlank()) studyRepo.saveClassroomToken(classroomToken)
@@ -1324,7 +1331,7 @@ fun CampusChargeApp() {
     } // end CompositionLocalProvider
 }
 
-private suspend fun warmUpSchoolPortal(app: cn.edu.haust.campusassistant.Campus) {
+internal suspend fun warmUpSchoolPortal(app: cn.edu.haust.campusassistant.Campus) {
     try {
         withTimeoutOrNull(4_500L) { app.campusBrowser.warmupNoticePortal() }
     } catch (cancelled: CancellationException) {

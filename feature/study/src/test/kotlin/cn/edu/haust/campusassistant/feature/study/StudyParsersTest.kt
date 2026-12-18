@@ -2,11 +2,44 @@ package cn.edu.haust.campusassistant.feature.study
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
 class StudyParsersTest {
+
+    @Test
+    fun officialTeachingWeekIgnoresWeekSelectorsAndCourseRanges() {
+        val schedule = "<div class='week-list'>1 至 19 周</div><button data-week='4'>第 4 周</button>"
+        assertEquals(0, EamsParser.extractPageInfo(schedule).currentWeek)
+        assertEquals(16, EamsParser.extractPageInfo("$schedule<input name='currentWeek' value='16'>").currentWeek)
+        assertEquals(17, EamsParser.extractPageInfo("$schedule 当前第 17 周").currentWeek)
+    }
+
+    @Test
+    fun calendarOnlySuppliesTeachingWeekForAnUnambiguousDateInRange() {
+        val weeks = listOf(
+            ClassroomWeek("15", "2026-12-07", "2026-12-13"),
+            ClassroomWeek("16", "2026-12-14", "2026-12-20"),
+        )
+        assertEquals(16, ClassroomParser.teachingWeekOn(weeks, LocalDate.parse("2026-12-20")))
+        assertNull(ClassroomParser.teachingWeekOn(weeks, LocalDate.parse("2026-12-21")))
+        val conflicting = weeks + ClassroomWeek("1", "2026-12-14", "2026-12-20")
+        assertNull(ClassroomParser.teachingWeekOn(conflicting, LocalDate.parse("2026-12-14")))
+    }
+
+    @Test
+    fun examsListKeepsPastAndSameDayExamsInDateOrder() {
+        val today = LocalDate.parse("2026-12-18")
+        val earlier = ExamItem(name = "已结束的考试", date = "2026-12-17", time = "08:00")
+        val todayExam = ExamItem(name = "今天的考试", date = "2026-12-18", time = "08:00")
+        val later = ExamItem(name = "明天的考试", date = "2026-12-19", time = "08:00")
+        assertEquals(
+            listOf(earlier to -1, todayExam to 0, later to 1),
+            BellSchedule.examRows(listOf(later, todayExam, earlier), today),
+        )
+    }
 
     @Test
     fun eamsExtractsIdsAndSemester() {

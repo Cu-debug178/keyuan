@@ -168,6 +168,7 @@ fun HomeScreen(
     /** v0.3.5：首页「河科汇 · 学习资料库」引导卡 → 切换到资料 tab（`Home.tsx:2690`） */
     onOpenHekehui: (() -> Unit)? = null,
     onFastCodeOpened: () -> Unit = {},
+    onRetrySchedule: () -> Unit = refresh,
     /** 焦点卡空闲态「登录教务」按钮（`Home.tsx:1487`） */
     onLogin: () -> Unit = {},
     /** 焦点卡空闲态「正在验证登录状态…」分支的 `props.syncMessage`（默认空串） */
@@ -194,7 +195,9 @@ fun HomeScreen(
     onDismissDemoTip: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val scheduleHint = scheduleEmptyMessage(state.refreshingSchedule, state.schoolLoggedIn, state.hasSchedule, state.courseError)
+    val scheduleHint = scheduleEmptyMessage(
+        state.refreshingSchedule, state.schoolLoggedIn, state.hasSchedule, state.courseError, state.week > 0,
+    )
     val dark = LocalIsDark.current
     val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
@@ -1156,12 +1159,15 @@ fun HomeScreen(
                     dateText = state.dateText,
                     week = state.week,
                     refreshing = state.chargerLoading || state.refreshingSchedule,
+                    refreshingSchedule = state.refreshingSchedule,
                     focus = state.focus,
                     onRefresh = refresh,
+                    onRetrySchedule = onRetrySchedule,
                     onBackToMap = { closeSheet() },
                     onOpenSchedule = study,
                     loggedIn = state.schoolLoggedIn,
                     hasTable = state.hasSchedule,
+                    hasOfficialWeek = state.week > 0,
                     courseError = state.courseError,
                     groupCount = state.classes.size,
                     syncMessage = syncMessage,

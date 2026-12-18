@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -35,10 +36,13 @@ import cn.edu.haust.campusassistant.core.network.CampusAuthDiag
 import cn.edu.haust.campusassistant.core.network.CampusHttpClient
 import cn.edu.haust.campusassistant.core.network.CampusHttpResponse
 import cn.edu.haust.campusassistant.core.network.CampusPageHtml
+import cn.edu.haust.campusassistant.core.network.EamsNavigation
 import cn.edu.haust.campusassistant.core.network.SchoolHomeInfo
 import cn.edu.haust.campusassistant.core.network.SchoolVerifyFailure
 import cn.edu.haust.campusassistant.core.network.SchoolVerifyResult
 import java.net.URLEncoder
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -63,8 +67,12 @@ data class StudyUiState(
     val classroomMeta: ClassroomMeta? = null,
     val classroomDay: ClassroomDayResult? = null,
     val eamsBusy: Boolean = false,
+    val eamsCourseBusy: Boolean = false,
+    val eamsExamBusy: Boolean = false,
+    val eamsCourseError: String? = null,
     val eamsError: String? = null,
     val eamsAuthRequired: Boolean = false,
+    val schoolSessionVerified: Boolean = false,
     val chaoxingBusy: Boolean = false,
     val chaoxingError: String? = null,
     val chaoxingAuthRequired: Boolean = false,
@@ -72,6 +80,15 @@ data class StudyUiState(
     val classroomError: String? = null,
     val classroomAuthRequired: Boolean = false,
 )
+
+internal fun StudyUiState.withCourseRefreshResult(table: CourseTableData?, error: String?): StudyUiState =
+    copy(
+        courses = table ?: courses,
+        eamsCourseBusy = false,
+        eamsCourseError = if (table == null && !courses.hasTable) error?.substringBefore("，已保留上次缓存") else error,
+        schoolSessionVerified = schoolSessionVerified || table != null,
+        eamsAuthRequired = eamsAuthRequired && table == null,
+    )
 
 /**
  * 学习模块仓库：
@@ -224,9 +241,27 @@ class StudyRepository(
 
     private fun fresh(savedAt: Long, ttl: Long) = savedAt > 0 && System.currentTimeMillis() - savedAt in 0 until ttl
 
-    suspend fun refreshEams(bypassCooldown: Boolean = false) = refreshes.run("eams") {
-        if (bypassCooldown) loginMemory.clearCooldown(CampusAccount.SCHOOL)
-        loadEams()
+    suspend fun refreshEams(bypassCooldown: Boolean = false, courseOnly: Boolean = false) {
+        val finished = withTimeoutOrNull(68_000L) {
+            refreshes.run(if (courseOnly) "eams-course-retry" else "eams") {
+                if (bypassCooldown) loginMemory.clearCooldown(CampusAccount.SCHOOL)
+                loadEams(courseOnly)
+            }
+            true
+        }
+        if (finished != true) {
+            val message = "教务同步超时，已保留上次缓存"
+            _state.update {
+                it.copy(
+                    eamsError = message,
+                    eamsCourseError = if (it.courses.hasTable) it.eamsCourseError else message,
+                )
+            }
+        }
+    }
+
+    fun markSchoolSessionVerified() {
+        _state.update { it.copy(schoolSessionVerified = true, eamsAuthRequired = false) }
     }
 
     private suspend fun probeSchoolSession(): SchoolVerifyResult? = tryEams {
@@ -235,25 +270,29 @@ class StudyRepository(
         }
     }
 
-    private suspend fun loadEams() = withContext(Dispatchers.IO) {
-        _state.update { it.copy(eamsBusy = true, eamsError = null) }
+    private suspend fun loadEams(courseOnly: Boolean) = withContext(Dispatchers.IO) {
+        _state.update { it.copy(eamsBusy = true, eamsCourseBusy = true, eamsCourseError = null, eamsError = null) }
         try {
             val previous = _state.value
-            val courseRequest = requestEamsTableWithSessionRetry(isCourse = true)
+            val courseRequest = requestEamsSection(isCourse = true)
             val coursePage = courseRequest.response
             val courseAuth = if (
-                coursePage?.let { eamsLogin(it) || EamsParser.parseCourseTableHtml(it.body).loginRequired } == true
-            ) classifyEamsAuthOutcome(courseRequest.session) else null
+                coursePage?.let { needsEamsRecovery(it) || EamsParser.parseCourseTableHtml(it.body).loginRequired } == true
+            ) classifyEamsRedirect(coursePage, courseRequest.session) else courseRequest.session?.let(::classifyEamsAuthOutcome)
             val parsedCourse = coursePage?.takeIf(::usableEamsTable)?.body?.let(EamsParser::parseCourseTableHtml)
                 ?.takeUnless { it.loginRequired }
             val now = System.currentTimeMillis()
-            val verifyResult = if (parsedCourse?.recognized == true) probeSchoolSession()?.takeIf { it.verified } else null
+            val verifyResult = if (parsedCourse?.recognized == true) {
+                courseRequest.session?.takeIf { it.verified }
+                    ?: withTimeoutOrNull(5_000L) { probeSchoolSession()?.takeIf { it.verified } }
+            } else null
             val verifyIdentity = verifyResult?.info
             var courseData = previous.courses
+            var receivedTeachingWeek = false
             if (parsedCourse?.recognized == true) {
                 val week = verifyIdentity?.currentWeek?.takeIf { it in 1..30 }
                     ?: parsedCourse.currentWeek.takeIf { it in 1..30 }
-                    ?: lastEntryCurrentWeek.takeIf { it in 1..30 }
+                    ?: courseRequest.entryWeek.takeIf { it in 1..30 }
                     ?: 0
                 val termChanged = parsedCourse.term.isNotBlank() &&
                     previous.courses.term.isNotBlank() &&
@@ -264,7 +303,7 @@ class StudyRepository(
                     else -> previous.courses.currentWeek
                 }
                 courseData = CourseTableData(
-                    term = parsedCourse.term,
+                    term = parsedCourse.term.ifBlank { previous.courses.term },
                     courses = parsedCourse.courses,
                     labs = parsedCourse.labs,
                     practice = parsedCourse.practice,
@@ -275,36 +314,67 @@ class StudyRepository(
                 if (week in 1..30) {
                     // adapters.ts:217-227 anchorFromSession：周一取 status.checkedAt 验活时刻所在周，
                     // 不能用当前系统日（跨周加载缓存会把旧周次错绑到新周一）。
-                    syncWeekAnchor(week, verifyResult?.checkedAt ?: now)
+                    val observedAt = verifyResult?.checkedAt?.takeIf { verifyIdentity?.currentWeek == week } ?: now
+                    syncWeekAnchor(week, observedAt)
                 } else if (termChanged) {
                     prefs.setWeekAnchor(0, "")
                 }
+                receivedTeachingWeek = week > 0
                 snapshots.save(KEY_COURSES, encodeCourses(courseData))
-                _state.update { it.copy(courses = courseData) }
+            }
+
+            val hasFreshCourse = parsedCourse?.recognized == true
+            val needsCalendarWeek = courseData.hasTable && !receivedTeachingWeek && !hasTeachingWeekAnchor()
+            _state.update {
+                if (hasFreshCourse) it.withCourseRefreshResult(courseData, null)
+                else it.withCourseRefreshResult(null, courseAuth?.second ?: "未能读取教务课表，请重新读取")
+            }
+            CampusAuthDiag.record(
+                stage = "eams_course_completed",
+                outcome = if (hasFreshCourse) "ok" else "fail",
+                reason = if (hasFreshCourse) "" else courseRequest.session?.failure?.name.orEmpty(),
+            )
+
+            if (courseOnly) {
+                _state.update {
+                    val needsAuth = courseAuth?.first == true && !hasFreshCourse
+                    it.copy(
+                        eamsAuthRequired = needsAuth || it.eamsAuthRequired,
+                        schoolSessionVerified = !needsAuth && it.schoolSessionVerified,
+                        eamsError = it.eamsCourseError,
+                    )
+                }
+                if (needsCalendarWeek) syncWeekFromClassroomCalendar()
+                return@withContext
             }
 
             delay(350L)
-            val examRequest = requestEamsTableWithSessionRetry(isCourse = false)
+            _state.update { it.copy(eamsExamBusy = true) }
+            val examRequest = requestEamsSection(
+                isCourse = false,
+                verifiedSession = (courseRequest.session ?: verifyResult)?.takeIf { it.verified },
+            )
             val examPage = examRequest.response
             val parsedExams = examPage?.takeIf(::usableEamsTable)?.body?.let(EamsParser::parseExamTableHtml)
                 ?.takeUnless { it.loginRequired }
             val examLoginPage = examPage?.let {
-                eamsLogin(it) || EamsParser.parseExamTableHtml(it.body).loginRequired
+                needsEamsRecovery(it) || EamsParser.parseExamTableHtml(it.body).loginRequired
             } == true
-            val examAuth = if (examLoginPage) classifyEamsAuthOutcome(examRequest.session) else null
+            val examAuth = if (examLoginPage) classifyEamsRedirect(examPage, examRequest.session)
+                else examRequest.session?.let(::classifyEamsAuthOutcome)
             val examData = if (parsedExams?.recognized == true) {
                 ExamTableData(parsedExams.term.ifBlank { courseData.term }, parsedExams.exams, now)
                     .also { snapshots.save(KEY_EXAMS, encodeExams(it)) }
             } else previous.exams
 
-            val hasFreshCourse = parsedCourse?.recognized == true
             val hasFreshExam = parsedExams?.recognized == true
             _state.update {
                 val needsAuth = needsEamsLogin(
                     hasFreshCourse || hasFreshExam, courseAuth?.first, examAuth?.first, it.eamsAuthRequired,
                 )
                 it.copy(
-                    courses = courseData, exams = examData,
+                    exams = examData,
+                    eamsExamBusy = false,
                     eamsError = when {
                         needsAuth -> "教务登录已失效，请重新登录"
                         !hasFreshCourse && !hasFreshExam -> courseAuth?.second ?: examAuth?.second
@@ -314,10 +384,21 @@ class StudyRepository(
                         else -> null
                     },
                     eamsAuthRequired = needsAuth,
+                    schoolSessionVerified = !needsAuth && (it.schoolSessionVerified ||
+                        verifyResult?.verified == true || courseRequest.session?.verified == true ||
+                        examRequest.session?.verified == true ||
+                        hasFreshCourse && EamsNavigation.isEamsPage(coursePage?.finalUrl.orEmpty()) ||
+                        hasFreshExam && EamsNavigation.isEamsPage(examPage?.finalUrl.orEmpty())),
                 )
             }
+            CampusAuthDiag.record(
+                stage = "eams_exam_completed",
+                outcome = if (hasFreshExam) "ok" else "fail",
+                reason = "count=${examData.exams.size}",
+            )
+            if (needsCalendarWeek) syncWeekFromClassroomCalendar()
         } finally {
-            _state.update { it.copy(eamsBusy = false) }
+            _state.update { it.copy(eamsBusy = false, eamsCourseBusy = false, eamsExamBusy = false) }
         }
     }
 
@@ -325,7 +406,7 @@ class StudyRepository(
         vault.write(Vault.KEY_EAMS_META, null)
         syncWeekAnchor(info.currentWeek)
         _state.update { state ->
-            state.copy(eamsAuthRequired = false, eamsError = null, courses = state.courses.copy(
+            state.copy(eamsAuthRequired = false, schoolSessionVerified = true, eamsCourseError = null, eamsError = null, courses = state.courses.copy(
                 currentWeek = info.currentWeek.takeIf { it > 0 } ?: state.courses.currentWeek,
                 studentName = info.studentName.ifBlank { state.courses.studentName },
             ))
@@ -345,68 +426,134 @@ class StudyRepository(
         }
     }
 
-    private data class EamsTableRequest(val response: CampusHttpResponse?, val session: SchoolVerifyResult? = null)
-
-    private suspend fun requestEamsTableWithSessionRetry(isCourse: Boolean): EamsTableRequest {
-        val first = tryEams { requestEamsTable(isCourse) } ?: return EamsTableRequest(null)
-        val loginPage = eamsLogin(first) || if (isCourse) {
-            EamsParser.parseCourseTableHtml(first.body).loginRequired
-        } else {
-            EamsParser.parseExamTableHtml(first.body).loginRequired
-        }
-        if (!loginPage) return EamsTableRequest(first)
-
-        vault.write(Vault.KEY_EAMS_META, null)
-        val session = probeSchoolSession()
-        CampusAuthDiag.record(
-            stage = if (isCourse) "eams_course_session" else "eams_exam_session",
-            url = first.finalUrl,
-            outcome = if (session?.verified == true) "retry" else "auth_failed",
-            reason = session?.failure?.name.orEmpty(),
-        )
-        val response = if (session?.verified == true) tryEams { requestEamsTable(isCourse) } else first
-        return EamsTableRequest(response, session)
+    private suspend fun hasTeachingWeekAnchor(): Boolean {
+        val p = prefs.preferences.first()
+        return BellSchedule.resolveCurrentWeekOrNull(p.weekAnchorWeek, p.weekAnchorMonday) != null
     }
 
-    private suspend fun requestEamsTable(isCourse: Boolean): CampusHttpResponse? {
+    private suspend fun syncWeekFromClassroomCalendar() {
+        val checkedAt = System.currentTimeMillis()
+        val today = java.time.Instant.ofEpochMilli(checkedAt).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate()
+        val cachedWeeks = _state.value.classroomMeta?.weeks.orEmpty()
+        val week = ClassroomParser.teachingWeekOn(cachedWeeks, today) ?: withTimeoutOrNull(12_000L) {
+            tryEams {
+                val token = classroomToken().takeIf(String::isNotBlank) ?: return@tryEams null
+                val headers = mapOf("X-Id-Token" to token, "Accept" to "application/json")
+                val origin = "${ClassroomParser.ORIGIN}/api/idleclassroom"
+                val campusResult = http.getCancellable("$origin/campus", headers, 4_000L)
+                if (campusResult.status !in 200..299) return@tryEams null
+                val campuses = (ClassroomParser.unwrapPayload(campusResult.body).data as? JsonArray).orEmpty()
+                    .mapNotNull { it.jsonPrimitive.contentOrNull }
+                val campus = ClassroomParser.campusFor("", campuses).takeIf(String::isNotBlank)
+                    ?: return@tryEams null
+                val weeks = fetchClassroomWeeks(campus, headers)
+                ClassroomParser.teachingWeekOn(weeks, today)
+            }
+        }
+        CampusAuthDiag.record("eams_teaching_week", outcome = if (week != null) "ok" else "miss")
+        if (week == null || hasTeachingWeekAnchor()) return
+        syncWeekAnchor(week, checkedAt)
+        val updated = _state.value.courses.copy(currentWeek = week)
+        snapshots.save(KEY_COURSES, encodeCourses(updated))
+        _state.update { it.copy(courses = updated) }
+    }
+
+    private suspend fun fetchClassroomWeeks(campus: String, headers: Map<String, String>): List<ClassroomWeek> {
+        val endpoint = "${ClassroomParser.ORIGIN}/api/idleclassroom/week/${enc(campus)}"
+        val response = http.getCancellable(endpoint, headers, 6_000L)
+        if (response.status !in 200..299) return emptyList()
+        return ClassroomParser.parseWeeks(ClassroomParser.unwrapPayload(response.body).data)
+    }
+
+    private suspend fun requestEamsSection(
+        isCourse: Boolean,
+        verifiedSession: SchoolVerifyResult? = null,
+    ): EamsTableRequest = withTimeoutOrNull(24_000L) {
+        requestEamsTableWithSessionRetry(isCourse, verifiedSession)
+    } ?: EamsTableRequest(null, SchoolVerifyResult(false, failure = SchoolVerifyFailure.TIMEOUT))
+
+    private fun needsEamsRecovery(response: CampusHttpResponse) =
+        eamsLogin(response) || EamsNavigation.isVpnShortcut(response.finalUrl)
+
+    private suspend fun requestEamsTableWithSessionRetry(
+        isCourse: Boolean,
+        verifiedSession: SchoolVerifyResult?,
+    ): EamsTableRequest {
         val entry = if (isCourse) EamsParser.COURSE_PAGE_URL else EamsParser.EXAM_PAGE_URL
         val table = if (isCourse) EamsParser.COURSE_TABLE_URL else EamsParser.EXAM_TABLE_URL
-        val recognizes: (String) -> Boolean = if (isCourse) {
-            { html -> EamsParser.parseCourseTableHtml(html).let { it.recognized || it.loginRequired } }
-        } else {
-            { html -> EamsParser.parseExamTableHtml(html).let { it.recognized || it.loginRequired } }
+        val section = if (isCourse) "course" else "exam"
+        fun parsed(html: String): EamsResponseKind {
+            val (recognized, requiresLogin) = if (isCourse) {
+                EamsParser.parseCourseTableHtml(html).let { it.recognized to it.loginRequired }
+            } else {
+                EamsParser.parseExamTableHtml(html).let { it.recognized to it.loginRequired }
+            }
+            return when {
+                requiresLogin -> EamsResponseKind.SESSION_REQUIRED
+                recognized -> EamsResponseKind.TABLE
+                else -> EamsResponseKind.UNUSABLE
+            }
         }
-        val httpResponse = tryEams { loadEamsHttp(entry, table, isCourse) }
-        if (httpResponse != null && httpResponse.status in 200..299 && recognizes(httpResponse.body) && !eamsLogin(httpResponse)) {
-            CampusAuthDiag.record(
-                stage = if (isCourse) "eams_course_http" else "eams_exam_http",
-                url = httpResponse.finalUrl,
-                httpStatus = httpResponse.status,
-                outcome = "ok",
-            )
-            return httpResponse
+        fun classify(response: CampusHttpResponse?): EamsResponseKind = when {
+            response == null -> EamsResponseKind.UNUSABLE
+            needsEamsRecovery(response) -> EamsResponseKind.SESSION_REQUIRED
+            usableEamsTable(response) -> parsed(response.body)
+            else -> EamsResponseKind.UNUSABLE
         }
-        CampusAuthDiag.record(
-            stage = if (isCourse) "eams_course_http" else "eams_exam_http",
-            url = httpResponse?.finalUrl ?: table,
-            httpStatus = httpResponse?.status,
-            outcome = "fallback_browser",
-            reason = if (httpResponse?.let(::eamsLogin) == true) "LOGIN_REDIRECT" else "UNRECOGNIZED",
-        )
-        val fallback = tryEams { loadEamsInBrowser?.invoke(entry, table, isCourse, recognizes) }
-        CampusAuthDiag.record(
-            stage = if (isCourse) "eams_course_browser" else "eams_exam_browser",
-            url = fallback?.url ?: entry,
-            outcome = if (fallback != null && recognizes(fallback.html)) "ok" else "miss",
-        )
-        return fallback?.let { CampusHttpResponse(200, it.url, it.html) } ?: httpResponse
+
+        var entryWeek = 0
+        val readEntryWeek = isCourse && !hasTeachingWeekAnchor()
+        return loadEamsWithRecovery(
+            http = {
+                val response = tryEams {
+                    loadEamsHttp(entry, table, isCourse, readEntryWeek) { entryWeek = it }
+                }
+                val kind = classify(response)
+                CampusAuthDiag.record(
+                    stage = "eams_${section}_http", url = response?.finalUrl ?: table,
+                    httpStatus = response?.status,
+                    outcome = if (kind == EamsResponseKind.TABLE) "ok" else "miss",
+                    reason = kind.name,
+                )
+                response
+            },
+            browser = {
+                val page = tryEams {
+                    loadEamsInBrowser?.invoke(entry, table, isCourse) { parsed(it) != EamsResponseKind.UNUSABLE }
+                }
+                val response = page?.let { CampusHttpResponse(200, it.url, it.html) }
+                val kind = classify(response)
+                if (kind == EamsResponseKind.TABLE && page != null && page.eamsEntryWeek > 0) {
+                    entryWeek = page.eamsEntryWeek
+                }
+                CampusAuthDiag.record(
+                    stage = "eams_${section}_browser", url = response?.finalUrl ?: entry,
+                    outcome = if (kind == EamsResponseKind.TABLE) "ok" else "miss", reason = kind.name,
+                )
+                response
+            },
+            verify = { response ->
+                vault.write(Vault.KEY_EAMS_META, null)
+                val session = probeSchoolSession()
+                CampusAuthDiag.record(
+                    stage = "eams_${section}_session", url = response.finalUrl,
+                    outcome = if (session?.verified == true) "retry" else "auth_failed",
+                    reason = session?.failure?.name.orEmpty(),
+                )
+                session
+            },
+            classify = ::classify,
+            verifiedSession = verifiedSession,
+        ).copy(entryWeek = entryWeek)
     }
 
-    @Volatile
-    private var lastEntryCurrentWeek: Int = 0
-
-    private suspend fun loadEamsHttp(entry: String, table: String, isCourse: Boolean): CampusHttpResponse {
-        if (isCourse) lastEntryCurrentWeek = 0
+    private suspend fun loadEamsHttp(
+        entry: String,
+        table: String,
+        isCourse: Boolean,
+        readEntryWeek: Boolean,
+        onEntryWeek: (Int) -> Unit,
+    ): CampusHttpResponse {
         val saved = vault.read(Vault.KEY_EAMS_META)?.let { raw ->
             runCatching { Json.parseToJsonElement(raw).jsonObject }.getOrNull()
         }
@@ -416,20 +563,24 @@ class StudyRepository(
         var semester = EamsParser.extractPageInfo("", cookie).semesterId.ifBlank {
             saved?.get("semester")?.jsonPrimitive?.contentOrNull.orEmpty().filter(Char::isDigit)
         }
-        if (semester.isBlank() || (isCourse && ids.isBlank())) {
-            val page = http.get(entry, mapOf("Referer" to entry), 8_000L)
-            if (page.status !in 200..299 || eamsLogin(page)) return page
-            val info = EamsParser.extractPageInfo(
-                page.body, http.cookieJar.cookieHeaderFor(entry),
-                page.headers.entries.firstOrNull { it.key.equals("Set-Cookie", true) }?.value.orEmpty(),
-            )
-            if (isCourse && info.currentWeek in 1..30) {
-                lastEntryCurrentWeek = info.currentWeek
+        val missingTableMetadata = semester.isBlank() || (isCourse && ids.isBlank())
+        if (missingTableMetadata || readEntryWeek) {
+            val headers = mapOf("Referer" to entry)
+            val page = if (missingTableMetadata) http.getCancellable(entry, headers, 8_000L)
+                else withTimeoutOrNull(3_000L) { tryEams { http.getCancellable(entry, headers, 3_000L) } }
+            if (page != null && usableEamsTable(page)) {
+                val info = EamsParser.extractPageInfo(
+                    page.body, http.cookieJar.cookieHeaderFor(entry),
+                    page.headers.entries.firstOrNull { it.key.equals("Set-Cookie", true) }?.value.orEmpty(),
+                )
+                if (isCourse && info.currentWeek in 1..30) onEntryWeek(info.currentWeek)
+                ids = info.ids.ifBlank { ids }
+                semester = info.semesterId.ifBlank { semester }
+                vault.write(Vault.KEY_EAMS_META, buildJsonObject { put("ids", ids); put("semester", semester) }.toString())
+                delay(500L)
+            } else if (missingTableMetadata && page != null) {
+                return page
             }
-            ids = info.ids.ifBlank { ids }
-            semester = info.semesterId.ifBlank { semester }
-            vault.write(Vault.KEY_EAMS_META, buildJsonObject { put("ids", ids); put("semester", semester) }.toString())
-            delay(500L)
         }
         val query = buildList {
             add("ignoreHead=1")
@@ -442,10 +593,10 @@ class StudyRepository(
         }.joinToString("&")
         val url = "$table?$query"
         val headers = mapOf("Referer" to entry)
-        val response = http.get(url, headers, 10_000L)
+        val response = http.getCancellable(url, headers, 10_000L)
         if (eamsLogin(response) || !response.body.contains("请不要过快点击")) return response
         delay(2_200L)
-        return http.get(url, headers, 10_000L)
+        return http.getCancellable(url, headers, 10_000L)
     }
 
     private fun eamsLogin(response: CampusHttpResponse): Boolean =
@@ -1231,23 +1382,12 @@ class StudyRepository(
                 val encCampus = enc(campus)
                 coroutineScope {
                     val bDef = async { http.get("${ClassroomParser.ORIGIN}/api/idleclassroom/building/$encCampus", headers) }
-                    val wDef = async { http.get("${ClassroomParser.ORIGIN}/api/idleclassroom/week/$encCampus", headers) }
+                    val wDef = async { fetchClassroomWeeks(campus, headers) }
                     val bData = ClassroomParser.unwrapPayload(bDef.await().body).data as? JsonArray
-                    val wData = ClassroomParser.unwrapPayload(wDef.await().body).data as? JsonArray
                     buildings = ClassroomParser.sortBuildings(
                         bData.orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf(String::isNotBlank) },
                     )
-                    weeks = wData.orEmpty().mapNotNull { el ->
-                        val o = el as? JsonObject ?: return@mapNotNull null
-                        val wNum = o["weekOfSemester"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                        val sDay = ClassroomParser.normalizeApiDate(o["startDay"]?.jsonPrimitive?.contentOrNull)
-                        val eDay = ClassroomParser.normalizeApiDate(o["endDay"]?.jsonPrimitive?.contentOrNull)
-                        if (wNum.isNotBlank() && sDay.isNotBlank() && eDay.isNotBlank()) {
-                            ClassroomWeek(wNum, sDay, eDay)
-                        } else {
-                            null
-                        }
-                    }
+                    weeks = wDef.await()
                 }
             }
 
@@ -1402,7 +1542,7 @@ class StudyRepository(
             _state.update {
                 it.copy(
                     courses = CourseTableData(), exams = ExamTableData(), classroomMeta = null,
-                    classroomDay = null, eamsError = null, eamsAuthRequired = false,
+                    classroomDay = null, eamsCourseError = null, eamsError = null, eamsAuthRequired = false, schoolSessionVerified = false,
                     classroomError = null, classroomAuthRequired = false,
                 )
             }
@@ -1849,6 +1989,7 @@ class StudyRepository(
 
         internal fun usableEamsTable(response: CampusHttpResponse): Boolean =
             response.status in 200..299 &&
+                EamsNavigation.isEamsPage(response.finalUrl) &&
                 !EamsParser.requiresSchoolLogin(response.status, response.finalUrl, response.body)
 
         internal fun needsEamsLogin(
@@ -1861,9 +2002,17 @@ class StudyRepository(
             else -> courseNeedsAuth == true || examNeedsAuth == true
         }
 
+        internal fun classifyEamsRedirect(response: CampusHttpResponse?, verify: SchoolVerifyResult?): Pair<Boolean, String> {
+            if (EamsNavigation.isVpnShortcut(response?.finalUrl.orEmpty()) && verify?.failure != SchoolVerifyFailure.EXPIRED) {
+                if (verify?.verified != true)
+                    return false to "校园 VPN 未能进入教务，已保留上次缓存"
+            }
+            return classifyEamsAuthOutcome(verify)
+        }
+
         internal fun classifyEamsAuthOutcome(verify: SchoolVerifyResult?): Pair<Boolean, String> = when {
-            verify?.verified == true -> false to "课表暂未更新，已保留上次缓存"
-            verify != null && verify.failure in setOf(SchoolVerifyFailure.TIMEOUT, SchoolVerifyFailure.NETWORK) ->
+            verify?.verified == true -> false to "教务验活成功，但课表请求未返回有效数据，已保留上次缓存"
+            verify != null && verify.failure in setOf(SchoolVerifyFailure.TIMEOUT, SchoolVerifyFailure.NETWORK, SchoolVerifyFailure.LANDING_STUCK) ->
                 false to "教务网络较慢或连接异常，已保留上次缓存"
             else -> true to "教务登录已失效，请重新登录"
         }

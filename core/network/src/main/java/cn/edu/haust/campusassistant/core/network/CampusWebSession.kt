@@ -131,6 +131,8 @@ object CampusWebSession {
         val urls = buildList {
             if (realm == Realm.SCHOOL) {
                 add("https://haust.edu.cn/")
+                add("https://vpn.haust.edu.cn/portal/")
+                add("https://webvpn.haust.edu.cn/portal/")
                 add("https://jwgl-haust-edu-cn-s.haust.edu.cn/eams/")
                 add("https://jwgl.haust.edu.cn/eams/")
                 add("https://cas-haust-edu-cn-s.haust.edu.cn/cas/")
@@ -227,7 +229,7 @@ object CampusWebSession {
 
     // The legacy WebView does not expose cookie metadata. Expire the same names at known official scopes.
     private fun expireLegacyCookies(cookies: CookieManager, realm: Realm) {
-        val paths = listOf("/", "/cas", "/eams", "/work", "/mycourse")
+        val paths = listOf("/", "/cas", "/eams", "/portal", "/work", "/mycourse")
         for (host in realm.hosts) for (cookiePath in paths) {
             val root = "https://$host"
             val names = cookies.getCookie(root + cookiePath).orEmpty().split(';')

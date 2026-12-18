@@ -284,7 +284,7 @@ fun StudyScreen(
         val headerTitle = when (activeTab) {
             StudyTab.CLASSROOMS -> "空闲教室"
             StudyTab.SCHEDULE -> "课表"
-            StudyTab.EXAMS -> "考试"
+            StudyTab.EXAMS -> "考试安排"
             StudyTab.CHAOXING -> "学习通"
         }
         val headerSubtitle = when (activeTab) {
@@ -364,6 +364,14 @@ fun StudyScreen(
                             )
                         }
                     }
+                }
+            } else if (activeTab == StudyTab.SCHEDULE && onOpenSection != null) {
+                {
+                    CCSecondaryButton(
+                        text = "考试安排",
+                        fullWidth = false,
+                        onClick = { haptics.light(); onOpenSection(StudyTab.EXAMS) },
+                    )
                 }
             } else {
                 null
@@ -2210,28 +2218,17 @@ fun ExamsTabContent(
     onLogin: () -> Unit,
     onRefresh: () -> Unit,
 ) {
-    val today = remember { LocalDate.now() }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000L)
+            today = LocalDate.now()
+        }
+    }
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
-
-    var clock by remember { mutableStateOf(LocalTime.now()) }
-    LaunchedEffect(Unit) {
-        while (true) { delay(30_000L); clock = LocalTime.now() }
-    }
-    val sorted = remember(state.exams, clock) {
-        state.exams.exams.mapNotNull { exam ->
-            val days = BellSchedule.daysUntilExam(exam.date, today)
-            if (days == 0 && BellSchedule.daysUntilExam(exam.date, exam.time, today, clock) == -1) null else exam to days
-        }
-            .sortedWith(
-                compareBy(
-                    { (_, d) -> d == null || d < 0 },
-                    { (_, d) -> d ?: Int.MAX_VALUE },
-                    { (exam, _) -> BellSchedule.examStartMinute(exam.time) ?: Int.MAX_VALUE },
-                ),
-            )
-    }
+    val sorted = remember(state.exams, today) { BellSchedule.examRows(state.exams.exams, today) }
 
     CCPullToRefresh(refreshing = state.eamsBusy, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
     LazyColumn(

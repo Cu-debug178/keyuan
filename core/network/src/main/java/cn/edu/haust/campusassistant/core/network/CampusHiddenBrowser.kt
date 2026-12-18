@@ -53,7 +53,7 @@ class SchoolSessionVerifyException(
     message: String,
 ) : IllegalStateException(message)
 
-data class CampusPageHtml(val url: String, val html: String)
+data class CampusPageHtml(val url: String, val html: String, val eamsEntryWeek: Int = 0)
 
 sealed interface CampusCardPage {
     data class Balance(val value: String) : CampusCardPage
@@ -101,7 +101,7 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         schoolEpoch.incrementAndGet()
     }
 
-    suspend fun fetchCardBalance(): CampusCardPage = browser(SCHOOL) {
+    suspend fun fetchCardBalance(): CampusCardPage = browser(SCHOOL, timeoutMs = 23_000L) {
         val landed = load(CARD_INDEX, 12_000L)
         if (isSchoolLogin(landed)) return@browser CampusCardPage.LoginRequired
         val page = await(8_000L, 250L) {
@@ -117,7 +117,7 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         }
     }
 
-    suspend fun warmupNoticePortal(): Boolean = browser(SCHOOL) {
+    suspend fun warmupNoticePortal(): Boolean = browser(SCHOOL, timeoutMs = 12_000L) {
         val url = load(CARD_INDEX, 8_000L)
         if (isSchoolLogin(url)) return@browser false
         export()
@@ -125,12 +125,21 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
     }
 
     suspend fun verifySchoolSession(sessionCookies: CampusCookieJar = jar): SchoolVerifyResult =
-        browser(SCHOOL, sessionCookies) {
+        try {
+            verifySchoolHome(sessionCookies)
+        } catch (error: IOException) {
+            val failure = if (error is BrowserDeadline || error.message?.contains("超时") == true)
+                SchoolVerifyFailure.TIMEOUT else SchoolVerifyFailure.NETWORK
+            SchoolVerifyResult(false, failure = failure, stage = "browser_navigation")
+        }
+
+    private suspend fun verifySchoolHome(sessionCookies: CampusCookieJar): SchoolVerifyResult =
+        browser(SCHOOL, sessionCookies, timeoutMs = 35_000L) {
             if (sessionCookies !== jar) {
                 CampusWebSession.clearCookies(cookies, SCHOOL)
             }
             var landed = try {
-                load(EAMS_HOME, 15_000L)
+                reopenEamsFromShortcut(load(EAMS_HOME, 12_000L), EAMS_HOME)
             } catch (err: IOException) {
                 val failure = if (err.message?.contains("超时") == true) SchoolVerifyFailure.TIMEOUT else SchoolVerifyFailure.NETWORK
                 val current = web.url.orEmpty()
@@ -154,6 +163,8 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
                     if (isEamsLanding(current)) {
                         if (!clicked && evaluate(LANDING_CLICK_JS) == "clicked") clicked = true
                         null
+                    } else if (EamsNavigation.isVpnShortcut(current)) {
+                        current
                     } else if (isSchoolLogin(current)) {
                         current.takeIf { json(LOGGED_IN_JS)?.flag("loginPrompt") == true }
                     } else {
@@ -162,8 +173,11 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
                 } ?: web.url.orEmpty().ifBlank { landed }
             }
 
+            if (EamsNavigation.isVpnShortcut(landed)) {
+                landed = reopenEamsFromShortcut(landed, EAMS_HOME)
+            }
             val (landedHost, landedPath) = CampusAuthDiag.sanitizeUrl(landed)
-            if (isEamsLanding(landed)) {
+            if (isEamsLanding(landed) || EamsNavigation.isVpnShortcut(landed)) {
                 CampusAuthDiag.record("verify_school", landed, outcome = "fail", reason = "LANDING_STUCK")
                 return@browser SchoolVerifyResult(
                     verified = false,
@@ -173,11 +187,12 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
                     finalPath = landedPath,
                 )
             }
-            if (landedHost != EAMS_HOST || isSchoolLogin(landed)) {
-                CampusAuthDiag.record("verify_school", landed, outcome = "fail", reason = "EXPIRED")
+            if (!EamsNavigation.isEamsPage(landed) || isSchoolLogin(landed)) {
+                val failure = if (isSchoolLogin(landed)) SchoolVerifyFailure.EXPIRED else SchoolVerifyFailure.NETWORK
+                CampusAuthDiag.record("verify_school", landed, outcome = "fail", reason = failure.name)
                 return@browser SchoolVerifyResult(
                     verified = false,
-                    failure = SchoolVerifyFailure.EXPIRED,
+                    failure = failure,
                     stage = "redirect_login",
                     finalHost = landedHost,
                     finalPath = landedPath,
@@ -187,7 +202,8 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
             var lastProbe: JsonObject? = null
             val verifiedProbe = await(4_800L, 300L) {
                 val curUrl = web.url.orEmpty()
-                if (isSchoolLogin(curUrl)) return@await JsonObject(emptyMap())
+                if (isSchoolLogin(curUrl) || EamsNavigation.isVpnShortcut(curUrl)) return@await JsonObject(emptyMap())
+                if (!EamsNavigation.isEamsPage(curUrl)) return@await null
                 val probe = json(LOGGED_IN_JS)
                 if (probe != null) lastProbe = probe
                 val info = decodeSchoolHomeInfo(evaluate(INFO_JS))
@@ -199,8 +215,14 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
             val (finalHost, finalPath) = CampusAuthDiag.sanitizeUrl(currentUrl)
             val finalProbe = verifiedProbe?.takeIf { it.isNotEmpty() } ?: lastProbe ?: json(LOGGED_IN_JS)
 
-            if (isSchoolLogin(currentUrl) || isEamsLanding(currentUrl) || finalProbe?.flag("loginPrompt") == true) {
-                val failure = if (isEamsLanding(currentUrl)) SchoolVerifyFailure.LANDING_STUCK else SchoolVerifyFailure.EXPIRED
+            if (!EamsNavigation.isEamsPage(currentUrl) || isSchoolLogin(currentUrl) ||
+                finalProbe?.flag("loginPrompt") == true
+            ) {
+                val failure = when {
+                    EamsNavigation.isVpnShortcut(currentUrl) || isEamsLanding(currentUrl) -> SchoolVerifyFailure.LANDING_STUCK
+                    isSchoolLogin(currentUrl) || finalProbe?.flag("loginPrompt") == true -> SchoolVerifyFailure.EXPIRED
+                    else -> SchoolVerifyFailure.NETWORK
+                }
                 CampusAuthDiag.record(
                     "verify_school",
                     currentUrl,
@@ -271,22 +293,39 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
     suspend fun readSchoolHomeInfo(sessionCookies: CampusCookieJar = jar): SchoolHomeInfo? =
         verifySchoolSession(sessionCookies).takeIf { it.verified }?.info
 
+    /** Use the official classroom H5 with the app's existing CAS session. */
+    suspend fun readClassroomSessionToken(): String? = try {
+        browser(SCHOOL, timeoutMs = 8_000L) {
+            val landed = load("https://idle-classroom.haust.edu.cn/h5/", 5_000L)
+            if (isSchoolLogin(landed) || EamsNavigation.isVpnShortcut(landed)) return@browser null
+            await(2_000L, 250L) {
+                evaluate(CLASSROOM_SESSION_JS).trim().takeIf { value ->
+                    value.length in 10..4096 && value.none(Char::isWhitespace)
+                }
+            }
+        }
+    } catch (_: IOException) {
+        null
+    }
+
     suspend fun fetchEamsTableHtml(
         infoUrl: String,
         tableUrl: String,
         isCourse: Boolean,
         recognizes: (String) -> Boolean,
-    ): CampusPageHtml? = browser(SCHOOL) {
+    ): CampusPageHtml? = browser(SCHOOL, timeoutMs = 29_000L) {
         require(infoUrl.toHttpUrlOrNull()?.host == EAMS_HOST && tableUrl.toHttpUrlOrNull()?.host == EAMS_HOST)
-        val entry = load(infoUrl, 15_000L)
-        if (isSchoolLogin(entry)) return@browser CampusPageHtml(entry, "")
+        val entry = loadEamsRoute(infoUrl)
+        if (isSchoolLogin(entry) || EamsNavigation.isVpnShortcut(entry)) return@browser CampusPageHtml(entry, "")
         if (!isEamsTablePage(entry)) return@browser null
         val info = json(EAMS_PAGE_INFO)
+        val entryWeek = if (isCourse) json(INFO_JS)?.text("week")?.toIntOrNull() ?: 0 else 0
         val ids = info?.text("ids").orEmpty().takeIf { it.all(Char::isDigit) }.orEmpty()
         val semester = info?.text("semester").orEmpty().ifBlank {
-            SEMESTER.find(cookies.getCookie(infoUrl).orEmpty())?.groupValues?.getOrNull(1).orEmpty()
+            SEMESTER.find(cookies.getCookie(entry).orEmpty())?.groupValues?.getOrNull(1).orEmpty()
         }.takeIf { it.all(Char::isDigit) }.orEmpty()
-        val destination = tableUrl.toHttpUrl().newBuilder().addQueryParameter("ignoreHead", "1").apply {
+        val destination = tableUrl.toHttpUrl().newBuilder().host(entry.toHttpUrl().host)
+            .addQueryParameter("ignoreHead", "1").apply {
             if (semester.isNotBlank()) addQueryParameter("semester.id", semester)
             if (isCourse) {
                 addQueryParameter("setting.kind", "std")
@@ -296,13 +335,13 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         }.build().toString()
 
         delay(700L)
-        var landed = load(destination, 15_000L)
-        if (isSchoolLogin(landed)) return@browser CampusPageHtml(landed, "")
+        var landed = loadEamsRoute(destination, referer = entry)
+        if (isSchoolLogin(landed) || EamsNavigation.isVpnShortcut(landed)) return@browser CampusPageHtml(landed, "")
         if (!isEamsTablePage(landed)) return@browser null
         if (evaluate("document.body?.innerText || ''").contains("请不要过快点击")) {
             delay(2_500L)
-            landed = load(destination, 15_000L)
-            if (isSchoolLogin(landed)) return@browser CampusPageHtml(landed, "")
+            landed = loadEamsRoute(destination, referer = entry)
+            if (isSchoolLogin(landed) || EamsNavigation.isVpnShortcut(landed)) return@browser CampusPageHtml(landed, "")
             if (!isEamsTablePage(landed)) return@browser null
         }
         val html = await(8_000L, 300L) {
@@ -310,7 +349,7 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
             if (isSchoolLogin(web.url.orEmpty()) || recognizes(body)) body else null
         }
         export()
-        html?.let { CampusPageHtml(web.url ?: landed, it) }
+        html?.let { CampusPageHtml(web.url ?: landed, it, eamsEntryWeek = entryWeek) }
     }
 
     /**
@@ -446,7 +485,9 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
                 return@await rej
             }
 
-            if (page.canEnterPortal(url) && url !in entered) {
+            if (realm == SCHOOL && EamsNavigation.isVpnShortcut(url)) {
+                if (entered.add("vpn-shortcut")) reopenEamsFromShortcut(url, page.start)
+            } else if (page.canEnterPortal(url) && url !in entered) {
                 if (evaluate(page.openPortal) == "clicked") entered.add(url)
             }
             val host = page.passwordHost(url)
@@ -466,26 +507,39 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
         outcome
     }
 
+    private class BrowserDeadline : IOException("等待校园浏览器或页面处理超时")
+
     @SuppressLint("SetJavaScriptEnabled")
     private suspend fun <T> browser(
         realm: CampusWebSession.Realm,
         sessionCookies: CampusCookieJar = jar,
+        timeoutMs: Long = 95_000L,
         block: suspend Session.() -> T,
-    ): T = lane.withLock {
-        withContext(Dispatchers.Main.immediate) {
-            val view = WebView(appContext)
-            try {
-                val profile = if (sessionCookies === jar) "-background" else "-verify-login"
-                val cookies = CampusWebSession.prepare(view, realm, true, realm.profile + profile)
-                view.settings.javaScriptEnabled = true
-                view.settings.domStorageEnabled = true
-                Session(view, realm, cookies, sessionCookies).block()
-            } finally {
-                view.stopLoading()
-                view.destroy()
+    ): T {
+        val completed = withTimeoutOrNull(timeoutMs) {
+            lane.withLock {
+                withContext(Dispatchers.Main.immediate) {
+                    val view = WebView(appContext)
+                    try {
+                        val profile = if (sessionCookies === jar) "-background" else "-verify-login"
+                        val cookies = CampusWebSession.prepare(view, realm, true, realm.profile + profile)
+                        view.settings.javaScriptEnabled = true
+                        view.settings.domStorageEnabled = true
+                        CompletedBrowserOperation(Session(view, realm, cookies, sessionCookies).block())
+                    } finally {
+                        try {
+                            view.stopLoading()
+                        } finally {
+                            view.destroy()
+                        }
+                    }
+                }
             }
-        }
+        } ?: throw BrowserDeadline()
+        return completed.value
     }
+
+    private data class CompletedBrowserOperation<T>(val value: T)
 
     private inner class Session(
         val web: WebView,
@@ -548,6 +602,33 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
             return landed ?: throw IOException("浏览器页面加载超时")
         }
 
+        suspend fun loadEamsRoute(destination: String, referer: String? = null): String {
+            val headers = referer?.let { mapOf("Referer" to it) }.orEmpty()
+            val initial = reopenEamsFromShortcut(load(destination, 12_000L, headers), destination)
+            if (!isEamsLanding(initial) || evaluate(LANDING_CLICK_JS) != "clicked") return initial
+            val next = await(4_000L, 250L) {
+                web.url.orEmpty().takeIf { allowed(it) && !isEamsLanding(it) }
+            } ?: return initial
+            if (isSchoolLogin(next)) return next
+            return reopenEamsFromShortcut(load(destination, 8_000L, headers), destination)
+        }
+
+        suspend fun reopenEamsFromShortcut(landed: String, destination: String): String {
+            if (!EamsNavigation.isVpnShortcut(landed)) return landed
+            CampusAuthDiag.record("eams_vpn_shortcut", landed, outcome = "reopen")
+            var clicked = false
+            val next = await(4_000L, 250L) {
+                val current = web.url.orEmpty()
+                if (allowed(current) && !EamsNavigation.isVpnShortcut(current)) return@await current
+                if (!clicked) clicked = evaluate(EamsNavigation.openShortcutScript) == "clicked"
+                null
+            }
+            // New EAMS navigation can still need its own CAS challenge before joining a table request.
+            if (next != null && (isSchoolLogin(next) || isEamsLanding(next))) return next
+            if (next != null && EamsNavigation.isEamsPage(next) && destination == EAMS_HOME) return next
+            return load(destination, 8_000L)
+        }
+
         suspend fun evaluate(source: String): String {
             val current = web.url?.takeIf { allowed(it) }?.toHttpUrlOrNull() ?: return ""
             val origin = current.scheme + "://" + current.host + if (current.port == 443) "" else ":" + current.port
@@ -595,7 +676,8 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
 
         const val INFO_JS = """
             (() => {
-              if (location.hostname !== "jwgl-haust-edu-cn-s.haust.edu.cn") return "";
+              if (location.hostname !== "jwgl-haust-edu-cn-s.haust.edu.cn" &&
+                  location.hostname !== "jwgl.haust.edu.cn") return "";
               const text = (document.body?.innerText || '').replace(/\s+/g, ' ');
               const n = text.match(/您好[，,\s]*([\u4e00-\u9fa5]{2,4})/) ||
                 text.match(/([\u4e00-\u9fa5]{2,4})\s*[（(]\s*\d{8,}\s*[)）]/) ||
@@ -615,16 +697,17 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
                 if (w > 0) { weekNum = w; break; }
               }
               if (!weekNum) {
-                const nodes = document.querySelectorAll('[id*="week" i],[class*="week" i],[data-week]');
+                const nodes = document.querySelectorAll('[data-current-week],.week-info[data-week],#currentWeek,#curWeek,[name="currentWeek"],[name="curWeek"]');
                 for (const el of nodes) {
-                  const raw = el.getAttribute('data-week') || el.innerText || '';
-                  const w = pickWeek(String(raw).match(/(\d{1,2})/));
+                  const raw = el.getAttribute('data-current-week') || el.getAttribute('data-week') ||
+                    el.value || el.innerText || '';
+                  const w = pickWeek(String(raw).trim().match(/^(\d{1,2})$/));
                   if (w > 0) { weekNum = w; break; }
                 }
               }
               if (!weekNum) {
                 const html = document.documentElement?.innerHTML || '';
-                const hm = html.match(/(?:currentWeek|curWeek|weekIndex)\s*[:=]\s*['"]?(\d{1,2})['"]?/);
+                const hm = html.match(/\b(?:currentWeek|curWeek)['"]?\s*[:=]\s*['"]?(\d{1,2})(?!\d)/);
                 weekNum = pickWeek(hm);
               }
               const id = text.match(/(?:学号[：:\s]*|[（(])(\d{8,20})(?!\d)/);
@@ -655,14 +738,24 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
             })()
         """
 
+        private const val CLASSROOM_SESSION_JS = """
+            (() => {
+              if (location.origin !== 'https://idle-classroom.haust.edu.cn') return '';
+              const params = new URLSearchParams(location.search);
+              return params.get('token') || params.get('idToken') ||
+                localStorage.getItem('X-Id-Token') || localStorage.getItem('userToken') || '';
+            })()
+        """
         private const val EAMS_PAGE_INFO = """
             (() => {
-              const html = document.documentElement?.innerHTML || '';
-              const ids = html.match(/ids\s*=\s*['"]?(\d+)/i);
-              const semester = document.cookie.match(/(?:^|;\s*)semester\.id=(\d+)/) ||
-                document.querySelector('[name="semester.id"]')?.value?.match(/^(\d+)$/) ||
-                html.match(/semester\.id\s*=\s*['"]?(\d+)/i);
-              return JSON.stringify({ids:ids ? ids[1] : '', semester:semester ? semester[1] : ''});
+              const html = document.documentElement?.outerHTML || '';
+              const ids = (html.match(/addInput\(\s*form\s*,\s*["']ids["']\s*,\s*["'](\d+)["']/i) || [])[1] ||
+                document.querySelector('input[name="ids"]')?.value || (html.match(/ids\s*=\s*['"]?(\d+)/i) || [])[1] || '';
+              const semester = (document.cookie.match(/(?:^|;\s*)semester\.id=(\d+)/) || [])[1] ||
+                document.querySelector('#semesterCalendar_target')?.value ||
+                document.querySelector('[name="semester.id"]')?.value ||
+                document.querySelector('select[name="project.id"]')?.value || '';
+              return JSON.stringify({ids, semester});
             })()
         """
         private const val NOTICE_SCRIPT = """
@@ -709,13 +802,11 @@ class CampusHiddenBrowser(context: Context, private val jar: CampusCookieJar) {
                 !p.contains("/sso/", ignoreCase = true)
         }
 
-        private fun isEamsTablePage(raw: String): Boolean {
-            val url = raw.toHttpUrlOrNull() ?: return false
-            return url.host == EAMS_HOST && url.encodedPath.startsWith("/eams/")
-        }
+        private fun isEamsTablePage(raw: String): Boolean = EamsNavigation.isEamsPage(raw)
 
         internal fun isSchoolLogin(raw: String): Boolean {
             val url = raw.toHttpUrlOrNull() ?: return false
+            if (EamsNavigation.isVpnShortcut(raw)) return false
             return url.host in setOf("cas.haust.edu.cn", "cas-haust-edu-cn-s.haust.edu.cn", "vpn.haust.edu.cn", "webvpn.haust.edu.cn") ||
                 url.encodedPath.contains("login", true)
         }
