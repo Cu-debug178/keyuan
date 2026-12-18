@@ -147,6 +147,10 @@ object GlassEffects {
             return composable.eval(clamp(point, float2(0.5), sampleSize - 0.5));
         }
 
+        float3 unpremul(half4 c) {
+            return c.a > 0.0001 ? float3(c.rgb) / float(c.a) : float3(0.0);
+        }
+
         half4 main(float2 fragCoord) {
             float2 point = fragCoord - samplePadding;
             float2 halfSize = iResolution * 0.5;
@@ -167,17 +171,23 @@ object GlassEffects {
             // engine.ts:1410-1411: magnify pulls samples towards the centre; bend follows pow(edge, bendCurve).
             float2 samplePoint = fragCoord + p * magnify;
             float2 bend = -dir * (rim * refractionPx);
-            // engine.ts:1005-1010 bent(): 三通道在 bend*(1±split) 独立读取（R 外弯、G 中心、B 内弯），
-            // 各按自身 alpha 反预乘后沿用中心 alpha，避免透明源边缘串色。
+            // engine.ts:1005-1010 / 1363-1376 bent()：沿弯折方向 7 次采样，R 偏远端、G 居中、B 偏近端，
+            // 各通道按 1 / 0.6667 / 0.3333 权重线性混合；透明源按 alpha 反预乘后沿用中心 alpha。
             half4 color = sampleBackdrop(samplePoint + bend);
-            if (colorSplit > 0.0 && rim > 0.0 && color.a > 0.0) {
-                half4 red = sampleBackdrop(samplePoint + bend * (1.0 + colorSplit));
-                half4 blue = sampleBackdrop(samplePoint + bend * (1.0 - colorSplit));
-                if (red.a > 0.0) color.r = red.r / red.a * color.a;
-                if (blue.a > 0.0) color.b = blue.b / blue.a * color.a;
-                // green stays at centre bend
-            } else if (colorSplit > 0.0 && color.a > 0.0) {
-                color = sampleBackdrop(samplePoint + bend);
+            if (colorSplit > 0.0 && rim > 0.0) {
+                float split = colorSplit;
+                float3 a = unpremul(sampleBackdrop(samplePoint + bend * (1.0 + split)));
+                float3 b = unpremul(sampleBackdrop(samplePoint + bend * (1.0 + split * 0.6667)));
+                float3 c = unpremul(sampleBackdrop(samplePoint + bend * (1.0 + split * 0.3333)));
+                float3 d = unpremul(sampleBackdrop(samplePoint + bend));
+                float3 f = unpremul(sampleBackdrop(samplePoint + bend * (1.0 - split * 0.3333)));
+                float3 g = unpremul(sampleBackdrop(samplePoint + bend * (1.0 - split * 0.6667)));
+                float3 k = unpremul(sampleBackdrop(samplePoint + bend * (1.0 - split)));
+                float3 bentRgb = float3(
+                    (a.r + b.r * 0.6667 + c.r * 0.3333) * 0.5,
+                    (b.g * 0.3333 + c.g * 0.6667 + d.g + f.g * 0.6667 + g.g * 0.3333) / 3.0,
+                    (f.b * 0.3333 + g.b * 0.6667 + k.b) * 0.5);
+                color = half4(clamp(bentRgb, 0.0, 1.0) * float(color.a), color.a);
             }
             // 磨砂（engine.ts:1385-1428）：只在玻璃内部生效（dist<0）；
             // 边缘 sigma 按 frostEdge * rim^1.3 加深；13 抽头高斯核近似 frosted() 的 patch 采样。
@@ -203,37 +213,50 @@ object GlassEffects {
                 color = mix(color, frost, clamp(frostMix, 0.0, 1.0));
             }
 
-            // 边缘环境反射 MIRROR：只在玻璃内部（dist<0）读玻璃外的邻居色；
-            // 与「玻璃下方的本底」比较，颜色差异经增益后提亮/压暗边缘。
+            // 边缘环境反射 MIRROR（engine.ts:1508-1562）：只在玻璃内部（dist<0）从玻璃轮廓
+            // rimAt = point - dir*dist 向外看 3×3 软补丁；下方按相反方向取同权重样本作为本底，
+            // 再以 (seen-under)*gain 求边缘着色与提亮，避免把玻璃自身透出的颜色误当邻居。
             if (mirrorOn > 0.5 && dist < 0.0 && color.a > 0.0) {
                 float insideEdge = -dist;
                 float depthPx = max(1.0, mirrorDepth * min(halfSize.x, halfSize.y));
                 float into = clamp(insideEdge / depthPx, 0.0, 1.0);
                 float look = mirrorReach * (1.0 - into);
+                float2 rimAt = point - dir * dist;
                 float2 across = float2(-dir.y, dir.x) * 2.0;
-                float3 under = float3(color.rgb) / float(color.a);
+                float inside = min(halfSize.x, halfSize.y);
+                float3 baseUnder = unpremul(color);
                 float3 seen = float3(0.0);
+                float3 beneath = float3(0.0);
                 for (int i = 0; i < 3; i++) {
+                    float share = i == 0 ? 0.25 : (i == 1 ? 0.35 : 0.4);
                     float ahead = look * (0.4 + 0.3 * float(i));
-                    float2 outward = fragCoord + dir * ahead;
-                    float2 inward = fragCoord - dir * min(ahead, min(halfSize.x, halfSize.y));
+                    float2 outward = rimAt + dir * ahead;
                     half4 s1 = sampleBackdrop(outward);
                     half4 s2 = sampleBackdrop(outward + across);
                     half4 s3 = sampleBackdrop(outward - across);
-                    float3 se = float3(s1.a > 0.0 ? s1.rgb / float(s1.a) : vec3(0.0));
-                    float3 sa = float3(s2.a > 0.0 ? s2.rgb / float(s2.a) : se);
-                    float3 sb = float3(s3.a > 0.0 ? s3.rgb / float(s3.a) : se);
-                    seen += (se * 0.4 + sa * 0.3 + sb * 0.3) * (i == 0 ? 0.25 : (i == 1 ? 0.35 : 0.4));
-                    // 记录玻璃下方内容（避免把穿透的自己当成邻居）
+                    float3 se = unpremul(s1);
+                    float3 sa = s2.a > 0.0 ? unpremul(s2) : se;
+                    float3 sb = s3.a > 0.0 ? unpremul(s3) : se;
+                    seen += (se * 0.4 + sa * 0.3 + sb * 0.3) * share;
+                    float2 inward = rimAt - dir * min(ahead, inside);
                     half4 u1 = sampleBackdrop(inward);
-                    under = mix(under, float3(u1.a > 0.0 ? u1.rgb / float(u1.a) : under), 0.35);
+                    half4 u2 = sampleBackdrop(inward + across);
+                    half4 u3 = sampleBackdrop(inward - across);
+                    float3 ue = unpremul(u1);
+                    float3 ua = u2.a > 0.0 ? unpremul(u2) : ue;
+                    float3 ub = u3.a > 0.0 ? unpremul(u3) : ue;
+                    beneath += (ue * 0.4 + ua * 0.3 + ub * 0.3) * share;
                 }
+                float3 lies = abs(beneath - baseUnder);
+                float lieMax = max(max(lies.r, lies.g), lies.b);
+                float3 under = mix(baseUnder, beneath, smoothstep(0.08, 0.24, lieMax));
                 float3 differs = (seen - under) * mirrorGain;
-                float much = min(max(max(abs(differs.r), abs(differs.g)), abs(differs.b)), 1.0);
-                float3 hue = differs / max(max(max(abs(differs.r), abs(differs.g)), abs(differs.b)), 1e-4);
+                float muchRaw = max(max(abs(differs.r), abs(differs.g)), abs(differs.b));
+                float3 hue = differs / max(muchRaw, 1e-4);
+                float much = min(muchRaw, 1.0);
                 float band = pow(1.0 - into, mirrorFall) * mirrorBand * smoothstep(0.0, 7.0, insideEdge);
                 float mirror = clamp(band, 0.0, 1.0) * much;
-                float3 glassNow = float3(color.rgb) / float(color.a);
+                float3 glassNow = unpremul(color);
                 glassNow *= 1.0 - max(-hue, 0.0) * mirror * mirrorDim;
                 glassNow += max(clamp(under + hue, 0.0, 1.0) - glassNow, 0.0) * mirror;
                 color.rgb = half3(clamp(glassNow, 0.0, 1.0)) * color.a;
