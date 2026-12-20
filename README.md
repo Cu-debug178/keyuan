@@ -89,7 +89,8 @@ python scripts/check_no_version_check.py
 ## 致谢与许可
 
 - 原项目：[`asweopqvcbmbko-cmyk/kexiaomiao`](https://github.com/asweopqvcbmbko-cmyk/kexiaomiao)（MIT License）
+- Android 原生改写来源：[`QianZe0628/kexiaomiao-android`](https://github.com/QianZe0628/kexiaomiao-android)（MIT License），本仓库在其基础上进行二次开发
 - 地图数据与模型来源：见 `app/src/main/assets/` 内附许可文件
-- 本项目以 [MIT License](LICENSE) 开源
+- 本项目以 [MIT License](LICENSE) 开源，并保留原项目的版权声明与许可声明
 
 > 科小喵为学生自发维护的非官方开源工具，与河南科技大学官方及超星官方无隶属关系。
