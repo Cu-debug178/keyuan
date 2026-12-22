@@ -140,34 +140,33 @@ class DauAnalyticsTest {
     @Test fun sameEventDeduplicatesOncePerDayPerFeatureAcrossSession() = runBlocking {
         val f = Fixture()
         f.consent.setEnabled(true)
-        assertTrue(f.reporter.track(AppEventName.HK_PREVIEW))
+        assertTrue(f.reporter.track(AppEventName.OPEN_SCHEDULE))
         f.now = 5_000L
-        assertFalse(f.reporter.track(AppEventName.HK_PREVIEW))
+        assertFalse(f.reporter.track(AppEventName.OPEN_SCHEDULE))
         assertTrue(f.reporter.track(AppEventName.OPEN_FASTCODE))
         f.today = "2026-12-16"
-        assertTrue(f.reporter.track(AppEventName.HK_PREVIEW))
+        assertTrue(f.reporter.track(AppEventName.OPEN_SCHEDULE))
         assertEquals(3, f.calls.size)
     }
 
     @Test fun payloadHasOnlyTheAllowedFieldsAndAllEventPathsArePinned() {
         val catalog = mapOf(
-            "tab_home" to "/home", "tab_dashboard" to "/dashboard", "tab_resources" to "/resources",
+            "tab_home" to "/home", "tab_dashboard" to "/dashboard",
             "tab_chargers" to "/chargers", "tab_profile" to "/profile",
             "open_fastcode" to "/tool/fastcode", "open_classrooms" to "/tool/classrooms", "open_schedule" to "/tool/schedule",
             "open_notices" to "/tool/notices", "open_exam" to "/tool/exam", "open_card" to "/tool/card",
-            "hk_preview" to "/resources/preview", "hk_ai" to "/resources/ai", "hk_gpa" to "/resources/gpa",
         )
         assertEquals(catalog, AppEventName.entries.associate { it.wireName to it.meta.path })
         assertNull(AppEventName.parse("login_account"))
         assertEquals("https://cloud.umami.is/api/send", UMAMI_ENDPOINT)
         assertEquals(8000L, DAU_TIMEOUT_MS)
-        val raw = dauPayload(AppEventName.HK_AI.meta, "v0.3.5", DauScreen(411, 914))
+        val raw = dauPayload(AppEventName.OPEN_EXAM.meta, "v0.3.5", DauScreen(411, 914))
         assertEquals(setOf("type", "payload"), raw.keys)
         val payload = raw.getValue("payload").jsonObject
         assertEquals(setOf("website", "hostname", "language", "screen", "url", "title", "tag", "name"), payload.keys)
         assertEquals("v0.3.5", payload.getValue("tag").jsonPrimitive.content)
         assertEquals("411x914", payload.getValue("screen").jsonPrimitive.content)
-        assertEquals("AI 专区", payload.getValue("name").jsonPrimitive.content)
+        assertEquals("考试安排", payload.getValue("name").jsonPrimitive.content)
         val page = dauPayload(AppEventName.TAB_HOME.meta, "unsafe?account=123", DauScreen(0, 0)).getValue("payload").jsonObject
         assertFalse(page.containsKey("name"))
         assertEquals("vunknown", page.getValue("tag").jsonPrimitive.content)

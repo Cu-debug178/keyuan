@@ -156,6 +156,11 @@ fun ChargerListScreen(
     val context = LocalContext.current
     val storeState by app.chargeStore.state.collectAsState()
     val liveStatus by app.chargeLive.statusFlow.collectAsState()
+    // 校区偏好（全局设置：首页地图与充电列表/统计共用），一律默认西苑。
+    val userPrefs by app.prefs.preferences.collectAsState(
+        initial = cn.edu.haust.campusassistant.core.datastore.UserPreferences(),
+    )
+    val campusSel = userPrefs.mapCampus.ifBlank { CampusMapPois.CAMPUS_XIYUAN }
     val dark = LocalIsDark.current
     val ink = if (dark) CCDarkColor.Ink else CCColor.Ink
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
@@ -211,6 +216,20 @@ fun ChargerListScreen(
             }
         }
     }
+
+    // ── 按校区筛选列表与统计（全局默认校区偏好，默认西苑）──────────────────
+    // 站点名含「西苑/南院/北院」归西苑，其余归开元（与收藏/订阅埋点同一判定与回退）。
+    val campusRows = remember(resolvedRows, campusSel) {
+        resolvedRows.filter { row ->
+            val campus = CampusMapPois.detectCampusFromText(row.rawName.ifBlank { row.name })
+                ?: CampusMapPois.CAMPUS_KAIYUAN
+            campus == campusSel
+        }
+    }
+    val campusTotalPorts = remember(campusRows) { campusRows.sumOf { it.totalPorts } }
+    val campusFreePorts = remember(campusRows) { campusRows.sumOf { it.freePorts } }
+    val campusChargingPorts = remember(campusRows) { campusRows.sumOf { it.chargingPorts } }
+    val campusDeviceCount = remember(campusRows) { campusRows.sumOf { it.deviceCount } }
 
     // ── 灵动岛 / 后台轮询引导动作（对齐 `ChargersPage.tsx:1003-1103`） ──────
     fun enableBackgroundPoll() {
@@ -293,9 +312,9 @@ fun ChargerListScreen(
 
     val favorites = storeState.favorites
     val subscriptions = storeState.subscriptions
-    val rows = remember(resolvedRows, filter, sort, query, favorites, only) {
+    val rows = remember(campusRows, filter, sort, query, favorites, only) {
         val keyword = query.trim().lowercase()
-        val base = resolvedRows.filter { row ->
+        val base = campusRows.filter { row ->
             when {
                 only != null -> row.key in only
                 filter == "fav" -> favorites?.contains(row.key) == true
@@ -613,12 +632,22 @@ fun ChargerListScreen(
                 else -> {
                     ChargerListContent(
                         title = if (only != null) "我的收藏" else "充电桩",
-                        allRows = resolvedRows,
+                        allRows = campusRows,
                         visibleRows = rows,
-                        deviceCount = storeState.devices.size,
-                        totalPorts = storeState.totalPorts,
-                        freePorts = storeState.freePorts,
-                        chargingPorts = storeState.chargingPorts,
+                        deviceCount = campusDeviceCount,
+                        totalPorts = campusTotalPorts,
+                        freePorts = campusFreePorts,
+                        chargingPorts = campusChargingPorts,
+                        campus = campusSel,
+                        onCampusChange = { target ->
+                            if (target != campusSel) {
+                                scope.launch { app.prefs.setMapCampus(target) }
+                                app.chargeTrack.track(
+                                    "campus_switch",
+                                    ChargeTrack.Opts(page = "app/chargers", campus = target),
+                                )
+                            }
+                        },
                         loading = storeState.loading,
                         error = storeState.error,
                         isLocalCache = isLocalCache,
@@ -703,6 +732,9 @@ internal fun ChargerListContent(
     totalPorts: Int,
     freePorts: Int,
     chargingPorts: Int,
+    /** 全局默认校区（与首页地图共用偏好）；列表与 KPI 已按该校区过滤。 */
+    campus: String = CampusMapPois.CAMPUS_XIYUAN,
+    onCampusChange: (String) -> Unit = {},
     loading: Boolean,
     error: String?,
     isLocalCache: Boolean,
@@ -789,6 +821,22 @@ internal fun ChargerListContent(
                             names + more + " · 共 " + favoritesFree.sumOf { it.freePorts } + " 个空闲口",
                             CCColor.Available,
                             { onFilterChange("fav") },
+                        )
+                    }
+
+                    // 校区切换：写入全局偏好，首页地图与统计同步跟随（默认西苑）。
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ChargeChip(
+                            "西苑",
+                            { onCampusChange(CampusMapPois.CAMPUS_XIYUAN) },
+                            campus != CampusMapPois.CAMPUS_KAIYUAN,
+                            icon = CCIcons.Map,
+                        )
+                        ChargeChip(
+                            "开元",
+                            { onCampusChange(CampusMapPois.CAMPUS_KAIYUAN) },
+                            campus == CampusMapPois.CAMPUS_KAIYUAN,
+                            icon = CCIcons.Map,
                         )
                     }
 
@@ -890,7 +938,7 @@ internal fun ChargerListContent(
                         )
                         visibleRows.isEmpty() -> CCEmpty(
                             title = "没有匹配的楼栋",
-                            sub = "换个关键词或筛选条件试试。",
+                            sub = if (allRows.isEmpty()) "当前校区暂无站点数据，可切换校区或下拉刷新。" else "换个关键词或筛选条件试试。",
                             icon = CCIcons.Bolt,
                         )
                     }

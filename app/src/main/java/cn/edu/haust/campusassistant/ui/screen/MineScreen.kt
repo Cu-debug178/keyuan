@@ -288,6 +288,7 @@ fun MineScreen(
     DisposableEffect(Unit) { onDispose { onInSubChange(false) } }
     var query by remember { mutableStateOf("") }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showCampusDialog by remember { mutableStateOf(false) }
     var showResetDeviceConfirm by remember { mutableStateOf(false) }
     var showSchoolAccount by remember { mutableStateOf(false) }
     var showClearCampusConfirm by remember { mutableStateOf(false) }
@@ -751,6 +752,15 @@ fun MineScreen(
                             )
                             CCSettingDivider(iosIcon = true)
                             CCSettingRow(
+                                title = "默认校区",
+                                description = "首页地图与充电桩列表、统计通用",
+                                value = if (prefs.mapCampus == "kaiyuan") "开元校区" else "西苑校区",
+                                icon = CCIcons.Map,
+                                iosTone = CCIosIconTone.Teal,
+                                onClick = { showCampusDialog = true },
+                            )
+                            CCSettingDivider(iosIcon = true)
+                            CCSettingRow(
                                 title = "推送与提醒",
                                 description = if (pushEnabled) "上课、考试、作业、低电量与早报原生通知" else "开启后按课表与待办自动发送系统提醒",
                                 value = pushValue,
@@ -940,6 +950,9 @@ fun MineScreen(
                             if (rowMatches("外观主题", null, prefs.themeMode.label, "")) {
                                 add(SearchHit("外观主题", null, prefs.themeMode.label, false, false, "sun", CCIosIconTone.Amber) { showThemeDialog = true })
                             }
+                            if (rowMatches("默认校区", "首页地图与充电桩列表、统计通用", if (prefs.mapCampus == "kaiyuan") "开元校区" else "西苑校区", "")) {
+                                add(SearchHit("默认校区", null, if (prefs.mapCampus == "kaiyuan") "开元校区" else "西苑校区", false, false, "map", CCIosIconTone.Teal) { showCampusDialog = true })
+                            }
                             if (rowMatches("推送与提醒", if (pushEnabled) "上课、考试、作业、低电量与早报原生通知" else "开启后按课表与待办自动发送系统提醒", pushValue, "")) {
                                 add(SearchHit("推送与提醒", null, pushValue, pushEnabled, !pushEnabled && studyState.courses.courses.isNotEmpty(), "bell", CCIosIconTone.Red) { page = ProfileSubPage.NOTIFICATIONS })
                             }
@@ -1115,6 +1128,38 @@ fun MineScreen(
                     )
                 }
                 Text("设置保存在本机。跟随系统会自动响应设备主题变化。", color = pal.secondary.copy(alpha = 0.72f), fontSize = 12.sp)
+            }
+        }
+    }
+
+    // ── 默认校区弹窗（全局设置：首页地图 / 充电桩列表与统计共用）──────────
+    if (showCampusDialog) {
+        CCModal(
+            title = "默认校区",
+            subtitle = null,
+            onClose = { showCampusDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("首页地图、充电桩列表与统计默认显示所选校区；默认西苑，可随时切换。", color = pal.secondary, fontSize = 13.5.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PfChoiceRow(
+                        label = "西苑校区",
+                        selected = prefs.mapCampus != "kaiyuan",
+                        icon = CCIcons.Map,
+                        pal = pal,
+                        modifier = Modifier.weight(1f),
+                        onClick = { scope.launch { app.prefs.setMapCampus("xiyuan") } },
+                    )
+                    PfChoiceRow(
+                        label = "开元校区",
+                        selected = prefs.mapCampus == "kaiyuan",
+                        icon = CCIcons.Map,
+                        pal = pal,
+                        modifier = Modifier.weight(1f),
+                        onClick = { scope.launch { app.prefs.setMapCampus("kaiyuan") } },
+                    )
+                }
+                Text("设置保存在本机，重启后仍生效；首页地图右上角也可快速切换。", color = pal.secondary.copy(alpha = 0.72f), fontSize = 12.sp)
             }
         }
     }
@@ -1649,7 +1694,7 @@ private fun PrivacySubPage(
         // 文案逐字对齐 Profile.tsx:185-214。
         "1. 本地优先与零教务中转服务器" to "科小喵是一款纯本地运行的开源校园助手。你的教务课表、考试安排、通知缓存、电费读数、校园卡余额与学习通待办均由本机直接与河南科技大学官方系统或超星官方接口通信，不经过开发者或任何第三方中转服务器，开发者在物理上无法接触、查看或存储你的任何校园账号与个人业务数据。",
         "2. 账号凭据本机硬件加密存储" to "当你主动勾选「保存密码」时，统一身份认证账号密码与学习通凭据仅保存在本机 Android Keystore（AES-256-GCM）硬件加密存储区中，且应用已禁用系统云备份（allowBackup=false），仅用于断网重连、应用升级后静默续登与电费认证换票。未勾选保存密码时，凭据仅用于当次登录流程，不落盘留存。",
-        "3. 联网访问范围说明" to "应用仅在必要时访问以下合法域名：学校官方教务/通知/统一认证/统一支付平台（*.haust.edu.cn）、校园电控平台（17wanxiao.com）、超星学习通官方接口（*.chaoxing.com）、充电桩聚合接口（charge.qianze.top，匿名设备凭证与校园账号完全隔离）、河科汇公开资料库（files.luoyangcampus.cn）、可关闭的匿名统计（cloud.umami.is）以及 GitHub / jsDelivr 云端版本更新清单。",
+        "3. 联网访问范围说明" to "应用仅在必要时访问以下合法域名：学校官方教务/通知/统一认证/统一支付平台（*.haust.edu.cn）、校园电控平台（17wanxiao.com）、超星学习通官方接口（*.chaoxing.com）、充电桩聚合接口（charge.qianze.top，匿名设备凭证与校园账号完全隔离）、可关闭的匿名统计（cloud.umami.is）以及 GitHub / jsDelivr 云端版本更新清单。",
         "4. 权限最小化原则" to "应用不申请通讯录、短信、通话记录、相机或麦克风等敏感权限。定位权限仅在你主动点击地图定位或充电桩步行测距时按需请求，且绝不上传位置坐标；相册写入、通知提醒与未知来源安装权限仅在你使用对应功能时按系统规范申请。",
         "5. 匿名活跃与功能热度统计（可一键关闭）" to "为帮助作者了解每日使用人数与常用功能以便优先维护，应用默认仅发送匿名页面路径、版本号与白名单功能热度计数，绝不采集学号、姓名、Cookie、精准定位或设备硬件号。你可以在下方随时一键关闭，关闭后零统计请求。",
         "6. 随时可控与彻底清除" to "你可以随时在「设置 → 退出学习通」单独清除学习通会话与缓存，或在「设置 → 清除登录凭据」一键彻底销毁本机所有已保存凭据、Cookie、诊断日志、桌面小组件数据与账号缓存。项目全部源代码以 MIT 协议公开，欢迎随时审计。",
@@ -2707,6 +2752,7 @@ private fun iconOf(name: String): ImageVector = when (name) {
     "heart" -> CCIcons.Heart
     "chat" -> CCIcons.Chat
     "storage" -> CCIcons.Storage
+    "map" -> CCIcons.Map
     "logout" -> CCIcons.Logout
     "warning" -> CCIcons.Warning
     "bolt" -> CCIcons.Bolt

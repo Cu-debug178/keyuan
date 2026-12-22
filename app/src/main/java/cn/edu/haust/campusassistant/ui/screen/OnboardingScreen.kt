@@ -249,7 +249,7 @@ fun OnboardingScreen(
                         when (shown) {
                             0 -> OnboardingAppearance(theme, campus,
                                 { if (theme != it) { haptics.light(); onChangeTheme(it) } },
-                                { if (campus.ifBlank { "kaiyuan" } != it) { haptics.light(); onChangeCampus(it) } },
+                                { if (campus.ifBlank { "xiyuan" } != it) { haptics.light(); onChangeCampus(it) } },
                                 colors)
                             1 -> OnboardingFeatures(colors, trust = false)
                             2 -> OnboardingColleges(
@@ -375,10 +375,10 @@ private fun OnboardingAppearance(
             }
         }
         OobePanel(colors) {
-            Text("常驻校区（首页 3D 地图默认定位）", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
+            Text("默认校区（地图 / 充电桩统计通用，默认西苑）", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colors.muted)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (option in ONBOARDING_CAMPUSES) {
-                    val chosen = option.id == campus.ifBlank { "kaiyuan" }
+                    val chosen = option.id == campus.ifBlank { "xiyuan" }
                     val fg by animateColorAsState(
                         targetValue = if (chosen) colors.brand else colors.ink,
                         animationSpec = tween(160),

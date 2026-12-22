@@ -20,7 +20,6 @@ import cn.edu.haust.campusassistant.feature.notices.NoticesUiState
 import cn.edu.haust.campusassistant.feature.notices.NoticeRegistry
 import cn.edu.haust.campusassistant.feature.study.BellSchedule
 import cn.edu.haust.campusassistant.feature.study.StudyUiState
-import cn.edu.haust.campusassistant.feature.study.dashboardAllTodos
 import cn.edu.haust.campusassistant.ui.screen.home.HomeClass
 import cn.edu.haust.campusassistant.ui.screen.home.HomeClassPhase
 import cn.edu.haust.campusassistant.ui.screen.home.HomeExam
@@ -205,13 +204,6 @@ data class Feed(
             )
         }
 
-        val todoCount = if (study.chaoxing.loggedIn && !study.chaoxing.authRequired && !study.chaoxingAuthRequired) {
-            dashboardAllTodos(study, prefs)
-                .count { it.key !in prefs.manualDoneTodos }
-        } else {
-            null
-        }
-
         return HomeUiState(
             dayText = dayText,
             dateText = dateText,
@@ -221,7 +213,6 @@ data class Feed(
             unreadCount = unreadNoticesAll.size,
             notices = homeNotices,
             classes = homeClasses,
-            todoCount = todoCount,
             powerTab = HomePowerTab.AIRCON,
             aircon = null,
             dorm = null,

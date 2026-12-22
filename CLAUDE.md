@@ -5,10 +5,11 @@
 ## 应用与模块
 
 - 应用名为「科小喵」，包名 `cn.edu.haust.campusassistant`。当前发布标识为 `versionCode 41` / `versionName 0.3.5`，minSdk 26，compileSdk / targetSdk 36。
-- `:app` 使用 Kotlin、Jetpack Compose 和 Material 3。一级导航为首页、学习通、资料、充电桩、我的。首页包含通知入口和 MapLibre 双校区离线矢量地图，`CampusMapView` 提供 2D 降级。高德与百度步行导航由系统 Intent 打开。
+- `:app` 使用 Kotlin、Jetpack Compose 和 Material 3。一级导航为首页、课程、充电桩、我的（资料模块已移除）；课程 tab 固定为周一至周日的每周课程表。首页包含通知入口和 MapLibre 双校区离线矢量地图，`CampusMapView` 提供 2D 降级。高德与百度步行导航由系统 Intent 打开。
 - `:core:capability` 提供 Android 版本能力、系统通知、触觉和玻璃效果，`:core:design` 提供设计令牌、玻璃组件、动画与底栏。Android 版本判断统一放在 `:core:capability`。
 - `:core:network` 隔离充电、学校、学习通和统计客户端。`:core:datastore` 管理偏好、Keystore 凭据和设备状态，`:core:database` 管理 Room 缓存，`:core:model` 和 `:core:common` 提供领域模型与共享逻辑。
-- `:feature:study` 管理教务、课表与学习通，`:feature:notices` 管理通知和校园卡，`:feature:hekehui` 管理资料库和 PDF/DOCX 预览。`:widget` 提供课表小组件。
+- `:feature:study` 管理教务、课表与学习通，`:feature:notices` 管理通知和校园卡。`:widget` 提供课表小组件。
+- 校区偏好为全局设置（默认西苑，选开元需用户显式选择）：首页地图、充电列表与统计共用；首页地图视图模式与快捷筛选按钮状态持久化。
 
 ## 数据和业务规则
 

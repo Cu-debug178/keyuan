@@ -96,7 +96,6 @@ dependencies {
     implementation(project(":core:capability"))
     implementation(project(":feature:study"))
     implementation(project(":feature:notices"))
-    implementation(project(":feature:hekehui"))
     implementation(project(":widget"))
 
     implementation(libs.androidx.work.runtime.ktx)

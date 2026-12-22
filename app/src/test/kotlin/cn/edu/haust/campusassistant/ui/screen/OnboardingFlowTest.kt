@@ -9,11 +9,12 @@ class OnboardingFlowTest {
     fun fourStepsUseTheReferenceTextInOrder() {
         assertEquals(listOf(
             "你好，科小喵" to "河南科技大学校园助手，先挑一个顺眼的外观和常驻校区。",
-            "校园日常，一屏搞定" to "从查课表、找充电桩到下复习资料、取快递，全都就手好用。",
+            "校园日常，一屏搞定" to "从查课表、找充电桩到取快递、查空教室，全都就手好用。",
             "订阅你的学院通知" to "勾选所属学院（最多 5 个），全校与学院重要通知第一时间直达。",
             "开启有条不紊的校园生活" to "绑定校园账号同步真实课表、电费与成绩，也可以先体验示例数据。",
         ), ONBOARDING_STEPS)
-        assertEquals(listOf("kaiyuan", "xiyuan"), ONBOARDING_CAMPUSES.map { it.id })
+        // 全局默认西苑：引导页校区顺序西苑在前，开元需用户显式选择
+        assertEquals(listOf("xiyuan", "kaiyuan"), ONBOARDING_CAMPUSES.map { it.id })
         assertEquals(4, CORE_CARDS.size)
         assertEquals(3, ONBOARDING_TRUST.size)
     }

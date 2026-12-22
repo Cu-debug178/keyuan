@@ -77,12 +77,14 @@ data class UserPreferences(
     /** 课表视图偏好（参考端 `haust-kxm-sched-view`：`day` / `week`，默认 `day`）。 */
     val scheduleViewMode: String = "day",
     /**
-     * 首页地图当前校区（`kaiyuan` / `xiyuan`）。空串 = 用户尚未手动固定，
-     * 首次进入按今日课表与绑定宿舍自动探测（`detectDefaultCampus`）。
-     *
-     * 对应参考站 `Home.tsx:85-93` 的 `haust-map-campus` localStorage 键。
+     * 全局默认校区（`kaiyuan` / `xiyuan`）——首页地图、充电桩列表与统计共用。
+     * 一律默认西苑；只有用户显式选择开元后才切换（不再按课表/宿舍自动探测）。
      */
-    val mapCampus: String = "",
+    val mapCampus: String = "xiyuan",
+    /** 首页地图视图模式（`d25` / `d3` / `d2`），跨会话保存。 */
+    val homeMapMode: String = "d25",
+    /** 首页 dock 展开的 POI 类别（空串 / `express` / `bath` / `charger`），跨会话保存。 */
+    val homeDockPoi: String = "",
     /** 新手引导完成标记（参考端 `haust:onboarding_v2 = '1'`，`snapshot.ts:204`）。 */
     val onboardingCompleted: Boolean = false,
     val completedLegacyOnboarding: Boolean = false,
@@ -144,7 +146,14 @@ class AppPrefs internal constructor(
                 else -> "auto"
             },
             scheduleViewMode = if (p[K_SCHEDULE_VIEW] == "week") "week" else "day",
-            mapCampus = p[K_MAP_CAMPUS].orEmpty(),
+            mapCampus = if (p[K_MAP_CAMPUS] == "kaiyuan") "kaiyuan" else "xiyuan",
+            homeMapMode = when (p[K_HOME_MAP_MODE]) {
+                "d3" -> "d3"
+                "d2" -> "d2"
+                else -> "d25"
+            },
+            homeDockPoi = p[K_HOME_DOCK_POI].orEmpty()
+                .takeIf { it == "express" || it == "bath" || it == "charger" }.orEmpty(),
             onboardingCompleted = onboarding.completed,
             completedLegacyOnboarding = onboarding.previous,
             glassMode = GlassMode.fromWire(p[K_GLASS_MODE]),
@@ -288,9 +297,24 @@ class AppPrefs internal constructor(
         store.edit { it[K_SCHEDULE_VIEW] = if (mode == "week") "week" else "day" }
     }
 
-    /** 固定首页地图校区（`kaiyuan` / `xiyuan`）。 */
+    /** 固定全局默认校区（`kaiyuan` / `xiyuan`，其余值一律回落西苑）。 */
     suspend fun setMapCampus(campusId: String) {
-        store.edit { it[K_MAP_CAMPUS] = campusId }
+        store.edit { it[K_MAP_CAMPUS] = if (campusId == "kaiyuan") "kaiyuan" else "xiyuan" }
+    }
+
+    /** 保存首页地图视图模式（`d25` / `d3` / `d2`）。 */
+    suspend fun setHomeMapMode(mode: String) {
+        store.edit {
+            it[K_HOME_MAP_MODE] = when (mode) {
+                "d3", "d2" -> mode
+                else -> "d25"
+            }
+        }
+    }
+
+    /** 保存首页 dock 展开类别（空串 = 全部收起）。 */
+    suspend fun setHomeDockPoi(poi: String) {
+        store.edit { it[K_HOME_DOCK_POI] = poi }
     }
 
     suspend fun setPowerTab(tab: String) {
@@ -457,6 +481,8 @@ class AppPrefs internal constructor(
         val K_SCHEDULE_WEEKEND = stringPreferencesKey("schedule_weekend_pref")
         val K_SCHEDULE_VIEW = stringPreferencesKey("schedule_view_mode")
         val K_MAP_CAMPUS = stringPreferencesKey("map_campus")
+        val K_HOME_MAP_MODE = stringPreferencesKey("home_map_mode")
+        val K_HOME_DOCK_POI = stringPreferencesKey("home_dock_poi")
         val K_ONBOARDING_DONE = booleanPreferencesKey(ONBOARDING_V3)
         val K_GLASS_MODE = stringPreferencesKey("glass_mode")
         val K_PUSH_PREFS = stringPreferencesKey("push_prefs")

@@ -7,22 +7,22 @@ import cn.edu.haust.campusassistant.feature.notices.NoticeRegistry
 internal const val ONBOARDING_COLLEGE_LIMIT = NoticeRegistry.MAX_SUBSCRIBED_COLLEGES
 internal val ONBOARDING_STEPS = listOf(
     "你好，科小喵" to "河南科技大学校园助手，先挑一个顺眼的外观和常驻校区。",
-    "校园日常，一屏搞定" to "从查课表、找充电桩到下复习资料、取快递，全都就手好用。",
+    "校园日常，一屏搞定" to "从查课表、找充电桩到取快递、查空教室，全都就手好用。",
     "订阅你的学院通知" to "勾选所属学院（最多 $ONBOARDING_COLLEGE_LIMIT 个），全校与学院重要通知第一时间直达。",
     "开启有条不紊的校园生活" to "绑定校园账号同步真实课表、电费与成绩，也可以先体验示例数据。",
 )
 
 internal data class OnboardingCampus(val id: String, val label: String, val subtitle: String)
 internal val ONBOARDING_CAMPUSES = listOf(
-    OnboardingCampus("kaiyuan", "开元校区", "公教 / 图书馆 / 乾嘉菁德生活区"),
     OnboardingCampus("xiyuan", "西苑校区", "1–11 号楼 / 天桥操场 / 南北苑"),
+    OnboardingCampus("kaiyuan", "开元校区", "公教 / 图书馆 / 乾嘉菁德生活区"),
 )
 
 internal data class OnboardingFeature(val title: String, val description: String)
 internal val CORE_CARDS = listOf(
     OnboardingFeature("双校区 3D 地图 + 取件快码", "离线查建筑、空教室、快递点与澡堂；淘宝/拼多多/京东等驿站一键亮身份码。"),
     OnboardingFeature("四平台充电桩 + 灵动岛", "聚合双新/乐摇摇/大功率快充实时插口明细、步行测距、后台空闲提醒与实况胶囊。"),
-    OnboardingFeature("学习通 + 河科汇资料库", "作业考试提醒合一，内置 9 大学科 PDF/DOCX 在线预览、AI 专区与 GPA 计算器。"),
+    OnboardingFeature("每周课程表 + 学习通", "周一到周日课表随时间高亮，考试直接标进课表；作业与考试提醒合一。"),
     OnboardingFeature("原生课程实况窗与推送", "课前倒计时、上课实时进度条、自动勿扰与每日 12:00 校园通知汇总。"),
 )
 internal val ONBOARDING_TRUST = listOf(

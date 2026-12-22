@@ -2,37 +2,22 @@ package cn.edu.haust.campusassistant.feature.study
 
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -69,13 +54,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -103,12 +84,10 @@ import cn.edu.haust.campusassistant.core.design.token.CCColor
 import cn.edu.haust.campusassistant.core.design.token.CCDarkColor
 import cn.edu.haust.campusassistant.core.design.token.CCMotion
 import cn.edu.haust.campusassistant.core.design.token.CCRadius
-import cn.edu.haust.campusassistant.core.design.token.CCShadow
 import cn.edu.haust.campusassistant.core.design.token.CCSpace
 import cn.edu.haust.campusassistant.core.design.token.CCThemeColor
 import cn.edu.haust.campusassistant.core.network.CampusCookieJar
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.math.abs
 
@@ -133,6 +112,7 @@ private fun categoryHue(cat: String): Int = when (cat) {
     "polit" -> 277
     "sport" -> 35
     "lab" -> 344
+    "exam" -> 4
     else -> 237
 }
 
@@ -174,12 +154,11 @@ private fun coursePalette(cat: String, dark: Boolean): CoursePalette {
 private fun scheduleAccent(dark: Boolean): Color =
     if (dark) Color(0xFFAEB9FF) else Color(0xFF4A52C7)
 
-/** 上课中状态色（`schedule-modern.css:8-9/21-22` 的 `--sm-live` / `--sm-live-bg`）。 */
-private fun liveFg(dark: Boolean): Color = if (dark) Color(0xFFA1E9BB) else Color(0xFF207048)
-private fun liveBg(dark: Boolean): Color = if (dark) Color(0xFF233E35) else Color(0xFFE5F5E9)
-
 /** 当前时间线色（`schedule-modern.css:7/20` 的 `--sm-now`）。 */
 private fun nowLineColor(dark: Boolean): Color = if (dark) Color(0xFFFF818A) else Color(0xFFCE464F)
+
+/** 周网格里的考试块：考试按日期落在周内，开考/结束时刻映射为节次区间。 */
+private data class WeekExam(val exam: ExamItem, val weekday: Int, val startPeriod: Int, val endPeriod: Int)
 
 @Composable
 fun StudyScreen(
@@ -254,11 +233,6 @@ fun StudyScreen(
     var classroomRefreshTick by remember { mutableIntStateOf(0) }
     // 课表页头副标题「M/D – M/D · 本周」（由 ScheduleTabContent 回传，`Schedule.tsx:211-214`）
     var scheduleSubtitle by remember { mutableStateOf("") }
-    // 课表日/周视图偏好（参考端 `haust-kxm-sched-view`，默认 day）：
-    // key 绑定 userPrefs.scheduleViewMode，保证 DataStore 首次回流时能覆盖初始默认值
-    var scheduleViewMode by remember(userPrefs.scheduleViewMode) {
-        mutableStateOf(userPrefs.scheduleViewMode)
-    }
     // 学习 Dashboard（D9）：设置弹层由页头按钮打开
     var chaoxingSettingsOpen by remember { mutableStateOf(false) }
 
@@ -283,7 +257,7 @@ fun StudyScreen(
         // 深色下表面色是 #000000，若被外层 padding / weight 包住会变成硬边黑块。
         val headerTitle = when (activeTab) {
             StudyTab.CLASSROOMS -> "空闲教室"
-            StudyTab.SCHEDULE -> "课表"
+            StudyTab.SCHEDULE -> "课程表"
             StudyTab.EXAMS -> "考试安排"
             StudyTab.CHAOXING -> "学习通"
         }
@@ -386,13 +360,7 @@ fun StudyScreen(
                 onLogin = { login(CampusAuthTarget.EAMS) },
                 onRefresh = ::refresh,
                 onLocateBuilding = onLocateBuilding,
-                viewMode = scheduleViewMode,
-                onViewModeChange = { v ->
-                    scheduleViewMode = v
-                    scope.launch { prefs.setScheduleViewMode(v) }
-                },
                 onSubtitleChange = { scheduleSubtitle = it },
-                onPersistWeekendPref = { if (!demo) prefs.setScheduleWeekendPref(it) },
             )
             StudyTab.EXAMS -> ExamsTabContent(
                 state = state,
@@ -469,10 +437,7 @@ fun ScheduleTabContent(
     onLogin: () -> Unit,
     onRefresh: () -> Unit,
     onLocateBuilding: ((String) -> Unit)? = null,
-    viewMode: String = "day",
-    onViewModeChange: (String) -> Unit = {},
     onSubtitleChange: (String) -> Unit = {},
-    onPersistWeekendPref: suspend (String) -> Unit = {},
 ) {
     val teachingZone = remember { ZoneId.of("Asia/Shanghai") }
     var today by remember { mutableStateOf(LocalDate.now(teachingZone)) }
@@ -494,16 +459,12 @@ fun ScheduleTabContent(
         // 参考端 `App.tsx:1464`：仅在用户没手动选过周时跟随官方当前周
         if (!weekTouched && officialWeek != null) selectedWeek = officialWeek
     }
-    var selectedDay by remember { mutableIntStateOf(todayWd) }
-    var daySlideDir by remember { mutableIntStateOf(0) }
     var weeksOpen by remember { mutableStateOf(false) }
     var detailSessionId by remember { mutableStateOf<String?>(null) }
     var conflictScope by remember { mutableStateOf<ConflictScope?>(null) }
-    var weekendPref by remember { mutableStateOf(userPrefs.scheduleWeekendPref) }
     var extrasExpanded by remember { mutableStateOf<Boolean?>(null) }
     var showAllExtras by remember { mutableStateOf(false) }
     var clockTick by remember { mutableIntStateOf(0) }
-    val scope = rememberCoroutineScope()
     val dark = LocalIsDark.current
     val reduced = LocalReducedMotion.current
     val haptics = LocalHaptics.current
@@ -511,9 +472,6 @@ fun ScheduleTabContent(
     val grey = if (dark) CCDarkColor.Grey else CCColor.Grey
     val accent = scheduleAccent(dark)
 
-    LaunchedEffect(userPrefs.scheduleWeekendPref) {
-        if (userPrefs.scheduleWeekendPref != weekendPref) weekendPref = userPrefs.scheduleWeekendPref
-    }
     // 每 15 秒刷新「现在」，驱动上课中 / 下一节 / 当前节次（`Schedule.tsx:96-104`）
     LaunchedEffect(Unit) {
         while (true) {
@@ -535,13 +493,9 @@ fun ScheduleTabContent(
     fun dateFor(day: Int): LocalDate = anchorMonday.plusDays((day - 1).toLong())
     fun dateLabel(day: Int): String =
         if (officialWeek == null) "" else "%d/%d".format(dateFor(day).monthValue, dateFor(day).dayOfMonth)
-    fun dateFull(day: Int): String =
-        if (officialWeek == null) "日期待同步" else "%d 月 %d 日".format(dateFor(day).monthValue, dateFor(day).dayOfMonth)
-
     val showWeekSelection = !state.courses.hasTable || officialWeek != null || weekTouched
     val isCurrentWeek = officialWeek != null && selectedWeek == officialWeek
-    val isToday = { d: Int -> isCurrentWeek && d == todayWd }
-    LaunchedEffect(selectedWeek, officialWeek, selectedDay, userPrefs.weekAnchorMonday, showWeekSelection) {
+    LaunchedEffect(selectedWeek, officialWeek, userPrefs.weekAnchorMonday, showWeekSelection) {
         onSubtitleChange(when {
             officialWeek == null && !weekTouched -> "教学周待同步"
             officialWeek == null -> "第 $selectedWeek 周 · 历史周浏览"
@@ -559,16 +513,29 @@ fun ScheduleTabContent(
     val conflictDays = remember(conflicts) {
         conflicts.map { WEEKDAY_LABELS.getOrElse(it.day - 1) { "" } }.filter { it.isNotBlank() }.distinct().joinToString("、")
     }
-    val hasWeekendSessions = weekSessions.any { it.weekday > 5 }
-    val showWeekends = when (weekendPref) {
-        "7" -> true
-        "5" -> false
-        else -> hasWeekendSessions
-    }
-    val hiddenWeekendAlert = !showWeekends && hasWeekendSessions
-    val visibleDays = if (showWeekends) (1..7).toList() else (1..5).toList()
-    val daySessions = remember(weekSessions, selectedDay) {
-        weekSessions.filter { it.weekday == selectedDay }.sortedBy { it.startPeriod }
+    // 固定周一至周日，不做 5/7 天切换（用户要求整周视图）
+    val visibleDays = (1..7).toList()
+    // 本周考试叠加：考试日期落在选中周内，开考/结束时刻映射为节次区间
+    val weekExams = remember(state.exams.exams, anchorMonday, today) {
+        val dateRe = Regex("(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})")
+        val periodRanges = (1..12).mapNotNull { n ->
+            val (s, e) = BellSchedule.periodTime(n, today)
+            val from = BellSchedule.parseMinutes(s)
+            val to = BellSchedule.parseMinutes(e)
+            if (from != null && to != null) Triple(n, from, to) else null
+        }
+        state.exams.exams.mapNotNull { exam ->
+            val m = dateRe.find(exam.date) ?: return@mapNotNull null
+            val date = runCatching {
+                LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
+            }.getOrNull() ?: return@mapNotNull null
+            if (date.isBefore(anchorMonday) || date.isAfter(anchorMonday.plusDays(6))) return@mapNotNull null
+            val startMin = BellSchedule.examStartMinute(exam.time) ?: return@mapNotNull null
+            val endMin = BellSchedule.examEndMinute(exam.time) ?: (startMin + 120)
+            val startPeriod = periodRanges.firstOrNull { it.third > startMin }?.first ?: 12
+            val endPeriod = periodRanges.lastOrNull { it.second < endMin }?.first ?: startPeriod
+            WeekExam(exam, date.dayOfWeek.value, startPeriod.coerceIn(1, 12), endPeriod.coerceIn(startPeriod, 12))
+        }
     }
     val detailSession = weekSessions.firstOrNull { it.id == detailSessionId }
     val unscheduledExtras = extras.filter { !it.scheduled }
@@ -584,21 +551,13 @@ fun ScheduleTabContent(
     val hasTable = state.courses.hasTable
     val loggedIn = !state.eamsAuthRequired &&
         (hasTable || state.courses.term.isNotBlank() || state.eamsError != null)
-    val needsTable = !hasTable
 
     fun selectWeek(target: Int) {
         val w = target.coerceIn(1, 20)
         weeksOpen = false
         if (w == selectedWeek && showWeekSelection) return
         weekTouched = true
-        daySlideDir = 0
         selectedWeek = w
-    }
-
-    fun selectDay(target: Int) {
-        if (target == selectedDay || target !in 1..7) return
-        daySlideDir = if (target > selectedDay) 1 else -1
-        selectedDay = target
     }
 
     CCPullToRefresh(
@@ -712,8 +671,6 @@ fun ScheduleTabContent(
                                         weeksOpen = false
                                         weekTouched = false
                                         selectedWeek = officialWeek
-                                        daySlideDir = 0
-                                        selectedDay = todayWd
                                     }
                                     .padding(horizontal = 9.dp, vertical = 7.dp),
                             ) {
@@ -733,68 +690,6 @@ fun ScheduleTabContent(
                                 modifier = Modifier.padding(horizontal = 6.dp),
                             )
                         }
-                        if (viewMode == "week") {
-                            val weekendBg by animateColorAsState(
-                                targetValue = if (showWeekends) CCThemeColor.irisTint else CCThemeColor.chip,
-                                animationSpec = tween(CCMotion.duration(160, reduced)),
-                                label = "weekend-pill-bg",
-                            )
-                            val weekendFg by animateColorAsState(
-                                targetValue = if (showWeekends) accent else grey,
-                                animationSpec = tween(CCMotion.duration(160, reduced)),
-                                label = "weekend-pill-fg",
-                            )
-                            val pillShape = RoundedCornerShape(CCRadius.Full)
-                            Box(
-                                modifier = Modifier
-                                    .clip(pillShape)
-                                    .background(weekendBg, pillShape)
-                                    .border(
-                                        1.dp,
-                                        if (showWeekends) accent.copy(alpha = 0.28f) else CCThemeColor.hairline,
-                                        pillShape,
-                                    )
-                                    .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
-                                        haptics.light()
-                                        val next = if (showWeekends) "5" else "7"
-                                        weekendPref = next
-                                        scope.launch { onPersistWeekendPref(next) }
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 7.dp),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Text(
-                                        text = if (showWeekends) "7 天" else "5 天",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = weekendFg,
-                                    )
-                                    if (hiddenWeekendAlert) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(CCColor.Fault),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        CCSegmented(
-                            options = listOf("day" to "日", "week" to "周"),
-                            selected = viewMode,
-                            onSelect = {
-                                if (it != viewMode) {
-                                    haptics.light()
-                                    onViewModeChange(it)
-                                }
-                            },
-                            modifier = Modifier.width(88.dp),
-                            size = CCSegmentSize.Sm,
-                        )
                     }
 
                     AnimatedVisibility(
@@ -892,306 +787,72 @@ fun ScheduleTabContent(
             return@LazyColumn
         }
 
-        // ── 日视图（`Schedule.tsx:318-399`）──────────────────────────────
-        if (viewMode == "day") {
+        // ── S1 周视图网格：节次 × 星期（`Schedule.tsx:400-490`）──────
+        if (weekSessions.isEmpty() && weekExams.isEmpty()) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    (1..7).forEach { d ->
-                        val active = selectedDay == d
-                        val count = weekSessions.count { it.weekday == d }
-                        val todayCell = isToday(d)
-                        val shape = RoundedCornerShape(16.dp)
-                        val inactiveBg = if (dark) CCDarkColor.Card else CCColor.Card
-                        val inactiveBorder = if (dark) CCDarkColor.Hairline else CCColor.Hairline
-                        val labelColor by animateColorAsState(
-                            targetValue = when {
-                                active -> Color.White
-                                todayCell -> accent
-                                else -> grey
-                            },
-                            animationSpec = tween(CCMotion.duration(160, reduced)),
-                            label = "day-ribbon-label",
-                        )
-                        val numColor by animateColorAsState(
-                            targetValue = when {
-                                active -> Color.White
-                                todayCell -> accent
-                                else -> ink
-                            },
-                            animationSpec = tween(CCMotion.duration(160, reduced)),
-                            label = "day-ribbon-num",
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 71.dp)
-                                .then(
-                                    if (active) {
-                                        Modifier.shadow(
-                                            elevation = CCShadow.IrisElevation,
-                                            shape = shape,
-                                            ambientColor = Color(0x524A5BD6),
-                                            spotColor = Color(0x524A5BD6),
-                                        )
-                                    } else Modifier,
-                                )
-                                .clip(shape)
-                                .then(
-                                    if (active) {
-                                        Modifier.background(
-                                            Brush.linearGradient(listOf(Color(0xFF4A5BD6), Color(0xFF633FBB))),
-                                            shape,
-                                        )
-                                    } else {
-                                        Modifier
-                                            .background(inactiveBg, shape)
-                                            .border(1.dp, inactiveBorder, shape)
-                                    },
-                                )
-                                .clickablePressable(targetScale = CCMotion.BUTTON_PRESS_SCALE) {
-                                    haptics.light()
-                                    selectDay(d)
-                                }
-                                .padding(vertical = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = WEEKDAY_LABELS[d - 1].removePrefix("周"),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = labelColor,
-                                )
-                                Text(
-                                    text = dateLabel(d).substringAfter("/"),
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = numColor,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
-                                )
-                                Row(
-                                    modifier = Modifier.height(6.dp).padding(top = 2.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    repeat(count.coerceAtMost(3)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(4.dp)
-                                                .clip(CircleShape)
-                                                .background(if (active) Color.White.copy(alpha = 0.85f) else accent),
-                                        )
-                                    }
-                                }
-                            }
-                            if (todayCell) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 7.dp, end = 6.dp)
-                                        .size(4.dp)
-                                        .clip(CircleShape)
-                                        .background(if (active) Color.White else accent),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (needsTable) {
-                item {
-                    ScheduleEmptyCard(
-                        title = if (!loggedIn) "还没登录教务" else "课表还没拉下来",
-                        sub = if (!loggedIn) "登录后这里会显示你的课表。" else (state.eamsError ?: "点右上角刷新重试一次。"),
-                        actionLabel = if (!loggedIn) "登录教务" else "刷新课表",
-                        onAction = if (!loggedIn) onLogin else onRefresh,
-                        ink = ink,
-                        grey = grey,
-                    )
-                }
-            } else {
-                item {
-                    val density = LocalDensity.current
-                    val threshold = with(density) { 60.dp.toPx() }
-                    val slidePx = with(density) { 22.dp.roundToPx() }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 420.dp)
-                            .pointerInput(selectedDay, selectedWeek) {
-                                var totalX = 0f
-                                var totalY = 0f
-                                detectHorizontalDragGestures(
-                                    onDragStart = {
-                                        totalX = 0f
-                                        totalY = 0f
-                                    },
-                                    onDragEnd = {
-                                        val delta = resolveDaySwipeDelta(totalX, totalY, threshold)
-                                        if (delta != 0) {
-                                            val next = (selectedDay + delta).coerceIn(1, 7)
-                                            if (next != selectedDay) {
-                                                haptics.light()
-                                                selectDay(next)
-                                            }
-                                        }
-                                    },
-                                    onHorizontalDrag = { change, dragAmount ->
-                                        totalX += dragAmount
-                                        totalY += abs(change.position.y - change.previousPosition.y)
-                                    },
-                                )
-                            },
-                    ) {
-                        AnimatedContent(
-                            targetState = selectedDay,
-                            transitionSpec = {
-                                val dir = daySlideDir
-                                if (dir == 0 || reduced) return@AnimatedContent EnterTransition.None togetherWith ExitTransition.None
-                                val animMs = CCMotion.duration(220, reduced)
-                                (slideInHorizontally(tween(animMs, easing = CCMotion.SpringEasing)) { dir * slidePx } +
-                                    fadeIn(tween(animMs))) togetherWith
-                                    (slideOutHorizontally(tween(animMs, easing = CCMotion.SpringEasing)) { -dir * slidePx } +
-                                        fadeOut(tween(CCMotion.duration(160, reduced))))
-                            },
-                            label = "day-viewport-swipe",
-                        ) { targetDay ->
-                            val targetSessions = remember(weekSessions, targetDay) {
-                                weekSessions.filter { it.weekday == targetDay }.sortedBy { it.startPeriod }
-                            }
-                            if (targetSessions.isEmpty()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text(
-                                        "${dateFull(targetDay)} ${WEEKDAY_LABELS[targetDay - 1]}",
-                                        color = ink, fontWeight = FontWeight.Bold, fontSize = 20.sp,
-                                        modifier = Modifier.padding(top = 4.dp),
-                                    )
-                                    ScheduleEmptyCard(
-                                        title = "这一天没有课", sub = "安排点自己的事吧。",
-                                        actionLabel = null, onAction = onRefresh, ink = ink, grey = grey,
-                                    )
-                                }
-                            } else {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.Bottom,
-                                    ) {
-                                        Text(
-                                            text = "${dateFull(targetDay)} ${WEEKDAY_LABELS[targetDay - 1]}",
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = ink,
-                                        )
-                                        Text("${targetSessions.size} 门课程", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = grey)
-                                    }
-                                    val parsed = targetSessions.map { sess ->
-                                        val from = BellSchedule.parseMinutes(sess.startTime) ?: 0
-                                        val to = BellSchedule.parseMinutes(sess.endTime) ?: 0
-                                        sess to (from to to)
-                                    }
-                                    val nextId = if (isToday(targetDay)) {
-                                        parsed.firstOrNull { (_, r) -> r.first > nowMinutes }?.first?.id
-                                    } else null
-                                    parsed.forEachIndexed { idx, (sess, range) ->
-                                        val prev = parsed.getOrNull(idx - 1)?.first
-                                        val sameSlot = prev != null && prev.startPeriod == sess.startPeriod && prev.endPeriod == sess.endPeriod
-                                        val live = isToday(targetDay) && nowMinutes in range.first until range.second
-                                        val ended = isToday(targetDay) && nowMinutes >= range.second
-                                        val next = sess.id == nextId
-                                        DaySessionRow(
-                                            sess = sess,
-                                            sameSlotAsPrev = sameSlot,
-                                            live = live,
-                                            ended = ended,
-                                            next = next,
-                                            dark = dark,
-                                            grey = grey,
-                                            accent = accent,
-                                            onClick = { detailSessionId = sess.id },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                ScheduleEmptyCard(
+                    title = when {
+                        !loggedIn -> "还没登录教务"
+                        !hasTable -> "课表还没拉下来"
+                        else -> "这一周没有课"
+                    },
+                    sub = when {
+                        !loggedIn -> "登录后这里会显示你的课表。"
+                        !hasTable -> state.eamsError ?: "点右上角刷新重试一次。"
+                        else -> "安排点自己的事吧。"
+                    },
+                    actionLabel = when {
+                        !loggedIn -> "登录教务"
+                        !hasTable -> "刷新课表"
+                        else -> null
+                    },
+                    onAction = if (!loggedIn) onLogin else onRefresh,
+                    ink = ink,
+                    grey = grey,
+                )
             }
         } else {
-            // ── S1 周视图网格：节次 × 星期（`Schedule.tsx:400-490`）──────
-            if (needsTable || weekSessions.isEmpty()) {
-                item {
-                    ScheduleEmptyCard(
-                        title = when {
-                            !loggedIn -> "还没登录教务"
-                            !hasTable -> "课表还没拉下来"
-                            else -> "这一周没有课"
-                        },
-                        sub = when {
-                            !loggedIn -> "登录后这里会显示你的课表。"
-                            !hasTable -> state.eamsError ?: "点右上角刷新重试一次。"
-                            else -> "安排点自己的事吧。"
-                        },
-                        actionLabel = when {
-                            !loggedIn -> "登录教务"
-                            !hasTable -> "刷新课表"
-                            else -> null
-                        },
-                        onAction = if (!loggedIn) onLogin else onRefresh,
-                        ink = ink,
-                        grey = grey,
-                    )
-                }
-            } else {
-                item {
-                    WeekGrid(
-                        sessions = weekSessions,
-                        visibleDays = visibleDays,
-                        todayWd = todayWd,
-                        isCurrentWeek = isCurrentWeek,
-                        nowMinutes = nowMinutes,
-                        dateLabel = ::dateLabel,
-                        bellDate = today,
-                        dark = dark,
-                        ink = ink,
-                        grey = grey,
-                        accent = accent,
-                        onPick = { detailSessionId = it },
-                    )
-                }
-                item {
-                    val legend = listOf(
-                        "math" to "数学 / 语言",
-                        "mech" to "力学 / 图学",
-                        "elec" to "电工 / 编程",
-                        "polit" to "思政",
-                        "sport" to "体育",
-                        "lab" to "实验",
-                    ).let { all -> if (weekSessions.any { it.isLab }) all else all.filter { it.first != "lab" } }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        legend.forEachIndexed { idx, (cat, label) ->
-                            if (idx > 0) Spacer(Modifier.width(10.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(coursePalette(cat, dark).mark),
-                                )
-                                Text(label, fontSize = 11.sp, color = grey, maxLines = 1)
-                            }
+            item {
+                WeekGrid(
+                    sessions = weekSessions,
+                    exams = weekExams,
+                    visibleDays = visibleDays,
+                    todayWd = todayWd,
+                    isCurrentWeek = isCurrentWeek,
+                    nowMinutes = nowMinutes,
+                    dateLabel = ::dateLabel,
+                    bellDate = today,
+                    dark = dark,
+                    ink = ink,
+                    grey = grey,
+                    accent = accent,
+                    onPick = { detailSessionId = it },
+                )
+            }
+            item {
+                val legend = listOf(
+                    "math" to "数学 / 语言",
+                    "mech" to "力学 / 图学",
+                    "elec" to "电工 / 编程",
+                    "polit" to "思政",
+                    "sport" to "体育",
+                    "lab" to "实验",
+                ).let { all -> if (weekSessions.any { it.isLab }) all else all.filter { it.first != "lab" } } +
+                    if (weekExams.isNotEmpty()) listOf("exam" to "考试") else emptyList()
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    legend.forEach { (cat, label) ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(coursePalette(cat, dark).mark),
+                            )
+                            Text(label, fontSize = 11.sp, color = grey, maxLines = 1)
                         }
                     }
                 }
@@ -1377,8 +1038,7 @@ fun ScheduleTabContent(
         // ── S10 页脚：当前作息方案 + 非教务下发免责 ─────────────────────
         item {
             Text(
-                text = (if (viewMode == "day") "左右滑动切换日期 · " else "") +
-                    "作息：$bellLabel（通用参考，非教务下发）",
+                text = "作息：$bellLabel（通用参考，非教务下发）",
                 fontSize = 11.sp,
                 color = grey,
                 textAlign = TextAlign.Center,
@@ -1471,248 +1131,11 @@ private fun ScheduleEmptyCard(
     }
 }
 
-/** 日视图时间轴行（`schedule-modern.css:314-485` 的 `.sm-timeline-row` / `.sm-day-card`）。 */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun DaySessionRow(
-    sess: ResolvedSession,
-    sameSlotAsPrev: Boolean,
-    live: Boolean,
-    ended: Boolean,
-    next: Boolean,
-    dark: Boolean,
-    grey: Color,
-    accent: Color,
-    onClick: () -> Unit,
-) {
-    val cat = if (sess.isLab) "lab" else courseCategoryKey(sess.courseName, sess.officialCategory)
-    val pal = coursePalette(cat, dark)
-    val cardBg = if (dark) CCDarkColor.Card else CCColor.Card
-    val ink = pal.ink
-    val haptics = LocalHaptics.current
-    val reduced = LocalReducedMotion.current
-    val cardShape = RoundedCornerShape(17.dp)
-    val liveTransition = if (live && !reduced) rememberInfiniteTransition(label = "day-live") else null
-    val haloAlpha = liveTransition?.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2500), RepeatMode.Reverse),
-        label = "day-live-halo",
-    )?.value ?: 1f
-    val dotAlpha = liveTransition?.animateFloat(
-        initialValue = 0.42f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
-        label = "day-live-dot",
-    )?.value ?: 1f
-    val dotScale = liveTransition?.animateFloat(
-        initialValue = 0.84f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(tween(1800), RepeatMode.Reverse),
-        label = "day-live-dot-scale",
-    )?.value ?: 1f
-    val glassWash = Brush.linearGradient(
-        if (dark) listOf(Color(0x0FFFFFFF), Color.Transparent)
-        else listOf(Color(0x4DFFFFFF), Color.Transparent),
-    )
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Box(modifier = Modifier.width(54.dp).fillMaxHeight()) {
-            if (!sameSlotAsPrev) {
-                Column(modifier = Modifier.fillMaxWidth().padding(top = 12.dp, end = 8.dp)) {
-                    Text(
-                        sess.startTime,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (dark) CCDarkColor.Ink else CCColor.Ink,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                    Text(
-                        sess.endTime,
-                        fontSize = 11.sp,
-                        color = grey,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(1.dp)
-                    .fillMaxHeight()
-                    .background(if (dark) CCDarkColor.Hairline else CCColor.Hairline),
-            )
-            if (!sameSlotAsPrev) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 20.dp)
-                        .offset(x = 2.dp)
-                        .size(5.dp)
-                        .clip(CircleShape)
-                        .background(accent),
-                )
-            }
-        }
-        Spacer(Modifier.width(9.dp))
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .alpha(if (ended) 0.72f else 1f)
-                .then(
-                    if (live) {
-                        Modifier.shadow(
-                            elevation = CCShadow.IrisElevation,
-                            shape = cardShape,
-                            ambientColor = accent.copy(alpha = 0.35f * haloAlpha),
-                            spotColor = accent.copy(alpha = 0.35f * haloAlpha),
-                        )
-                    } else Modifier,
-                )
-                .clip(cardShape)
-                .background(cardBg, cardShape)
-                .background(glassWash, cardShape)
-                .border(
-                    width = if (live) 1.5.dp else 1.dp,
-                    color = if (live) accent.copy(alpha = haloAlpha) else pal.edge,
-                    shape = cardShape,
-                )
-                .clickablePressable(targetScale = 0.96f) {
-                    haptics.light()
-                    onClick()
-                },
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(vertical = 10.dp)
-                        .width(4.dp)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(CCRadius.Full))
-                        .background(pal.mark),
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 17.dp, end = 14.dp, top = 12.dp, bottom = 13.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Surface(
-                            color = pal.glass,
-                            shape = RoundedCornerShape(CCRadius.Full),
-                        ) {
-                            Text(
-                                text = "第 ${sess.startPeriod}" + (if (sess.endPeriod > sess.startPeriod) "–${sess.endPeriod}" else "") + " 节",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = ink,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
-                        if (sess.isLab) {
-                            Surface(color = pal.mark, shape = RoundedCornerShape(CCRadius.Full)) {
-                                Text(
-                                    text = "实验",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (dark) Color(0xFF1A0B10) else Color.White,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                        if (live) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(CCRadius.Full))
-                                    .background(liveBg(dark))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Box(
-                                    Modifier
-                                        .size(6.dp)
-                                        .graphicsLayer {
-                                            alpha = dotAlpha
-                                            scaleX = dotScale
-                                            scaleY = dotScale
-                                        }
-                                        .clip(CircleShape)
-                                        .background(liveFg(dark)),
-                                )
-                                Text("上课中", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = liveFg(dark))
-                            }
-                        }
-                        if (next) {
-                            Surface(color = CCThemeColor.irisTint, shape = RoundedCornerShape(CCRadius.Full)) {
-                                Text(
-                                    text = "下一节",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = accent,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        sess.courseName,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = ink,
-                        lineHeight = 22.sp,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(CCIcons.Pin, contentDescription = null, tint = ink, modifier = Modifier.size(13.dp))
-                            Text(sess.room.ifBlank { "教室待定" }, fontSize = 12.sp, color = ink)
-                        }
-                        if (sess.teacher.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Icon(CCIcons.User, contentDescription = null, tint = ink, modifier = Modifier.size(13.dp))
-                                Text(sess.teacher, fontSize = 12.sp, color = ink)
-                            }
-                        }
-                    }
-                    if (sess.conflictIds.isNotEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(CCIcons.Warning, contentDescription = null, tint = CCColor.Fault, modifier = Modifier.size(13.dp))
-                            Text(
-                                "同时段还有 ${sess.conflictIds.size} 门课",
-                                fontSize = 12.sp,
-                                color = CCThemeColor.faultText,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** 周网格（`Schedule.tsx:405-481` + `schedule-modern.css:487-618`）：34dp 节次轴 + 5/7 天列，行高 56dp。 */
+/** 周网格：固定周一至周日七列，34dp 节次轴，行高 56dp；考试按开考/结束时刻映射为节次区间叠加显示。 */
 @Composable
 private fun WeekGrid(
     sessions: List<ResolvedSession>,
+    exams: List<WeekExam> = emptyList(),
     visibleDays: List<Int>,
     todayWd: Int,
     isCurrentWeek: Boolean,
@@ -1725,7 +1148,7 @@ private fun WeekGrid(
     accent: Color,
     onPick: (String) -> Unit,
 ) {
-    val rowCount = maxOf(12, sessions.maxOfOrNull { it.endPeriod } ?: 0)
+    val rowCount = maxOf(12, sessions.maxOfOrNull { it.endPeriod } ?: 0, exams.maxOfOrNull { it.endPeriod } ?: 0)
     val rowHeight = 56.dp
     val lineColor = if (dark) Color(0xFF252D3B) else Color(0xFFEDF0F5)
     val surface = if (dark) CCDarkColor.Card else CCColor.Card
@@ -1809,6 +1232,7 @@ private fun WeekGrid(
                         .filter { it.weekday == d }
                         .filter { it.startPeriod in 1..rowCount && it.endPeriod <= rowCount }
                         .filterNot { session -> session.conflictIds.any { cid -> cid < session.id } }
+                    val cellExams = exams.filter { it.weekday == d && it.endPeriod <= rowCount }
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1849,6 +1273,61 @@ private fun WeekGrid(
                                     modifier = Modifier.fillMaxSize(),
                                     onClick = { onPick(sess.id) },
                                 )
+                            }
+                        }
+                        // 考试块画在课程块之上：日期落在周内，开考/结束时刻映射为节次区间（不可点击）
+                        cellExams.forEach { ex ->
+                            val pal = coursePalette("exam", dark)
+                            val shape = RoundedCornerShape(9.dp)
+                            val height = rowHeight * (ex.endPeriod - ex.startPeriod + 1) - 4.dp
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = if (visibleDays.size >= 7) 1.dp else 2.dp)
+                                    .offset(y = rowHeight * (ex.startPeriod - 1) + 2.dp)
+                                    .height(height)
+                                    .clip(shape)
+                                    .background(pal.bg, shape)
+                                    .border(1.dp, pal.edge, shape),
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 3.dp, vertical = 4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = "考试",
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (dark) Color(0xFF1A0B10) else Color.White,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(pal.mark)
+                                            .padding(horizontal = 3.dp),
+                                    )
+                                    Text(
+                                        text = ex.exam.name,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = pal.ink,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 12.sp,
+                                    )
+                                    if (ex.exam.room.isNotBlank()) {
+                                        Spacer(Modifier.weight(1f))
+                                        Text(
+                                            text = ex.exam.room,
+                                            fontSize = 8.5.sp,
+                                            color = pal.ink,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(pal.glass)
+                                                .padding(horizontal = 3.dp),
+                                        )
+                                    }
+                                }
                             }
                         }
                         // 今日列加粗红线画在课程块之上（`Schedule.tsx:476-479` 的 `.sm-now-today`）

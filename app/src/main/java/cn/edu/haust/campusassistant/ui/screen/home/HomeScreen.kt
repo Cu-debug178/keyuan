@@ -130,8 +130,6 @@ fun HomeScreen(
     state: HomeUiState,
     refresh: () -> Unit,
     study: () -> Unit,
-    /** 首页左上「学习通待办」胶囊 → 切到学习通看板（`Home.tsx:957-972` / `App.tsx:2670`）。 */
-    onOpenDashboard: () -> Unit = study,
     /**
      * D13：首页两个考试入口（左上考试胶囊 `Home.tsx:915-932` + 考试倒计时卡 `Home.tsx:1440-1462`）
      * 都进入考试页（`App.tsx:2756` 的 `onExam={() => setSub('exam')}`）。
@@ -165,8 +163,6 @@ fun HomeScreen(
     onLocateUser: (() -> Unit)? = null,
     /** 打开《河科大生存指北》（`Home.tsx` 的 onOpenGuide；null = 不显示该引导卡） */
     onOpenGuide: (() -> Unit)? = null,
-    /** v0.3.5：首页「河科汇 · 学习资料库」引导卡 → 切换到资料 tab（`Home.tsx:2690`） */
-    onOpenHekehui: (() -> Unit)? = null,
     onFastCodeOpened: () -> Unit = {},
     onRetrySchedule: () -> Unit = refresh,
     /** 焦点卡空闲态「登录教务」按钮（`Home.tsx:1487`） */
@@ -207,30 +203,15 @@ fun HomeScreen(
         onToast?.invoke(msg) ?: android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
     }
 
-    // ── 校区偏好（`Home.tsx:82-93` 的 `readSavedCampus`）───────────────────
-    // 空串 = 用户还没手动固定，按今日课表与绑定宿舍自动探测（`detectDefaultCampus`）。
+    // ── 校区偏好（全局设置：首页地图、充电列表与统计共用）──────────────────
+    // 一律默认西苑；只有用户显式选择开元后才切换，不再按课表/宿舍自动探测。
     val prefsFlow = remember(context) {
         (context.applicationContext as? cn.edu.haust.campusassistant.Campus)?.prefs?.preferences
     }
     val prefs by (prefsFlow ?: remember { kotlinx.coroutines.flow.MutableStateFlow(cn.edu.haust.campusassistant.core.datastore.UserPreferences()) })
         .collectAsState(initial = cn.edu.haust.campusassistant.core.datastore.UserPreferences())
-    val savedCampus = prefs.mapCampus.takeIf { it.isNotBlank() }
-    val autoCampus = remember(state.classes, dormRoomLabel, savedCampus) {
-        if (savedCampus != null) {
-            savedCampus
-        } else {
-            CampusMapPois.detectDefaultCampus(
-                rooms = state.classes.map { it.room },
-                dormRoom = dormRoomLabel.orEmpty(),
-            )
-        }
-    }
-    // 手动固定后写回 DataStore；自动探测只影响当前会话
-    var campusId by remember { mutableStateOf(CampusLayers.normalize(autoCampus)) }
-    var manualCampus by remember { mutableStateOf(savedCampus != null) }
-    LaunchedEffect(autoCampus, manualCampus) {
-        if (!manualCampus) campusId = CampusLayers.normalize(autoCampus)
-    }
+    val savedCampus = prefs.mapCampus.ifBlank { CampusLayers.CAMPUS_XIYUAN }
+    var campusId by remember { mutableStateOf(CampusLayers.normalize(savedCampus)) }
     val campusBounds = remember(campusId) { CampusGeoBounds.of(campusId) }
 
     // ── 地图数据（IO 线程加载，避免首帧卡顿；校区切换时重载）──────────────
@@ -255,7 +236,17 @@ fun HomeScreen(
     var mapLoadFailed by remember { mutableStateOf(false) }
     var roadLabels by remember { mutableStateOf<List<RoadLabelAnchor>>(emptyList()) }
     // 声明在样式生成之前：开元 D3 精细模型要求 GPT 专用调色板，切换视图模式需重建 style。
+    // 视图模式跨会话保存（prefs.homeMapMode），首帧后从 DataStore 恢复一次。
     var viewMode by remember { mutableStateOf(HomeMapViewMode.D25) }
+    LaunchedEffect(prefs.homeMapMode, prefsFlow) {
+        if (prefsFlow != null) {
+            viewMode = when (prefs.homeMapMode) {
+                "d3" -> HomeMapViewMode.D3
+                "d2" -> HomeMapViewMode.D2
+                else -> HomeMapViewMode.D25
+            }
+        }
+    }
     LaunchedEffect(dark, campusId, viewMode) {
         val data = withContext(Dispatchers.IO) {
             val source = JsonCampusSource.loadSource(context, campusId) ?: return@withContext null
@@ -356,6 +347,32 @@ fun HomeScreen(
     var mapQuery by remember { mutableStateOf("") }
     var selectedPlace by remember { mutableStateOf<HomeMapPlace?>(null) }
     var expandedPoi by remember { mutableStateOf(previewState?.expandedPoi) }
+    // dock 胶囊展开态跨会话保存（prefs.homeDockPoi）：先恢复一次，之后随变化写回。
+    var dockRestored by remember { mutableStateOf(false) }
+    LaunchedEffect(prefs.homeDockPoi, prefsFlow) {
+        if (prefsFlow != null && !dockRestored) {
+            if (previewState == null) {
+                expandedPoi = when (prefs.homeDockPoi) {
+                    "express" -> HomePoiFilter.EXPRESS
+                    "bath" -> HomePoiFilter.BATH
+                    "charger" -> HomePoiFilter.CHARGER
+                    else -> null
+                }
+            }
+            dockRestored = true
+        }
+    }
+    LaunchedEffect(expandedPoi, dockRestored, prefsFlow) {
+        if (prefsFlow != null && dockRestored && previewState == null) {
+            val wire = when (expandedPoi) {
+                HomePoiFilter.EXPRESS -> "express"
+                HomePoiFilter.BATH -> "bath"
+                HomePoiFilter.CHARGER -> "charger"
+                null -> ""
+            }
+            (context.applicationContext as? cn.edu.haust.campusassistant.Campus)?.prefs?.setHomeDockPoi(wire)
+        }
+    }
     /** MAP-01：课程胶囊点选楼栋后显示在选中卡上的焦点提示（`Home.tsx:514`）。 */
     var focusHint by remember { mutableStateOf("") }
     var powerTab by remember { mutableStateOf(state.powerTab) }
@@ -366,6 +383,19 @@ fun HomeScreen(
             powerTab = if (prefs.powerTab == "dorm" || (onlyDormIsBound && !powerTabPicked)) {
                 HomePowerTab.DORM
             } else HomePowerTab.AIRCON
+        }
+    }
+    // 在「我的」里改默认校区后回到首页时同步，并清掉旧校区的选中/筛选/搜索。
+    LaunchedEffect(savedCampus) {
+        val target = CampusLayers.normalize(savedCampus)
+        if (target != campusId) {
+            campusId = target
+            selectedPlace = null
+            expandedPoi = null
+            focusHint = ""
+            searchOpen = false
+            mapQuery = ""
+            if (!sharedLocate) localUserLocation = null
         }
     }
     // v0.3.5：取件快码弹窗（`Home.tsx:307` 的 fastCodeOpen）
@@ -413,7 +443,6 @@ fun HomeScreen(
         if (target == campusId) return
         val from = campusId
         campusId = target
-        if (savePref) manualCampus = true
         selectedPlace = null
         expandedPoi = null
         focusHint = ""
@@ -808,7 +837,6 @@ fun HomeScreen(
                 week = state.week,
                 focus = state.focus,
                 unreadCount = state.unreadCount,
-                todoCount = state.todoCount,
                 mapQuery = mapQuery,
                 searchOpen = searchOpen,
                 searchResults = searchResults,
@@ -836,7 +864,6 @@ fun HomeScreen(
                 },
                 onFocusClass = { focusClassOnMap() },
                 onOpenNotices = notices,
-                onOpenDashboard = onOpenDashboard,
                 exam = state.exam,
                 onOpenExam = onOpenExam,
                 // 参考站 `Home.tsx:821-847` 右上角工具列三颗圆钮
@@ -844,11 +871,21 @@ fun HomeScreen(
                 onRefresh = refresh,
                 viewModeLabel = viewMode.label,
                 onCycleViewMode = {
-                    // `cycleViewMode`：2.5D → 3D → 2D → 2.5D（`Home.tsx:383-388`）
-                    viewMode = when (viewMode) {
+                    // `cycleViewMode`：2.5D → 3D → 2D → 2.5D（`Home.tsx:383-388`），跨会话保存
+                    val next = when (viewMode) {
                         HomeMapViewMode.D25 -> HomeMapViewMode.D3
                         HomeMapViewMode.D3 -> HomeMapViewMode.D2
                         HomeMapViewMode.D2 -> HomeMapViewMode.D25
+                    }
+                    viewMode = next
+                    scope.launch {
+                        (context.applicationContext as? cn.edu.haust.campusassistant.Campus)?.prefs?.setHomeMapMode(
+                            when (next) {
+                                HomeMapViewMode.D3 -> "d3"
+                                HomeMapViewMode.D2 -> "d2"
+                                HomeMapViewMode.D25 -> "d25"
+                            },
+                        )
                     }
                 },
                 locating = locating,
@@ -1229,7 +1266,6 @@ fun HomeScreen(
                     onOpenChargers = onOpenChargers,
                     onOpenCard = onOpenCard ?: { study() },
                     onOpenClassrooms = { onOpenClassrooms(null, campusId) },
-                    onOpenHekehui = onOpenHekehui,
                     onOpenGuide = onOpenGuide,
                 )
                 }

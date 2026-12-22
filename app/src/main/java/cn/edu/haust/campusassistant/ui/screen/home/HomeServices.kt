@@ -118,8 +118,6 @@ fun HomeServices(
     onOpenCard: () -> Unit,
     onOpenClassrooms: (() -> Unit)?,
     onOpenGuide: (() -> Unit)?,
-    /** v0.3.5：首页「河科汇 · 学习资料库」引导卡（`Home.tsx:1822-1840`）。null = 不渲染。 */
-    onOpenHekehui: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     dormRoomLabel: String? = null,
     dormPowerHint: String? = null,
@@ -169,7 +167,7 @@ fun HomeServices(
         }
 
         // ── 引导卡 ────────────────────────────────────────────────────
-        if (onOpenClassrooms != null || onOpenHekehui != null || onOpenGuide != null) {
+        if (onOpenClassrooms != null || onOpenGuide != null) {
             Spacer(Modifier.height(CCSpace.CardGap))
             onOpenClassrooms?.let {
                 GuideCard(
@@ -177,17 +175,6 @@ fun HomeServices(
                     subtitle = "按教学楼与节次查自习空教室 · 支持连空筛选与地图导航",
                     icon = CCIcons.Grid,
                     tone = GuideTone.Blue,
-                    onClick = it,
-                )
-            }
-            // v0.3.5（`Home.tsx:1822-1840`）：河科汇 · 学习资料库
-            onOpenHekehui?.let {
-                Spacer(Modifier.height(CCSpace.CardGap))
-                GuideCard(
-                    title = "河科汇 · 学习资料库",
-                    subtitle = "9 大学科讲义 PDF/DOCX 预览 · AI 专区 · GPA 计算",
-                    icon = CCIcons.Sparkles,
-                    tone = GuideTone.Indigo,
                     onClick = it,
                 )
             }

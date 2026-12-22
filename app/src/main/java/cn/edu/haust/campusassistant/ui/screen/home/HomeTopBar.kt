@@ -610,19 +610,15 @@ private fun SearchCategoryPill(text: String) {
  * `.home-left-stack`（`app.css:3079-3086`）：
  * `flex column; align-items:flex-start; gap:8px; max-width: calc(100% - 52px)`。
  *
- * 子项顺序严格照 `Home.tsx:745-819`：课程 → 考试 → 未读通知 → 学习通待办，
- * 每个都是 `条件 ? <button/> : null`（无内容时整块消失）。
+ * 子项顺序照 `Home.tsx:745-819`：课程 → 考试（无内容时整块消失）。
+ * 未读通知 / 学习通待办胶囊按需求隐藏，通知入口保留在右上角铃铛。
  */
 @Composable
 private fun HomeLeftStack(
     focus: HomeFocus?,
     exam: HomeExam?,
-    unreadCount: Int,
-    todoCount: Int?,
     onFocusClass: () -> Unit,
     onOpenExam: (() -> Unit)?,
-    onOpenNotices: () -> Unit,
-    onOpenDashboard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -635,31 +631,6 @@ private fun HomeLeftStack(
         }
         if (exam != null && onOpenExam != null) {
             HomeExamPill(exam = exam, onClick = onOpenExam)
-        }
-        if (unreadCount > 0) {
-            HomeCountPill(
-                icon = CCIcons.Bell,
-                iconBg = CCColor.FpRoseBg,
-                iconTint = CCColor.FpRoseFg,
-                label = "未读通知",
-                // `noticeUnread > 99 ? '99+' : noticeUnread`（Home.tsx:798）
-                badgeText = if (unreadCount > 99) "99+" else unreadCount.toString(),
-                badgeBg = CCColor.FpBadgeRose,
-                badgeFg = Color.White,
-                onClick = onOpenNotices,
-            )
-        }
-        if (todoCount != null && todoCount > 0) {
-            HomeCountPill(
-                icon = CCIcons.Book,
-                iconBg = CCColor.FpIndigoBg,
-                iconTint = CCThemeColor.iris,
-                label = "学习通待办",
-                badgeText = todoCount.toString(),
-                badgeBg = CCThemeColor.iris,
-                badgeFg = Color.White,
-                onClick = onOpenDashboard,
-            )
         }
     }
 }
@@ -829,62 +800,6 @@ private fun HomeExamPill(exam: HomeExam, onClick: () -> Unit) {
             bg = if (urgent) CCColor.FpBadgeRose else CCColor.FpBadgeApricotBg,
             fg = if (urgent) Color.White else CCColor.FpBadgeApricotFg,
         )
-    }
-}
-
-/**
- * 计数胶囊（未读通知 / 学习通待办）—— `Home.tsx:784-818`。
- *
- * 与考试胶囊同一套 `.home-left-pill` 骨架，中间换成 `.hlp-label` 文案。
- */
-@Composable
-private fun HomeCountPill(
-    icon: ImageVector,
-    iconBg: Color,
-    iconTint: Color,
-    label: String,
-    badgeText: String,
-    badgeBg: Color,
-    badgeFg: Color,
-    onClick: () -> Unit,
-) {
-    val dark = LocalIsDark.current
-    Row(
-        modifier = Modifier
-            .heightIn(min = LeftPillMinHeight)
-            .shadow(
-                elevation = 5.dp,
-                shape = RoundedCornerShape(CCRadius.Full),
-                ambientColor = if (dark) CCDarkColor.TopBarPillShadow else CCColor.TopBarPillShadow,
-                spotColor = if (dark) CCDarkColor.TopBarPillShadow else CCColor.TopBarPillShadow,
-            )
-            .clip(RoundedCornerShape(CCRadius.Full))
-            .background(if (dark) CCDarkColor.TopBarPillBg else CCColor.TopBarPillBg)
-            .ccGlassTouchFeedback(shape = RoundedCornerShape(CCRadius.Full), dark = dark, strength = 0.74f)
-            .border(
-                width = 1.dp,
-                color = if (dark) CCDarkColor.TopBarPillBorder else CCColor.TopBarPillBorder,
-                shape = RoundedCornerShape(CCRadius.Full),
-            )
-            .clickablePressable(targetScale = LEFT_PILL_PRESS_SCALE, onClick = onClick)
-            .padding(
-                start = LeftPillPadStart,
-                end = LeftPillPadEnd,
-                top = LeftPillPadY,
-                bottom = LeftPillPadY,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(LeftPillGap),
-    ) {
-        FpIcon(icon = icon, bg = iconBg, tint = iconTint)
-        Text(
-            text = label,
-            color = if (dark) CCDarkColor.Ink else CCColor.Ink,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-        )
-        FpBadge(text = badgeText, bg = badgeBg, fg = badgeFg)
     }
 }
 
@@ -1197,8 +1112,7 @@ private fun rememberPulseAlpha(active: Boolean): State<Float> {
  * @param dateText "11月25日"
  * @param week 第几教学周
  * @param focus 当前/下一节课；null 时整块隐藏
- * @param unreadCount 未读通知数；0 时隐藏
- * @param todoCount 学习通待办数；null = 未接入；0 也隐藏
+ * @param unreadCount 未读通知数；只用于右上角铃铛角标（左上胶囊按需求隐藏）
  * @param mapQuery 搜索框内容
  * @param searchOpen 是否搜索态
  * @param searchResults 搜索结果（源码取前 8 条，见 `Home.tsx:327`）
@@ -1210,7 +1124,6 @@ fun HomeTopBar(
     week: Int,
     focus: HomeFocus?,
     unreadCount: Int,
-    todoCount: Int?,
     mapQuery: String,
     searchOpen: Boolean,
     searchResults: List<HomeSearchResult>,
@@ -1221,7 +1134,6 @@ fun HomeTopBar(
     onSelectPlace: (HomeSearchResult) -> Unit,
     onFocusClass: () -> Unit,
     onOpenNotices: () -> Unit,
-    onOpenDashboard: () -> Unit,
     modifier: Modifier = Modifier,
     exam: HomeExam? = null,
     onOpenExam: (() -> Unit)? = null,
@@ -1307,12 +1219,8 @@ fun HomeTopBar(
                     HomeLeftStack(
                         focus = focus,
                         exam = exam,
-                        unreadCount = unreadCount,
-                        todoCount = todoCount,
                         onFocusClass = onFocusClass,
                         onOpenExam = onOpenExam,
-                        onOpenNotices = onOpenNotices,
-                        onOpenDashboard = onOpenDashboard,
                         // `.home-left-stack { max-width: calc(100% - 52px) }`
                         modifier = Modifier.widthIn(max = availableWidth - LeftStackReserve),
                     )

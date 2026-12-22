@@ -145,8 +145,6 @@ object HomeFixture {
         unreadCount = unreadCount,
         notices = notices,
         classes = classes,
-        // 学习通待办：原生端没有学习通通道，按「未接入」保持 null（Home.tsx:803 不渲染）
-        todoCount = null,
         powerTab = HomePowerTab.AIRCON,
         aircon = aircon,
         dorm = dorm,

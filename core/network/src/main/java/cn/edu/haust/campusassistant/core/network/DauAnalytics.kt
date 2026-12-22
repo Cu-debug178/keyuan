@@ -41,7 +41,6 @@ data class AppEventMeta internal constructor(val path: String, val title: String
 enum class AppEventName(val wireName: String, val meta: AppEventMeta) {
     TAB_HOME("tab_home", AppEventMeta("/home", "首页地图")),
     TAB_DASHBOARD("tab_dashboard", AppEventMeta("/dashboard", "学习通")),
-    TAB_RESOURCES("tab_resources", AppEventMeta("/resources", "河科汇资料")),
     TAB_CHARGERS("tab_chargers", AppEventMeta("/chargers", "充电桩")),
     TAB_PROFILE("tab_profile", AppEventMeta("/profile", "我的")),
     OPEN_FASTCODE("open_fastcode", AppEventMeta("/tool/fastcode", "取件快码", "取件快码")),
@@ -49,10 +48,7 @@ enum class AppEventName(val wireName: String, val meta: AppEventMeta) {
     OPEN_SCHEDULE("open_schedule", AppEventMeta("/tool/schedule", "课程表", "课程表")),
     OPEN_NOTICES("open_notices", AppEventMeta("/tool/notices", "校园通知", "校园通知")),
     OPEN_EXAM("open_exam", AppEventMeta("/tool/exam", "考试安排", "考试安排")),
-    OPEN_CARD("open_card", AppEventMeta("/tool/card", "校园卡", "校园卡")),
-    HK_PREVIEW("hk_preview", AppEventMeta("/resources/preview", "资料在线预览", "资料在线预览")),
-    HK_AI("hk_ai", AppEventMeta("/resources/ai", "AI 专区", "AI 专区")),
-    HK_GPA("hk_gpa", AppEventMeta("/resources/gpa", "GPA 计算器", "GPA 计算器"));
+    OPEN_CARD("open_card", AppEventMeta("/tool/card", "校园卡", "校园卡"));
 
     companion object {
         private val byName = entries.associateBy(AppEventName::wireName)

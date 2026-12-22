@@ -463,7 +463,6 @@ internal fun homeInitialSkeleton(
  * @property unreadCount 未读通知数。UI 超过 99 显示「99+」（`Home.tsx:798`、`:1269`）
  * @property notices 未读通知明细；`unreadCount` 是总数，`notices` 是首页展示的前几条
  * @property classes 今日课表；空列表时 UI 按登录/同步状态显示不同空文案（`Home.tsx:1336-1345`）
- * @property todoCount 学习通待办数；`null` = 未接入/未登录，UI 不渲染该胶囊（`Home.tsx:803`）
  * @property powerTab 电费卡片当前选中的页签
  * @property aircon 空调电费读数；`null` 表示未绑定或查询中（`Home.tsx:1467`、`:1490`）
  * @property dorm 宿舍电费读数；`null` 含义同上
@@ -488,7 +487,6 @@ data class HomeUiState(
     val unreadCount: Int,
     val notices: List<HomeNotice>,
     val classes: List<HomeClass>,
-    val todoCount: Int?,
     val powerTab: HomePowerTab,
     val aircon: HomePowerReading?,
     val dorm: HomePowerReading?,

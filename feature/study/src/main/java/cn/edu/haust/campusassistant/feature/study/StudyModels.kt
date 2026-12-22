@@ -531,6 +531,12 @@ object BellSchedule {
             it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt()
         }
 
+    /** 考试结束时刻（当日分钟数）：取时间段里的第二个 HH:mm；只有单个时刻时返回 null。 */
+    fun examEndMinute(examTime: String): Int? =
+        Regex("""(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)""").findAll(examTime).elementAtOrNull(1)?.let {
+            it.groupValues[1].toInt() * 60 + it.groupValues[2].toInt()
+        }
+
     fun daysUntilExam(examDate: String, examTime: String, today: LocalDate, now: LocalTime): Int? {
         val days = daysUntilExam(examDate, today)
         val start = examStartMinute(examTime)

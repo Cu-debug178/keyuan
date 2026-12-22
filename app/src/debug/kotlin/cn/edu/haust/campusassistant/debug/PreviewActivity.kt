@@ -303,44 +303,44 @@ private fun previewCourseTable(currentWeek: Int, fetchedAt: Long): CourseTableDa
     courses = listOf(
         CourseItem(
             no = "1", code = "MA101", name = "高等数学", teacher = "张教授", credits = "5.0",
-            weeks = "1-16周", category = "公共基础", examType = "考试",
+            weeks = "1-18周", category = "公共基础", examType = "考试",
             slots = listOf(
                 // 断节：1、3 节 → 拆成 [1,1] 与 [3,3]
-                CourseSlot("1-16周", 1, listOf(1, 3), "开元公教1-101"),
+                CourseSlot("1-18周", 1, listOf(1, 3), "开元公教1-101"),
                 // 与「大学英语」重叠 → 冲突
-                CourseSlot("1-16周", 1, listOf(5, 6), "开元公教1-101"),
+                CourseSlot("1-18周", 1, listOf(5, 6), "开元公教1-101"),
             ),
         ),
         CourseItem(
             no = "2", code = "EN102", name = "大学英语", teacher = "李老师", credits = "3.0",
-            weeks = "1-16周", category = "公共基础",
-            slots = listOf(CourseSlot("1-16周", 1, listOf(5, 6), "开元公教2-201")),
+            weeks = "1-18周", category = "公共基础",
+            slots = listOf(CourseSlot("1-18周", 1, listOf(5, 6), "开元公教2-201")),
         ),
         CourseItem(
             no = "3", code = "EE201", name = "电工电子技术", teacher = "王老师", credits = "4.0",
-            weeks = "1-16周", category = "专业必修",
-            slots = listOf(CourseSlot("1-16周", 2, listOf(3, 4), "开元工科2-305")),
+            weeks = "1-18周", category = "专业必修",
+            slots = listOf(CourseSlot("1-18周", 2, listOf(3, 4), "开元工科2-305")),
         ),
         CourseItem(
             no = "4", code = "PE100", name = "体育（排球）", teacher = "赵老师", credits = "1.0",
-            weeks = "1-16周", category = "公共基础",
-            slots = listOf(CourseSlot("1-16周", 3, listOf(7, 8), "开元体育馆")),
+            weeks = "1-18周", category = "公共基础",
+            slots = listOf(CourseSlot("1-18周", 3, listOf(7, 8), "开元体育馆")),
         ),
         CourseItem(
             no = "5", code = "PL301", name = "马克思主义基本原理", teacher = "陈老师", credits = "3.0",
-            weeks = "1-16周", category = "思政必修",
-            slots = listOf(CourseSlot("1-16周", 4, listOf(1, 2), "开元文科1-105")),
+            weeks = "1-18周", category = "思政必修",
+            slots = listOf(CourseSlot("1-18周", 4, listOf(1, 2), "开元文科1-105")),
         ),
         CourseItem(
             no = "6", code = "ME210", name = "工程制图", teacher = "刘老师", credits = "3.0",
-            weeks = "1-16周", category = "专业必修",
-            slots = listOf(CourseSlot("1-16周", 5, listOf(9, 10), "开元工科2-108")),
+            weeks = "1-18周", category = "专业必修",
+            slots = listOf(CourseSlot("1-18周", 5, listOf(9, 10), "开元工科2-108")),
         ),
         // 周六有课 → 触发「5/7 天」提示点
         CourseItem(
             no = "7", code = "MA102", name = "线性代数", teacher = "张教授", credits = "2.0",
-            weeks = "1-16周", category = "公共基础",
-            slots = listOf(CourseSlot("1-16周", 6, listOf(1, 2), "开元公教1-205")),
+            weeks = "1-18周", category = "公共基础",
+            slots = listOf(CourseSlot("1-18周", 6, listOf(1, 2), "开元公教1-205")),
         ),
     ),
     labs = listOf(
@@ -349,7 +349,7 @@ private fun previewCourseTable(currentWeek: Int, fetchedAt: Long): CourseTableDa
             "实验项目" to "示波器的使用",
             "指导教师" to "孙老师",
             "实验地点" to "物理实验中心 201",
-            "周次" to "3-16周",
+            "周次" to "3-18周",
             "星期" to "星期三",
             "节次" to "5-6节",
             "实验批次" to "1 批",
@@ -676,13 +676,16 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
             PreviewHomeState(mode)
         }
         mode.startsWith("schedule") -> {
-            // 合成一个「第 16 教学周」的课表：锚点周一 = 2026-12-14
-            val week = 16
+            // 课表样例跟随真实本周（锚点周一 = 2026-12-14 为第 16 教学周）；
+            // ScheduleTabContent 内部用真实日期，样例周次/考试日期也必须用真实今天，否则考试会被周过滤掉
+            val realToday = remember { LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")) }
+            val anchorMonday = remember { LocalDate.of(2026, 12, 14) }
+            val week = (java.time.temporal.ChronoUnit.WEEKS.between(anchorMonday, realToday.with(java.time.DayOfWeek.MONDAY)).toInt() + 16).coerceIn(1, 18)
             val table = remember {
                 previewCourseTable(
                     currentWeek = week,
                     // S5 校准用：fetchedAt 必须是真实时间（否则锚点会落到 1970 年）
-                    fetchedAt = today.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(),
+                    fetchedAt = System.currentTimeMillis(),
                 )
             }
             // S11 三态验证：schedule-empty = 未登录教务；schedule-no-table = 已登录但课表未拉取
@@ -693,25 +696,37 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
                         courses = CourseTableData(term = "2026-2027学年 1 学期"),
                         eamsError = "教务同步失败：请检查网络",
                     )
-                    else -> StudyUiState(courses = table)
+                    else -> StudyUiState(
+                        courses = table,
+                        // 本周四一场考试：验收「考试直接标进课表」
+                        exams = ExamTableData(
+                            term = table.term,
+                            exams = listOf(
+                                ExamItem(
+                                    batch = "期末", code = "EE201", name = "电工电子技术",
+                                    type = "闭卷",
+                                    date = realToday.with(java.time.DayOfWeek.MONDAY).plusDays(3).toString(),
+                                    time = "10:00-12:00",
+                                    room = "开元工科2-305", seat = "12", status = "正常",
+                                ),
+                            ),
+                            fetchedAt = table.fetchedAt,
+                        ),
+                    )
                 }
             }
-            var viewMode by remember { mutableStateOf(if (initialView == "week") "week" else "day") }
-            var userPrefs by remember {
-                mutableStateOf(
-                    UserPreferences(
-                        weekAnchorWeek = if (mode in setOf("schedule-empty", "schedule-unknown-week")) 0 else week,
-                        weekAnchorMonday = if (mode in setOf("schedule-empty", "schedule-unknown-week")) "" else "2026-12-14",
-                        scheduleWeekendPref = if (mode == "schedule-weekends") "7" else "auto",
-                        scheduleViewMode = viewMode,
-                    ),
+            val userPrefs = remember {
+                UserPreferences(
+                    // 锚点周次固定为锚点周一所属的第 16 周；当前周由 ScheduleTabContent 按真实日期推算
+                    weekAnchorWeek = if (mode in setOf("schedule-empty", "schedule-unknown-week")) 0 else 16,
+                    weekAnchorMonday = if (mode in setOf("schedule-empty", "schedule-unknown-week")) "" else anchorMonday.toString(),
                 )
             }
             var subtitle by remember { mutableStateOf("") }
             var tick by remember { mutableIntStateOf(0) }
             Box(Modifier.fillMaxSize().background(if (dark) CCDarkColor.Ground else CCColor.Ground)) {
                 Column(Modifier.fillMaxSize().padding(horizontal = CCSpace.Side, vertical = 12.dp)) {
-                    ScreenHeader(title = "课表", subtitle = subtitle.ifBlank { table.term })
+                    ScreenHeader(title = "课程表", subtitle = subtitle.ifBlank { table.term })
                     ScheduleTabContent(
                         state = previewState,
                         userPrefs = userPrefs,
@@ -721,12 +736,7 @@ private fun PreviewContent(mode: String, initialView: String, initialPanel: Stri
                             focusRoom = roomOrBuilding
                             showHome = true
                         },
-                        viewMode = viewMode,
-                        onViewModeChange = { viewMode = it },
                         onSubtitleChange = { subtitle = it },
-                        onPersistWeekendPref = { pref ->
-                            userPrefs = userPrefs.copy(scheduleWeekendPref = pref)
-                        },
                     )
                 }
             }
@@ -994,9 +1004,6 @@ private fun PreviewHomeState(mode: String) {
                 focus = null, classes = emptyList(), schoolLoggedIn = false, hasSchedule = false,
                 refreshingSchedule = false, courseError = null,
             )
-            "home-v035-hekehui-card" -> fixture.copy(
-                focus = null, notices = emptyList(), classes = emptyList(), unreadCount = 0, exam = null,
-            )
             else -> fixture
         }
     }
@@ -1030,7 +1037,6 @@ private fun PreviewHomeState(mode: String) {
                 notices = {},
                 onOpenCard = {},
                 onOpenNotice = {},
-                onOpenHekehui = if (mode.startsWith("home-v035")) ({}) else null,
                 previewState = previewState,
             )
         }

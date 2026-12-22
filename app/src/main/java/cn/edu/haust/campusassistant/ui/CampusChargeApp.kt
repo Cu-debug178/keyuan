@@ -107,10 +107,9 @@ import cn.edu.haust.campusassistant.ui.screen.home.JsonCampusSource
 import cn.edu.haust.campusassistant.widget.CampusGlanceWidget
 
 object Routes {
-    // 一级 tab（v0.3.5 五栏底栏：首页 / 学习通 / 资料 / 充电桩 / 我的）
+    // 一级 tab（四栏底栏：首页 / 课程 / 充电桩 / 我的）
     const val HOME = "home"
     const val STUDY = "study"
-    const val RESOURCES = "resources"
     const val CHARGERS = "chargers"
     const val MINE = "mine"
 
@@ -124,11 +123,10 @@ object Routes {
 
 private data class TabDef(val route: String, val label: String, val icon: ImageVector)
 
-/** 五栏底栏 —— 对齐参考端 v0.3.5 `App.tsx:134-140` 的 `NAV`。 */
+/** 四栏底栏 —— 首页 / 课程 / 充电桩 / 我的（资料模块已移除，学习通 tab 改为课程）。 */
 private val TABS = listOf(
     TabDef(Routes.HOME, "首页", CCIcons.Home),
-    TabDef(Routes.STUDY, "学习通", CCIcons.Book),
-    TabDef(Routes.RESOURCES, "资料", CCIcons.Folder),
+    TabDef(Routes.STUDY, "课程", CCIcons.Book),
     TabDef(Routes.CHARGERS, "充电桩", CCIcons.Bolt),
     TabDef(Routes.MINE, "我的", CCIcons.User),
 )
@@ -209,7 +207,8 @@ fun CampusChargeApp() {
         }
     }
 
-    var studyInitialTab by remember { mutableStateOf(StudyTab.CHAOXING) }
+    // 课程 tab 默认进每周课程表（学习通 dashboard 仍可从推送 / 首页入口进入）
+    var studyInitialTab by remember { mutableStateOf(StudyTab.SCHEDULE) }
     var classroomInitCampus by remember { mutableStateOf("") }
     var classroomInitBuilding by remember { mutableStateOf("") }
     /** C4：教室行点「定位」后要在首页地图选中并飞到该楼栋（`App.tsx:2611-2617` 的 mapFocusRoom）。 */
@@ -631,7 +630,6 @@ fun CampusChargeApp() {
         val event = when (currentRoute) {
             Routes.HOME -> AppEventName.TAB_HOME
             Routes.STUDY -> if (studyInitialTab == StudyTab.EXAMS) AppEventName.OPEN_EXAM else AppEventName.TAB_DASHBOARD
-            Routes.RESOURCES -> AppEventName.TAB_RESOURCES
             Routes.CHARGERS -> AppEventName.TAB_CHARGERS
             Routes.MINE -> AppEventName.TAB_PROFILE
             Routes.TIMETABLE -> AppEventName.OPEN_SCHEDULE
@@ -654,8 +652,8 @@ fun CampusChargeApp() {
     BackHandler(enabled = currentRoute == Routes.NOTICES) { closeNoticesSub() }
 
     fun mainTab(target: String) {
-        if (target == Routes.STUDY && studyInitialTab != StudyTab.CHAOXING) {
-            studyInitialTab = StudyTab.CHAOXING
+        if (target == Routes.STUDY && studyInitialTab != StudyTab.SCHEDULE) {
+            studyInitialTab = StudyTab.SCHEDULE
             studyTabRequestKey += 1
         }
         switchTab(target)
@@ -870,11 +868,6 @@ fun CampusChargeApp() {
                         scope.launch { studyRepo.refreshEams(bypassCooldown = true, courseOnly = true) }
                     },
                     study = { nav.navigate(Routes.TIMETABLE) },
-                    onOpenDashboard = {
-                        studyInitialTab = StudyTab.CHAOXING
-                        studyTabRequestKey += 1
-                        switchTab(Routes.STUDY)
-                    },
                     // D13：首页考试胶囊与考试倒计时卡都到「考试」列表（`App.tsx:2756`）
                     onOpenExam = { nav.navigate(Routes.EXAM) },
                     onOpenClassrooms = { name, campus ->
@@ -922,7 +915,6 @@ fun CampusChargeApp() {
                     sharedLocateSeq = locateSeq,
                     onLocateUser = { locate() },
                     onOpenGuide = { openGuide(application) },
-                    onOpenHekehui = { switchTab(Routes.RESOURCES) },
                     onFastCodeOpened = { application.trackAppEvent(AppEventName.OPEN_FASTCODE) },
                     onLogin = {
                         if (demo != null) scope.launch { prefs.dismissDemoTip() }
@@ -967,7 +959,7 @@ fun CampusChargeApp() {
                             },
                             // C4：教室行 → 回首页 3D 地图定位楼栋（`App.tsx:2611-2617`）
                             onLocateBuilding = { roomOrBuilding ->
-                                studyInitialTab = StudyTab.CHAOXING
+                                studyInitialTab = StudyTab.SCHEDULE
                                 studyTabRequestKey += 1
                                 navigateToHomeAndFocus(roomOrBuilding)
                             },
@@ -1088,17 +1080,6 @@ fun CampusChargeApp() {
                         onOpenNotificationSettings = {
                             application.chargeLive.openNotificationSettings()
                         },
-                        onToast = reminders::showBanner,
-                    )
-                }
-            }
-
-            // v0.3.5：资料 tab = 河科汇资料库（`HekehuiHub`）
-            composable(Routes.RESOURCES) {
-                Box(tabContentPadding) {
-                    cn.edu.haust.campusassistant.ui.screen.HekehuiResourcesScreen(
-                        repository = application.hekehui,
-                        onTrack = { AppEventName.parse(it)?.let(application::trackAppEvent) },
                         onToast = reminders::showBanner,
                     )
                 }

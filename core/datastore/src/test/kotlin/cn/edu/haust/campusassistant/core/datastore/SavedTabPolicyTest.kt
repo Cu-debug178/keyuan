@@ -3,14 +3,19 @@ package cn.edu.haust.campusassistant.core.datastore
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** v0.3.5 五栏底栏 lastTab 兼容回归（参考端 `snapshot.ts:137-143`）。 */
+/** 四栏底栏 lastTab 兼容回归（参考端 `snapshot.ts:137-143`；资料 tab 已移除）。 */
 class SavedTabPolicyTest {
 
     @Test
-    fun `five tabs are preserved`() {
-        listOf("home", "study", "resources", "chargers", "mine").forEach {
+    fun `four tabs are preserved`() {
+        listOf("home", "study", "chargers", "mine").forEach {
             assertEquals(it, SavedTabPolicy.normalize(it))
         }
+    }
+
+    @Test
+    fun `legacy resources tab falls back to home`() {
+        assertEquals("home", SavedTabPolicy.normalize("resources"))
     }
 
     @Test

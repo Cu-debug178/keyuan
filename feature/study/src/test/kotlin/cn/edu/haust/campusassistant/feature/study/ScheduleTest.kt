@@ -14,6 +14,10 @@ class ScheduleTest {
         val today = LocalDate.of(2026, 12, 17)
         val timeRange = "09：30—11:30"
         assertEquals(570, BellSchedule.examStartMinute(timeRange))
+        assertEquals(690, BellSchedule.examEndMinute(timeRange))
+        assertEquals(660, BellSchedule.examEndMinute("09:00-11:00"))
+        assertEquals(null, BellSchedule.examEndMinute("09:00"))
+        assertEquals(null, BellSchedule.examEndMinute("时间另行通知"))
         assertEquals(0, BellSchedule.daysUntilExam("2026-12-17", timeRange, today, LocalTime.of(9, 30)))
         assertEquals(-1, BellSchedule.daysUntilExam("2026-12-17", timeRange, today, LocalTime.of(9, 31)))
         assertEquals(0, BellSchedule.daysUntilExam("2026-12-17", "时间另行通知", today, LocalTime.NOON))
